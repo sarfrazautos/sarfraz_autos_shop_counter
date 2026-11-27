@@ -157,7 +157,7 @@ export async function GET(req: NextRequest) {
         totalAmount: Number(o.subtotalAmount || o.totalAmount),
         shippingCharges: Number(o.shippingCharges || 0),
         cashReceived: Number(o.cashReceived || 0),
-        netBill: Number(o.totalAmount) + Number(o.shippingCharges || 0),
+        netBill: Number(o.totalAmount),
         finalBalance: Number(o.netBalanceAdded || 0),
         status: o.orderStatus as 'Completed' | 'Pending' | 'In-Progress' | 'Cancelled',
         date: dateFormatted,

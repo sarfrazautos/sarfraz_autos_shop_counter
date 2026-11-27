@@ -94,7 +94,7 @@ export async function GET(
       shippingCharges: Number(o.shippingCharges || 0),
       cashReceived: Number(o.cashReceived || 0),
       onlineReceived: Number(o.onlineReceived || 0),
-      netBill: Number(o.totalAmount) + Number(o.shippingCharges || 0),
+      netBill: Number(o.totalAmount),
       finalBalance: Number(o.netBalanceAdded || 0),
       status: (o.orderStatus as any) || 'Completed',
       date: dateFormatted,

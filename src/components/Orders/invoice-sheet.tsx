@@ -166,6 +166,7 @@ export function InvoiceSheet({ order, isOpen, onClose }: InvoiceSheetProps) {
 	const discountRatio = discountableGross > 0 && discountAmount > 0 ? (discountAmount / discountableGross) : 0;
 	const { rows: billRows, totalDeliveredPieces } = expandBillRows(order.items, discountRatio);
 	const openingBal = order.openingBalance ?? 0;
+	const shippingCharges = Number(order.shippingCharges || 0);
 	const totalPaidOnOrder = (order.cashReceived || 0) + (order.onlineReceived || 0);
 	const cumulativeFinalBalance = Math.max(0, openingBal + order.netBill - totalPaidOnOrder);
 
@@ -215,6 +216,7 @@ export function InvoiceSheet({ order, isOpen, onClose }: InvoiceSheetProps) {
 			itemsCount: "Items",
 			totalQty: "Qty",
 			discLabel: ":Disc",
+			shippingLabel: ":Delivery / Fitting",
 			netLabel: ":Net Bill",
 			cashLabel: ":Cash Received/Adj",
 			openingLabel: ":Opening Bal",
@@ -244,6 +246,7 @@ export function InvoiceSheet({ order, isOpen, onClose }: InvoiceSheetProps) {
 			itemsCount: "آئٹمز",
 			totalQty: "تعداد",
 			discLabel: ":ڈسکاؤنٹ",
+			shippingLabel: ":کرایہ / فٹنگ",
 			netLabel: ":صافی بل",
 			cashLabel: ":نقد وصولی / جمع",
 			openingLabel: ":سابقہ بقایا کھاتہ",
@@ -543,6 +546,21 @@ ${pages
 					: ""
 			}
 
+      ${
+				shippingCharges > 0
+					? `
+      <tr>
+        <td style="text-align: right; font-family: 'Courier New', monospace; font-weight: 900; font-size: 12.5px;">
+          +${shippingCharges.toLocaleString()}
+        </td>
+        <td colspan="2" style="text-align: ${isUrdu ? "right" : "left"}; font-size: 11.5px; font-weight: 900;">
+          ${t.shippingLabel}
+        </td>
+      </tr>
+      `
+					: ""
+			}
+
       <tr>
         <td style="text-align: right; font-family: 'Courier New', monospace; font-weight: 900; font-size: 14px;">
           ${order.netBill.toLocaleString()}
@@ -660,6 +678,7 @@ ${pages
 				`━━━━━━━━━━━━━━━━━━━━\n` +
 				`*مال کی رقم:* روپے ${order.totalAmount.toLocaleString()}\n` +
 				(discountAmount > 0 ? `*ڈسکاؤنٹ رعایت:* -روپے ${discountAmount.toLocaleString()}\n` : "") +
+				(shippingCharges > 0 ? `*کرایہ / فٹنگ:* +روپے ${shippingCharges.toLocaleString()}\n` : "") +
 				`*کل صافی بل:* روپے ${order.netBill.toLocaleString()}\n` +
 				`*نقد وصولی:* روپے ${totalPaidOnOrder.toLocaleString()}\n` +
 				(openingBal !== 0 ? `*سابقہ بقایا:* روپے ${openingBal.toLocaleString()}\n` : "") +
@@ -678,6 +697,7 @@ ${pages
 				`━━━━━━━━━━━━━━━━━━━━\n` +
 				`*Gross Total:* Rs. ${order.totalAmount.toLocaleString()}\n` +
 				(discountAmount > 0 ? `*Discount Relief:* -Rs. ${discountAmount.toLocaleString()}\n` : "") +
+				(shippingCharges > 0 ? `*Delivery / Fitting:* +Rs. ${shippingCharges.toLocaleString()}\n` : "") +
 				`*Net Bill:* Rs. ${order.netBill.toLocaleString()}\n` +
 				`*Cash Received:* Rs. ${totalPaidOnOrder.toLocaleString()}\n` +
 				(openingBal !== 0 ? `*Opening Balance:* Rs. ${openingBal.toLocaleString()}\n` : "") +
@@ -751,75 +771,63 @@ ${pages
 						</div>
 					</div>
 
-					{/* Row 2: Print Language & Split Mode Switchers */}
-					<div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 pt-1 border-t border-border/40">
-						<div className="flex items-center gap-1.5">
-							<span className="text-[11px] font-semibold text-muted-foreground flex items-center gap-1">
-								<Languages className="size-3.5 text-primary" />
-								Language:
-							</span>
-							<div className="inline-flex rounded-lg border bg-muted/50 p-0.5">
-								<button
-									type="button"
-									onClick={() => setLanguage("en")}
-									className={`px-2.5 py-0.5 text-xs font-semibold rounded-md transition-all cursor-pointer ${
-										language === "en"
-											? "bg-background text-foreground shadow-2xs font-bold"
-											: "text-muted-foreground hover:text-foreground"
-									}`}
-								>
-									English
-								</button>
-								<button
-									type="button"
-									onClick={() => setLanguage("ur")}
-									className={`px-2.5 py-0.5 text-xs font-semibold rounded-md transition-all cursor-pointer flex items-center gap-1 ${
-										language === "ur"
-											? "bg-background text-primary shadow-2xs font-bold"
-											: "text-muted-foreground hover:text-foreground"
-									}`}
-								>
-									🇵🇰 اردو
-								</button>
-							</div>
+					{/* Row 2: Compact 2-Tab Switchers (Language & Slip Cut) */}
+					<div className="flex items-center justify-between gap-2 pt-1.5 border-t border-border/40">
+						<div className="inline-flex rounded-lg border bg-muted/50 p-0.5 shrink-0">
+							<button
+								type="button"
+								onClick={() => setLanguage("en")}
+								className={`px-2.5 py-1 text-xs font-semibold rounded-md transition-all cursor-pointer whitespace-nowrap ${
+									language === "en"
+										? "bg-background text-foreground shadow-2xs font-bold"
+										: "text-muted-foreground hover:text-foreground"
+								}`}
+							>
+								English
+							</button>
+							<button
+								type="button"
+								onClick={() => setLanguage("ur")}
+								className={`px-2.5 py-1 text-xs font-semibold rounded-md transition-all cursor-pointer flex items-center gap-1 whitespace-nowrap ${
+									language === "ur"
+										? "bg-background text-primary shadow-2xs font-bold"
+										: "text-muted-foreground hover:text-foreground"
+								}`}
+							>
+								🇵🇰 اردو
+							</button>
 						</div>
 
-						<div className="flex items-center gap-1.5">
-							<span className="text-[11px] font-semibold text-muted-foreground flex items-center gap-1">
-								<Scissors className="size-3.5 text-primary" />
-								Slip Cut:
-							</span>
-							<div className="inline-flex rounded-lg border bg-muted/50 p-0.5">
-								<button
-									type="button"
-									onClick={() => setSplitMode("auto")}
-									title="Automatically split into manageable slips with printer auto-cut"
-									className={`px-2.5 py-0.5 text-xs font-semibold rounded-md transition-all cursor-pointer flex items-center gap-1 ${
-										splitMode === "auto"
-											? "bg-background text-foreground shadow-2xs font-bold"
-											: "text-muted-foreground hover:text-foreground"
-									}`}
-								>
-									<span>Auto-Cut Split</span>
-									{totalPages > 1 && (
-										<span className="text-[9px] bg-primary/10 text-primary px-1 rounded font-mono font-bold">
-											{totalPages} Slips
-										</span>
-									)}
-								</button>
-								<button
-									type="button"
-									onClick={() => setSplitMode("single")}
-									title="Print as a single continuous long paper roll"
-									className={`px-2.5 py-0.5 text-xs font-semibold rounded-md transition-all cursor-pointer ${
-										splitMode === "single"
-											? "bg-background text-foreground shadow-2xs font-bold"
-											: "text-muted-foreground hover:text-foreground"
-									}`}
-								>
-									Single Strip
-								</button>
-							</div>
+						<div className="inline-flex rounded-lg border bg-muted/50 p-0.5 shrink-0">
+							<button
+								type="button"
+								onClick={() => setSplitMode("auto")}
+								title="Automatically split into manageable slips with printer auto-cut"
+								className={`px-2.5 py-1 text-xs font-semibold rounded-md transition-all cursor-pointer flex items-center gap-1 whitespace-nowrap ${
+									splitMode === "auto"
+										? "bg-background text-foreground shadow-2xs font-bold"
+										: "text-muted-foreground hover:text-foreground"
+								}`}
+							>
+								<span>Auto-Cut Split</span>
+								{totalPages > 1 && (
+									<span className="text-[9px] bg-primary/10 text-primary px-1 rounded font-mono font-bold">
+										{totalPages} Slips
+									</span>
+								)}
+							</button>
+							<button
+								type="button"
+								onClick={() => setSplitMode("single")}
+								title="Print as a single continuous long paper roll"
+								className={`px-2.5 py-1 text-xs font-semibold rounded-md transition-all cursor-pointer whitespace-nowrap ${
+									splitMode === "single"
+										? "bg-background text-foreground shadow-2xs font-bold"
+										: "text-muted-foreground hover:text-foreground"
+								}`}
+							>
+								Single Strip
+							</button>
 						</div>
 					</div>
 				</div>
@@ -886,7 +894,7 @@ ${pages
 													<span><strong>{t.date}</strong> {order.date}</span>
 												</div>
 												<div className="flex justify-between items-baseline text-neutral-900">
-													<span><strong>{t.godown}</strong> <u>${translateGodown(order.godown)}</u></span>
+													<span><strong>{t.godown}</strong> <u>{translateGodown(order.godown)}</u></span>
 												</div>
 												<div className="flex justify-between items-baseline border-b-2 border-black pb-1 pt-0.5 font-semibold text-[9.5px]">
 													<span>{order.dateTimeFull} {t.ownerLabel}</span>
@@ -993,6 +1001,18 @@ ${pages
 															</td>
 															<td colSpan={2} className={`border border-black p-1 ${language === "ur" ? "text-right" : "text-left"} text-[10.5px] font-bold`}>
 																<strong>{t.discLabel}</strong> {grossSubtotal > 0 ? `(${Math.round((discountAmount / grossSubtotal) * 100)}%)` : ""}
+															</td>
+														</tr>
+													)}
+
+													{/* Delivery / Fitting Charges if present */}
+													{shippingCharges > 0 && (
+														<tr className="border-b border-black">
+															<td className="border border-black p-1 text-right font-mono font-bold text-xs">
+																+{shippingCharges.toLocaleString()}
+															</td>
+															<td colSpan={2} className={`border border-black p-1 ${language === "ur" ? "text-right" : "text-left"} text-[10.5px] font-bold`}>
+																<strong>{t.shippingLabel}</strong>
 															</td>
 														</tr>
 													)}
