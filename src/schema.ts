@@ -181,6 +181,11 @@ export const orders = pgTable(
     onlineReceived: numeric('online_received', { precision: 12, scale: 2 }).default('0.00').notNull(),
     bankAccountId: varchar('bank_account_id', { length: 50 }),
     bankAccountName: varchar('bank_account_name', { length: 150 }),
+    courierId: varchar('courier_id', { length: 50 }),
+    courierName: varchar('courier_name', { length: 120 }),
+    courierDeductionPercent: numeric('courier_deduction_percent', { precision: 5, scale: 2 }).default('0.00').notNull(),
+    courierDeductionAmount: numeric('courier_deduction_amount', { precision: 12, scale: 2 }).default('0.00').notNull(),
+    courierNetReceivable: numeric('courier_net_receivable', { precision: 12, scale: 2 }).default('0.00').notNull(),
     paymentProofUrl: text('payment_proof_url'),
     changeReturned: numeric('change_returned', { precision: 10, scale: 2 }).default('0.00').notNull(),
     netBalanceAdded: numeric('net_balance_added', { precision: 12, scale: 2 }).default('0.00').notNull(),
@@ -528,6 +533,9 @@ export const purchases = pgTable(
     branchId: varchar('branch_id', { length: 50 })
       .notNull()
       .references(() => branches.id),
+    subtotalAmount: numeric('subtotal_amount', { precision: 12, scale: 2 }).default('0.00').notNull(),
+    discountMode: varchar('discount_mode', { length: 20 }).default('percent').notNull(),
+    discountAmount: numeric('discount_amount', { precision: 12, scale: 2 }).default('0.00').notNull(),
     totalAmount: numeric('total_amount', { precision: 12, scale: 2 }).notNull(),
     paidAmount: numeric('paid_amount', { precision: 12, scale: 2 }).default('0.00').notNull(),
     balanceDue: numeric('balance_due', { precision: 12, scale: 2 }).default('0.00').notNull(),
@@ -631,5 +639,58 @@ export const vendorLedgerTransactionsRelations = relations(vendorLedgerTransacti
   purchase: one(purchases, {
     fields: [vendorLedgerTransactions.purchaseId],
     references: [purchases.id],
+  }),
+}));
+
+// 13. COURIER / COD SERVICES & LEDGER (PostEx, TCS, Leopards, etc.)
+export const couriers = pgTable(
+  'couriers',
+  {
+    id: varchar('id', { length: 50 }).primaryKey(),
+    name: varchar('name', { length: 120 }).notNull(),
+    contactPhone: varchar('contact_phone', { length: 50 }),
+    defaultDeductionPercent: numeric('default_deduction_percent', { precision: 5, scale: 2 }).default('4.00').notNull(),
+    currentBalance: numeric('current_balance', { precision: 12, scale: 2 }).default('0.00').notNull(),
+    isActive: boolean('is_active').default(true).notNull(),
+    notes: text('notes'),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+    updatedAt: timestamp('updated_at').defaultNow().notNull(),
+  },
+  (table) => [index('couriers_active_idx').on(table.isActive)]
+);
+
+export const courierLedgerTransactions = pgTable(
+  'courier_ledger_transactions',
+  {
+    id: varchar('id', { length: 100 }).primaryKey(),
+    courierId: varchar('courier_id', { length: 50 })
+      .notNull()
+      .references(() => couriers.id, { onDelete: 'cascade' }),
+    orderId: varchar('order_id', { length: 50 }),
+    invoiceNumber: varchar('invoice_number', { length: 100 }).notNull(),
+    transactionType: varchar('transaction_type', { length: 30 }).notNull(), // 'COD_DISPATCH' | 'SETTLEMENT'
+    grossAmount: numeric('gross_amount', { precision: 12, scale: 2 }).default('0.00').notNull(),
+    deductionPercent: numeric('deduction_percent', { precision: 5, scale: 2 }).default('0.00').notNull(),
+    deductionAmount: numeric('deduction_amount', { precision: 12, scale: 2 }).default('0.00').notNull(),
+    netAmount: numeric('net_amount', { precision: 12, scale: 2 }).notNull(),
+    runningBalance: numeric('running_balance', { precision: 12, scale: 2 }).notNull(),
+    bankAccountName: varchar('bank_account_name', { length: 150 }),
+    description: text('description').notNull(),
+    transactionDate: timestamp('transaction_date').defaultNow().notNull(),
+  },
+  (table) => [
+    index('courier_tx_courier_idx').on(table.courierId),
+    index('courier_tx_date_idx').on(table.transactionDate),
+  ]
+);
+
+export const couriersRelations = relations(couriers, ({ many }) => ({
+  transactions: many(courierLedgerTransactions),
+}));
+
+export const courierLedgerTransactionsRelations = relations(courierLedgerTransactions, ({ one }) => ({
+  courier: one(couriers, {
+    fields: [courierLedgerTransactions.courierId],
+    references: [couriers.id],
   }),
 }));

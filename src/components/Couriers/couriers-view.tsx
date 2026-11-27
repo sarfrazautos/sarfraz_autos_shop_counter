@@ -1,0 +1,670 @@
+"use client";
+
+import { useState, useEffect, useMemo } from "react";
+import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import {
+	Truck,
+	Plus,
+	Trash2,
+	CheckCircle2,
+	Loader2,
+	Banknote,
+	Percent,
+	Printer,
+	MessageCircle,
+	Landmark,
+	ArrowDownLeft,
+	ArrowUpRight,
+	Pencil,
+} from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Badge } from "@/components/ui/badge";
+import {
+	Dialog,
+	DialogContent,
+	DialogHeader,
+	DialogTitle,
+	DialogDescription,
+	DialogFooter,
+} from "@/components/ui/dialog";
+import { fetchBankAccounts, type BankAccountItem } from "@/lib/api/bank-accounts/bank-accounts-api";
+
+export interface CourierTransaction {
+	id: string;
+	courierId: string;
+	orderId?: string | null;
+	invoiceNumber: string;
+	transactionType: "COD_DISPATCH" | "SETTLEMENT" | string;
+	grossAmount: number;
+	deductionPercent: number;
+	deductionAmount: number;
+	netAmount: number;
+	runningBalance: number;
+	bankAccountName?: string;
+	description: string;
+	transactionDate: string;
+}
+
+export interface CourierItem {
+	id: string;
+	name: string;
+	contactPhone: string;
+	defaultDeductionPercent: number;
+	currentBalance: number;
+	isActive: boolean;
+	notes: string;
+	transactions: CourierTransaction[];
+}
+
+export function CouriersView() {
+	const queryClient = useQueryClient();
+
+	const [selectedCourierId, setSelectedCourierId] = useState<string>("");
+	const [notice, setNotice] = useState<string | null>(null);
+	const showNotice = (msg: string) => {
+		setNotice(msg);
+		setTimeout(() => setNotice(null), 4000);
+	};
+
+	// Add / Edit Courier Modal
+	const [isCourierModalOpen, setIsCourierModalOpen] = useState(false);
+	const [editingCourier, setEditingCourier] = useState<CourierItem | null>(null);
+	const [courierName, setCourierName] = useState("");
+	const [courierPhone, setCourierPhone] = useState("");
+	const [defaultDeduction, setDefaultDeduction] = useState("4");
+	const [courierNotes, setCourierNotes] = useState("");
+
+	// Settlement Modal
+	const [isSettleModalOpen, setIsSettleModalOpen] = useState(false);
+	const [settleAmount, setSettleAmount] = useState<number>(0);
+	const [settleBankName, setSettleBankName] = useState<string>("");
+	const [settleRef, setSettleRef] = useState<string>("");
+	const [settleNotes, setSettleNotes] = useState<string>("");
+	const [bankAccounts, setBankAccounts] = useState<BankAccountItem[]>([]);
+
+	useEffect(() => {
+		fetchBankAccounts(true)
+			.then((res) => {
+				if (res.success && Array.isArray(res.data)) {
+					setBankAccounts(res.data);
+					if (res.data.length > 0) {
+						setSettleBankName(`${res.data[0].bankName} - ${res.data[0].accountNumber}`);
+					}
+				}
+			})
+			.catch(console.error);
+	}, []);
+
+	const { data, isLoading } = useQuery<{ success: boolean; data: CourierItem[] }>({
+		queryKey: ["couriers"],
+		queryFn: async () => {
+			const res = await fetch("/api/couriers");
+			if (!res.ok) throw new Error("Failed to fetch couriers");
+			return res.json();
+		},
+		staleTime: 1000 * 60 * 2,
+	});
+
+	const couriers = useMemo(() => data?.data || [], [data]);
+
+	const activeCourier = useMemo(() => {
+		if (couriers.length === 0) return null;
+		if (selectedCourierId) {
+			const found = couriers.find((c) => c.id === selectedCourierId);
+			if (found) return found;
+		}
+		return couriers[0];
+	}, [couriers, selectedCourierId]);
+
+	const totalReceivable = useMemo(
+		() => couriers.reduce((sum, c) => sum + (c.currentBalance || 0), 0),
+		[couriers]
+	);
+
+	const totalDeductedAll = useMemo(
+		() =>
+			couriers.reduce(
+				(sum, c) =>
+					sum +
+					c.transactions.reduce((tSum, tx) => tSum + (tx.deductionAmount || 0), 0),
+				0
+			),
+		[couriers]
+	);
+
+	const saveCourierMutation = useMutation({
+		mutationFn: async (payload: any) => {
+			const method = editingCourier ? "PUT" : "POST";
+			const res = await fetch("/api/couriers", {
+				method,
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify(payload),
+			});
+			const json = await res.json();
+			if (!res.ok || !json.success) throw new Error(json.error || "Failed to save courier");
+			return json;
+		},
+		onSuccess: () => {
+			queryClient.invalidateQueries({ queryKey: ["couriers"] });
+			setIsCourierModalOpen(false);
+			setEditingCourier(null);
+			showNotice("Courier account saved successfully!");
+		},
+	});
+
+	const deleteCourierMutation = useMutation({
+		mutationFn: async (id: string) => {
+			const res = await fetch(`/api/couriers?id=${encodeURIComponent(id)}`, { method: "DELETE" });
+			const json = await res.json();
+			if (!res.ok || !json.success) throw new Error(json.error || "Failed to delete courier");
+			return json;
+		},
+		onSuccess: () => {
+			queryClient.invalidateQueries({ queryKey: ["couriers"] });
+			setSelectedCourierId("");
+			showNotice("Courier removed.");
+		},
+	});
+
+	const settleMutation = useMutation({
+		mutationFn: async (payload: any) => {
+			const res = await fetch("/api/couriers/settle", {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify(payload),
+			});
+			const json = await res.json();
+			if (!res.ok || !json.success) throw new Error(json.error || "Failed to settle payment");
+			return json;
+		},
+		onSuccess: () => {
+			queryClient.invalidateQueries({ queryKey: ["couriers"] });
+			setIsSettleModalOpen(false);
+			setSettleRef("");
+			setSettleNotes("");
+			showNotice("COD settlement recorded and balance updated!");
+		},
+	});
+
+	const openAddCourier = () => {
+		setEditingCourier(null);
+		setCourierName("");
+		setCourierPhone("");
+		setDefaultDeduction("4");
+		setCourierNotes("");
+		setIsCourierModalOpen(true);
+	};
+
+	const openEditCourier = (c: CourierItem) => {
+		setEditingCourier(c);
+		setCourierName(c.name);
+		setCourierPhone(c.contactPhone);
+		setDefaultDeduction(String(c.defaultDeductionPercent));
+		setCourierNotes(c.notes);
+		setIsCourierModalOpen(true);
+	};
+
+	const handleWhatsAppCourierSummary = () => {
+		if (!activeCourier) return;
+		const msg =
+			`*SARFRAZ AUTOS — COURIER COD LEDGER*\n` +
+			`━━━━━━━━━━━━━━━━━━━━━━━━━\n` +
+			`*Courier:* ${activeCourier.name}\n` +
+			`*Default Tax/Fee:* ${activeCourier.defaultDeductionPercent}%\n` +
+			`*Date:* ${new Date().toLocaleDateString("en-GB")}\n` +
+			`*Pending Receivable:* Rs. ${activeCourier.currentBalance.toLocaleString()}\n` +
+			`━━━━━━━━━━━━━━━━━━━━━━━━━`;
+		window.open(`https://wa.me/?text=${encodeURIComponent(msg)}`, "_blank");
+	};
+
+	return (
+		<div className="flex flex-col gap-6 w-full max-w-[1600px] mx-auto pb-16">
+			{notice && (
+				<div className="rounded-xl border border-emerald-500/40 bg-emerald-500/10 text-emerald-800 dark:text-emerald-300 px-4 py-2.5 text-xs font-semibold flex items-center gap-2 shadow-xs">
+					<CheckCircle2 className="size-4 text-emerald-600" />
+					<span>{notice}</span>
+				</div>
+			)}
+
+			{/* HEADER */}
+			<div className="rounded-2xl border bg-card p-4 sm:p-5 shadow-xs flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+				<div className="flex items-center gap-3">
+					<div className="size-11 rounded-xl bg-primary/10 text-primary flex items-center justify-center shrink-0">
+						<Truck className="size-6" />
+					</div>
+					<div>
+						<div className="flex items-center gap-2">
+							<h1 className="font-heading text-2xl font-bold tracking-tight text-foreground">
+								Couriers & COD Ledger
+							</h1>
+							<Badge variant="outline" className="text-[10px] py-0 px-2 font-mono">
+								PostEx / COD Tax
+							</Badge>
+						</div>
+						<p className="text-xs text-muted-foreground mt-0.5">
+							Track COD dispatches, automatic 2%–4% tax/fee deductions, pending courier receivables, and bank settlements.
+						</p>
+					</div>
+				</div>
+
+				<Button
+					type="button"
+					size="sm"
+					onClick={openAddCourier}
+					className="h-9 px-4 gap-1.5 text-xs font-bold cursor-pointer shrink-0"
+				>
+					<Plus className="size-4" />
+					+ Add Courier Service
+				</Button>
+			</div>
+
+			{/* 3 KPI CARDS */}
+			<div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+				<div className="rounded-2xl border bg-card p-4 shadow-xs space-y-1">
+					<span className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
+						Total Pending COD Receivable
+					</span>
+					<div className="text-2xl font-mono font-black text-emerald-600 dark:text-emerald-400">
+						Rs. {totalReceivable.toLocaleString()}
+					</div>
+					<p className="text-[11px] text-muted-foreground">Net cash expected from courier partners</p>
+				</div>
+
+				<div className="rounded-2xl border bg-card p-4 shadow-xs space-y-1">
+					<span className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
+						Total Tax & COD Fee Deducted
+					</span>
+					<div className="text-2xl font-mono font-black text-rose-600 dark:text-rose-400">
+						Rs. {totalDeductedAll.toLocaleString()}
+					</div>
+					<p className="text-[11px] text-muted-foreground">Cumulative courier tax/service deductions</p>
+				</div>
+
+				<div className="rounded-2xl border bg-card p-4 shadow-xs space-y-1">
+					<span className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
+						Registered Courier Partners
+					</span>
+					<div className="text-2xl font-mono font-black text-foreground">
+						{couriers.length}
+					</div>
+					<p className="text-[11px] text-muted-foreground">Dynamic COD accounts (PostEx, etc.)</p>
+				</div>
+			</div>
+
+			{/* COURIER SELECTOR CARDS */}
+			{isLoading ? (
+				<div className="p-8 text-center text-xs text-muted-foreground">Loading couriers...</div>
+			) : couriers.length === 0 ? (
+				<div className="rounded-2xl border bg-card p-10 text-center space-y-3">
+					<Truck className="size-8 mx-auto text-muted-foreground opacity-50" />
+					<p className="text-sm font-bold">No Couriers Added Yet</p>
+					<Button size="sm" onClick={openAddCourier}>
+						+ Add First Courier (e.g. PostEx)
+					</Button>
+				</div>
+			) : (
+				<div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+					{/* Left: Courier List */}
+					<div className="lg:col-span-4 space-y-3">
+						{couriers.map((c) => {
+							const isSelected = activeCourier?.id === c.id;
+							return (
+								<div
+									key={c.id}
+									onClick={() => setSelectedCourierId(c.id)}
+									className={`rounded-2xl border p-4 cursor-pointer transition-all space-y-2 ${
+										isSelected
+											? "border-primary bg-primary/5 shadow-xs"
+											: "bg-card hover:bg-muted/30"
+									}`}
+								>
+									<div className="flex items-start justify-between gap-2">
+										<div>
+											<div className="flex items-center gap-2">
+												<span className="font-bold text-sm text-foreground">{c.name}</span>
+												<Badge variant="secondary" className="text-[10px] font-mono">
+													-{c.defaultDeductionPercent}% Fee/Tax
+												</Badge>
+											</div>
+											{c.contactPhone && (
+												<span className="text-[11px] text-muted-foreground block mt-0.5">
+													{c.contactPhone}
+												</span>
+											)}
+										</div>
+										<div className="flex items-center gap-1">
+											<Button
+												type="button"
+												size="icon-xs"
+												variant="ghost"
+												onClick={(e) => {
+													e.stopPropagation();
+													openEditCourier(c);
+												}}
+												className="size-7 cursor-pointer"
+											>
+												<Pencil className="size-3.5" />
+											</Button>
+											<Button
+												type="button"
+												size="icon-xs"
+												variant="ghost"
+												onClick={(e) => {
+													e.stopPropagation();
+													if (confirm(`Delete courier "${c.name}"?`)) {
+														deleteCourierMutation.mutate(c.id);
+													}
+												}}
+												className="size-7 text-rose-600 hover:text-rose-700 cursor-pointer"
+											>
+												<Trash2 className="size-3.5" />
+											</Button>
+										</div>
+									</div>
+
+									<div className="flex items-center justify-between pt-2 border-t border-border/50 text-xs">
+										<span className="text-muted-foreground">Pending Receivable:</span>
+										<span className="font-mono font-black text-emerald-600 dark:text-emerald-400 text-sm">
+											Rs. {c.currentBalance.toLocaleString()}
+										</span>
+									</div>
+								</div>
+							);
+						})}
+					</div>
+
+					{/* Right: Selected Courier Ledger */}
+					{activeCourier && (
+						<div className="lg:col-span-8 rounded-2xl border bg-card shadow-xs overflow-hidden flex flex-col">
+							<div className="p-4 sm:p-5 border-b bg-muted/20 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+								<div>
+									<h2 className="text-base font-bold text-foreground flex items-center gap-2">
+										{activeCourier.name} — COD Ledger
+									</h2>
+									<p className="text-xs text-muted-foreground mt-0.5">
+										Pending Receivable:{" "}
+										<strong className="font-mono text-emerald-600">
+											Rs. {activeCourier.currentBalance.toLocaleString()}
+										</strong>{" "}
+										• Default Deduction: <strong>{activeCourier.defaultDeductionPercent}%</strong>
+									</p>
+								</div>
+
+								<div className="flex items-center gap-2 flex-wrap print:hidden">
+									<Button
+										type="button"
+										size="sm"
+										onClick={() => {
+											setSettleAmount(activeCourier.currentBalance);
+											setIsSettleModalOpen(true);
+										}}
+										className="h-8 px-3 gap-1.5 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold cursor-pointer"
+									>
+										<Banknote className="size-3.5" />
+										Record Settlement
+									</Button>
+									<Button
+										type="button"
+										size="sm"
+										variant="outline"
+										onClick={handleWhatsAppCourierSummary}
+										className="h-8 px-3 gap-1.5 text-xs font-semibold cursor-pointer"
+									>
+										<MessageCircle className="size-3.5 text-emerald-600" />
+										WhatsApp
+									</Button>
+									<Button
+										type="button"
+										size="sm"
+										variant="outline"
+										onClick={() => window.print()}
+										className="h-8 px-3 gap-1.5 text-xs font-semibold cursor-pointer"
+									>
+										<Printer className="size-3.5" />
+										Print
+									</Button>
+								</div>
+							</div>
+
+							<div className="overflow-x-auto">
+								<table className="w-full text-xs text-left">
+									<thead className="bg-muted/40 text-muted-foreground font-semibold border-b">
+										<tr>
+											<th className="py-2.5 px-3">Date & Ref</th>
+											<th className="py-2.5 px-3">Type & Description</th>
+											<th className="py-2.5 px-3 text-right">Gross Bill</th>
+											<th className="py-2.5 px-3 text-right">Tax/Fee Deducted</th>
+											<th className="py-2.5 px-3 text-right">Net (+/-)</th>
+											<th className="py-2.5 px-3 text-right">Running Bal</th>
+										</tr>
+									</thead>
+									<tbody className="divide-y divide-border/50">
+										{activeCourier.transactions.length === 0 ? (
+											<tr>
+												<td colSpan={6} className="py-10 text-center text-muted-foreground">
+													No COD dispatches or settlements recorded for {activeCourier.name} yet.
+												</td>
+											</tr>
+										) : (
+											activeCourier.transactions.map((tx) => {
+												const isSettlement = tx.transactionType === "SETTLEMENT";
+												return (
+													<tr key={tx.id} className="hover:bg-muted/20">
+														<td className="py-2.5 px-3 whitespace-nowrap">
+															<div className="font-mono font-bold text-foreground">
+																{tx.invoiceNumber}
+															</div>
+															<div className="text-[10px] text-muted-foreground">
+																{new Date(tx.transactionDate).toLocaleDateString("en-GB")}
+															</div>
+														</td>
+														<td className="py-2.5 px-3">
+															<div className="flex items-center gap-1.5">
+																{isSettlement ? (
+																	<ArrowDownLeft className="size-3.5 text-emerald-600 shrink-0" />
+																) : (
+																	<ArrowUpRight className="size-3.5 text-amber-600 shrink-0" />
+																)}
+																<span className="font-semibold text-foreground">
+																	{isSettlement ? "Settlement Received" : "COD Dispatch"}
+																</span>
+															</div>
+															<div className="text-[10.5px] text-muted-foreground mt-0.5">
+																{tx.description}
+															</div>
+														</td>
+														<td className="py-2.5 px-3 text-right font-mono">
+															Rs. {tx.grossAmount.toLocaleString()}
+														</td>
+														<td className="py-2.5 px-3 text-right font-mono text-rose-600">
+															{tx.deductionAmount > 0
+																? `-Rs. ${tx.deductionAmount.toLocaleString()} (${tx.deductionPercent}%)`
+																: "--"}
+														</td>
+														<td
+															className={`py-2.5 px-3 text-right font-mono font-bold ${
+																isSettlement ? "text-emerald-600" : "text-foreground"
+															}`}
+														>
+															{isSettlement ? "-" : "+"}Rs. {tx.netAmount.toLocaleString()}
+														</td>
+														<td className="py-2.5 px-3 text-right font-mono font-black text-foreground">
+															Rs. {tx.runningBalance.toLocaleString()}
+														</td>
+													</tr>
+												);
+											})
+										)}
+									</tbody>
+								</table>
+							</div>
+						</div>
+					)}
+				</div>
+			)}
+
+			{/* ADD / EDIT COURIER MODAL */}
+			<Dialog open={isCourierModalOpen} onOpenChange={setIsCourierModalOpen}>
+				<DialogContent className="sm:max-w-md">
+					<DialogHeader>
+						<DialogTitle>{editingCourier ? "Edit Courier Service" : "Add New Courier Service"}</DialogTitle>
+						<DialogDescription className="text-xs">
+							Configure courier name and default COD tax/fee deduction percentage (editable per order).
+						</DialogDescription>
+					</DialogHeader>
+					<div className="space-y-3 py-2">
+						<div className="space-y-1">
+							<label className="text-xs font-semibold">Courier Name *</label>
+							<Input
+								value={courierName}
+								onChange={(e) => setCourierName(e.target.value)}
+								placeholder="e.g. PostEx, Leopards, TCS"
+								className="h-9 text-xs"
+							/>
+						</div>
+						<div className="grid grid-cols-2 gap-3">
+							<div className="space-y-1">
+								<label className="text-xs font-semibold">Default Deduction (%) *</label>
+								<Input
+									type="number"
+									step="0.1"
+									min={0}
+									max={100}
+									value={defaultDeduction}
+									onChange={(e) => setDefaultDeduction(e.target.value)}
+									className="h-9 text-xs font-mono font-bold"
+								/>
+							</div>
+							<div className="space-y-1">
+								<label className="text-xs font-semibold">Contact / Helpline</label>
+								<Input
+									value={courierPhone}
+									onChange={(e) => setCourierPhone(e.target.value)}
+									placeholder="042-..."
+									className="h-9 text-xs"
+								/>
+							</div>
+						</div>
+						<div className="space-y-1">
+							<label className="text-xs font-semibold">Notes</label>
+							<Input
+								value={courierNotes}
+								onChange={(e) => setCourierNotes(e.target.value)}
+								placeholder="e.g. 2% Sales Tax + 2% COD Fee"
+								className="h-9 text-xs"
+							/>
+						</div>
+					</div>
+					<DialogFooter>
+						<Button variant="outline" size="sm" onClick={() => setIsCourierModalOpen(false)}>
+							Cancel
+						</Button>
+						<Button
+							size="sm"
+							disabled={saveCourierMutation.isPending || !courierName.trim()}
+							onClick={() =>
+								saveCourierMutation.mutate({
+									id: editingCourier?.id,
+									name: courierName,
+									contactPhone: courierPhone,
+									defaultDeductionPercent: defaultDeduction,
+									notes: courierNotes,
+								})
+							}
+						>
+							{saveCourierMutation.isPending ? "Saving..." : "Save Courier"}
+						</Button>
+					</DialogFooter>
+				</DialogContent>
+			</Dialog>
+
+			{/* SETTLEMENT MODAL */}
+			<Dialog open={isSettleModalOpen} onOpenChange={setIsSettleModalOpen}>
+				<DialogContent className="sm:max-w-md">
+					<DialogHeader>
+						<DialogTitle className="flex items-center gap-2">
+							<Banknote className="size-5 text-emerald-600" />
+							Record Courier COD Settlement
+						</DialogTitle>
+						<DialogDescription className="text-xs">
+							Record payment received from <strong>{activeCourier?.name}</strong> into your bank account.
+						</DialogDescription>
+					</DialogHeader>
+					<div className="space-y-3 py-2">
+						<div className="space-y-1">
+							<label className="text-xs font-semibold flex items-center gap-1">
+								<Landmark className="size-3.5 text-sky-600" />
+								Deposited Bank Account:
+							</label>
+							<select
+								value={settleBankName}
+								onChange={(e) => setSettleBankName(e.target.value)}
+								className="w-full h-9 px-2.5 text-xs font-semibold rounded-lg border bg-background"
+							>
+								{bankAccounts.map((b) => {
+									const label = `${b.bankName} - ${b.accountNumber}`;
+									return (
+										<option key={b.id} value={label}>
+											{label} ({b.accountTitle})
+										</option>
+									);
+								})}
+								<option value="Cash on Counter">Cash on Counter</option>
+							</select>
+						</div>
+						<div className="space-y-1">
+							<label className="text-xs font-semibold">Amount Received (PKR) *</label>
+							<Input
+								type="number"
+								min={1}
+								value={settleAmount}
+								onChange={(e) => setSettleAmount(parseFloat(e.target.value) || 0)}
+								className="h-9 text-sm font-mono font-bold"
+							/>
+						</div>
+						<div className="space-y-1">
+							<label className="text-xs font-semibold">Reference / IBFT Slip #</label>
+							<Input
+								value={settleRef}
+								onChange={(e) => setSettleRef(e.target.value)}
+								placeholder="e.g. POSTEX-BATCH-04"
+								className="h-9 text-xs"
+							/>
+						</div>
+						<div className="space-y-1">
+							<label className="text-xs font-semibold">Notes</label>
+							<Input
+								value={settleNotes}
+								onChange={(e) => setSettleNotes(e.target.value)}
+								placeholder="e.g. 4-day COD settlement batch"
+								className="h-9 text-xs"
+							/>
+						</div>
+					</div>
+					<DialogFooter>
+						<Button variant="outline" size="sm" onClick={() => setIsSettleModalOpen(false)}>
+							Cancel
+						</Button>
+						<Button
+							size="sm"
+							disabled={settleMutation.isPending || settleAmount <= 0}
+							onClick={() =>
+								settleMutation.mutate({
+									courierId: activeCourier?.id,
+									amount: settleAmount,
+									bankAccountName: settleBankName,
+									referenceNumber: settleRef,
+									notes: settleNotes,
+								})
+							}
+							className="bg-emerald-600 hover:bg-emerald-700 text-white"
+						>
+							{settleMutation.isPending ? "Recording..." : "Save Settlement"}
+						</Button>
+					</DialogFooter>
+				</DialogContent>
+			</Dialog>
+		</div>
+	);
+}

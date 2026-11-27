@@ -20,6 +20,9 @@ export interface PurchaseRecord {
 	branchId: string;
 	branchName?: string;
 	branchShortName?: string;
+	subtotalAmount?: number;
+	discountMode?: "percent" | "fixed" | string;
+	discountAmount?: number;
 	totalAmount: number;
 	paidAmount: number;
 	balanceDue: number;

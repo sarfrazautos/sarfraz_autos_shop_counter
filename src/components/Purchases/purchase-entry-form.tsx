@@ -45,6 +45,8 @@ export function PurchaseEntryForm() {
 	const [billNumber, setBillNumber] = useState<string>("");
 	const [branchId, setBranchId] = useState<BranchId>("main");
 	const [paidAmount, setPaidAmount] = useState<number>(0);
+	const [discountMode, setDiscountMode] = useState<"percent" | "fixed">("percent");
+	const [discountInput, setDiscountInput] = useState<string>("0");
 	const [billAttachmentUrl, setBillAttachmentUrl] = useState<string | null>(null);
 	const [remarks, setRemarks] = useState<string>("");
 
@@ -52,6 +54,7 @@ export function PurchaseEntryForm() {
 	const [items, setItems] = useState<PurchaseItem[]>([]);
 	const [productSearch, setProductSearch] = useState<string>("");
 	const [isSubmitting, setIsSubmitting] = useState(false);
+	const [isLoadingDeficit, setIsLoadingDeficit] = useState(false);
 	const [error, setError] = useState<string | null>(null);
 	const [successMsg, setSuccessMsg] = useState<string | null>(null);
 
@@ -62,7 +65,7 @@ export function PurchaseEntryForm() {
 			try {
 				const [vRes, pRes] = await Promise.all([
 					fetch("/api/vendors?limit=100"),
-					fetch("/api/products?limit=200"),
+					fetch("/api/products?all=true"),
 				]);
 				const vData = await vRes.json();
 				const pData = await pRes.json();
@@ -73,8 +76,9 @@ export function PurchaseEntryForm() {
 						setSelectedVendorId(vData.vendors[0].id);
 					}
 				}
-				if (pData.products) {
-					setProductsList(pData.products);
+				const loadedProducts = pData.data || pData.products;
+				if (Array.isArray(loadedProducts)) {
+					setProductsList(loadedProducts);
 				}
 			} catch (err) {
 				console.error("Failed to load metadata:", err);
@@ -155,11 +159,58 @@ export function PurchaseEntryForm() {
 		setItems((prev) => prev.filter((_, i) => i !== index));
 	};
 
+	// 1-Click Special Entry: Load all Negative / Unpurchased Sold Stock for active branch
+	const handleLoadDeficitStock = async () => {
+		setIsLoadingDeficit(true);
+		setError(null);
+		setSuccessMsg(null);
+		try {
+			const res = await fetch(`/api/purchases/deficit-items?branchId=${encodeURIComponent(branchId)}`);
+			const data = await res.json();
+			if (!res.ok || !data.success) {
+				throw new Error(data.error || "Failed to load sold/minus stock items");
+			}
+			const loaded: PurchaseItem[] = (data.items || []).map((it: any) => ({
+				productId: it.productId,
+				productName: it.productName,
+				sku: it.sku,
+				bikeModel: it.bikeModel,
+				purchaseRate: Number(it.purchaseRate) || 0,
+				quantity: Number(it.quantity) || 1,
+				freeQuantity: 0,
+				isNetScheme: false,
+				schemeNote: it.schemeNote || "Sold / Minus Stock",
+				lineTotal: Number(it.lineTotal) || 0,
+			}));
+
+			if (loaded.length === 0) {
+				setSuccessMsg("All stock is balanced! No negative or unpurchased sold items found in this branch.");
+				setTimeout(() => setSuccessMsg(null), 4000);
+				return;
+			}
+
+			setItems(loaded);
+			setRemarks((prev) => prev.trim() || `Special Entry: Auto-loaded ${loaded.length} minus/sold stock items`);
+			setSuccessMsg(`Loaded ${loaded.length} sold / minus stock items! Review rates/discount and click Save.`);
+			setTimeout(() => setSuccessMsg(null), 5000);
+		} catch (err: any) {
+			setError(err.message || "Failed to load minus/sold stock");
+		} finally {
+			setIsLoadingDeficit(false);
+		}
+	};
+
 	// Totals
 	const totalBilledQty = items.reduce((sum, it) => sum + it.quantity, 0);
 	const totalFreeQty = items.reduce((sum, it) => sum + it.freeQuantity, 0);
 	const totalDelivered = totalBilledQty + totalFreeQty;
-	const totalBillPKR = items.reduce((sum, it) => sum + it.lineTotal, 0);
+	const grossSubtotal = items.reduce((sum, it) => sum + it.lineTotal, 0);
+	const rawDiscountVal = parseFloat(discountInput.replace(/[^0-9.]/g, "")) || 0;
+	const discountValue =
+		discountMode === "percent"
+			? Math.min(grossSubtotal, Math.round((grossSubtotal * Math.max(0, rawDiscountVal)) / 100))
+			: Math.min(grossSubtotal, Math.max(0, rawDiscountVal));
+	const totalBillPKR = Math.max(0, grossSubtotal - discountValue);
 
 	// Submit Manual Purchase
 	const handleSubmitManualPurchase = async () => {
@@ -186,6 +237,9 @@ export function PurchaseEntryForm() {
 					invoiceNumber: billNumber || `BILL-${Date.now().toString().slice(-5)}`,
 					branchId,
 					paidAmount: paidAmount || 0,
+					discountMode,
+					discountInput: rawDiscountVal,
+					discountAmount: discountValue,
 					billAttachmentUrl,
 					remarks: remarks || "Manual purchase entry",
 					items,
@@ -361,12 +415,30 @@ export function PurchaseEntryForm() {
 						</div>
 					</div>
 
-					{/* Search Spare Part from Catalog */}
+					{/* Search Spare Part from Catalog + 1-Click Load Minus Stock */}
 					<div className="rounded-2xl border bg-card p-5 shadow-xs space-y-3">
-						<h3 className="font-heading font-bold text-sm text-foreground flex items-center gap-2">
-							<Search className="size-4 text-primary" />
-							Search & Add Spare Parts from Catalog
-						</h3>
+						<div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+							<h3 className="font-heading font-bold text-sm text-foreground flex items-center gap-2">
+								<Search className="size-4 text-primary" />
+								Search & Add Spare Parts from Catalog
+							</h3>
+							<Button
+								type="button"
+								size="sm"
+								variant="outline"
+								disabled={isLoadingDeficit}
+								onClick={handleLoadDeficitStock}
+								className="h-8 px-3 gap-1.5 text-xs font-bold border-amber-500/40 bg-amber-500/10 text-amber-800 dark:text-amber-300 hover:bg-amber-500/20 cursor-pointer shrink-0"
+								title="Auto-load all items with minus/sold stock in the selected branch"
+							>
+								{isLoadingDeficit ? (
+									<Loader2 className="size-3.5 animate-spin" />
+								) : (
+									<Zap className="size-3.5 text-amber-600 fill-amber-500" />
+								)}
+								Load Minus / Sold Stock (1-Click)
+							</Button>
+						</div>
 						<div className="relative">
 							<Search className="size-4 absolute left-3 top-2.5 text-muted-foreground" />
 							<Input
@@ -576,7 +648,58 @@ export function PurchaseEntryForm() {
 									</div>
 									<div className="border-l pl-4">
 										<span className="text-muted-foreground block text-[11px]">
-											Total Bill Value:
+											Gross Subtotal:
+										</span>
+										<strong className="font-mono text-foreground text-sm">
+											Rs. {grossSubtotal.toLocaleString()}
+										</strong>
+									</div>
+									<div className="border-l pl-4 space-y-1">
+										<div className="flex items-center gap-1.5">
+											<span className="text-muted-foreground text-[11px]">Bill Discount:</span>
+											<div className="inline-flex items-center bg-muted p-0.5 rounded border">
+												<button
+													type="button"
+													onClick={() => setDiscountMode("percent")}
+													className={`px-1.5 py-0.5 text-[10px] font-bold rounded cursor-pointer ${
+														discountMode === "percent"
+															? "bg-primary text-primary-foreground"
+															: "text-muted-foreground"
+													}`}
+												>
+													%
+												</button>
+												<button
+													type="button"
+													onClick={() => setDiscountMode("fixed")}
+													className={`px-1.5 py-0.5 text-[10px] font-bold rounded cursor-pointer ${
+														discountMode === "fixed"
+															? "bg-background text-foreground shadow-2xs"
+															: "text-muted-foreground"
+													}`}
+												>
+													Rs.
+												</button>
+											</div>
+										</div>
+										<div className="flex items-center gap-1.5">
+											<Input
+												type="text"
+												value={discountInput}
+												onChange={(e) => setDiscountInput(e.target.value)}
+												placeholder={discountMode === "percent" ? "5" : "500"}
+												className="h-7 w-20 text-xs font-mono font-bold text-right bg-background"
+											/>
+											{discountValue > 0 && (
+												<span className="text-[11px] font-mono font-bold text-emerald-600">
+													(-Rs. {discountValue.toLocaleString()})
+												</span>
+											)}
+										</div>
+									</div>
+									<div className="border-l pl-4">
+										<span className="text-muted-foreground block text-[11px]">
+											Net Purchase Bill:
 										</span>
 										<strong className="font-mono font-black text-rose-600 dark:text-rose-400 text-base">
 											Rs. {totalBillPKR.toLocaleString()}

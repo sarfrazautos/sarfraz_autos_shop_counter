@@ -71,6 +71,9 @@ export async function GET(req: NextRequest) {
       branchId: p.branchId,
       branchName: p.branch?.name || p.branchId,
       branchShortName: p.branch?.shortName || p.branchId,
+      subtotalAmount: parseFloat(p.subtotalAmount || p.totalAmount || '0'),
+      discountMode: p.discountMode || 'percent',
+      discountAmount: parseFloat(p.discountAmount || '0'),
       totalAmount: parseFloat(p.totalAmount || '0'),
       paidAmount: parseFloat(p.paidAmount || '0'),
       balanceDue: parseFloat(p.balanceDue || '0'),
@@ -119,6 +122,9 @@ export async function POST(req: NextRequest) {
       branchId = 'main',
       items,
       paidAmount = 0,
+      discountMode = 'percent',
+      discountInput = 0,
+      discountAmount = 0,
       billAttachmentUrl,
       remarks,
     } = body;
@@ -155,8 +161,15 @@ export async function POST(req: NextRequest) {
       };
     });
 
+    const rawDisc = parseFloat(String(discountInput || discountAmount || '0')) || 0;
+    const computedDiscount =
+      discountMode === 'percent'
+        ? Math.min(subtotal, Math.round((subtotal * Math.max(0, rawDisc)) / 100))
+        : Math.min(subtotal, Math.max(0, parseFloat(String(discountAmount || rawDisc)) || 0));
+    const netTotal = Math.max(0, subtotal - computedDiscount);
+
     const paid = parseFloat(paidAmount || '0') || 0;
-    const balanceDue = Math.max(0, subtotal - paid);
+    const balanceDue = Math.max(0, netTotal - paid);
     const paymentStatus = balanceDue <= 0 ? 'Paid' : paid > 0 ? 'Partial' : 'Unpaid';
 
     // 1. Insert Purchase
@@ -168,7 +181,10 @@ export async function POST(req: NextRequest) {
         vendorId,
         vendorName: vendorName || 'Vendor',
         branchId,
-        totalAmount: subtotal.toFixed(2),
+        subtotalAmount: subtotal.toFixed(2),
+        discountMode: discountMode === 'fixed' ? 'fixed' : 'percent',
+        discountAmount: computedDiscount.toFixed(2),
+        totalAmount: netTotal.toFixed(2),
         paidAmount: paid.toFixed(2),
         balanceDue: balanceDue.toFixed(2),
         paymentStatus,
@@ -235,8 +251,12 @@ export async function POST(req: NextRequest) {
 
     if (vendorRecord) {
       const currentBal = parseFloat(vendorRecord.currentBalance || '0');
-      const newBalAfterBill = currentBal + subtotal;
+      const newBalAfterBill = currentBal + netTotal;
       const finalBal = newBalAfterBill - paid;
+      const discNote =
+        computedDiscount > 0
+          ? ` | Disc: -Rs. ${computedDiscount.toLocaleString()} (${discountMode === 'percent' ? `${rawDisc}%` : 'Flat'})`
+          : '';
 
       // Bill transaction
       await db.insert(vendorLedgerTransactions).values({
@@ -244,12 +264,12 @@ export async function POST(req: NextRequest) {
         vendorId,
         purchaseId,
         transactionType: 'BILL',
-        amount: subtotal.toFixed(2),
+        amount: netTotal.toFixed(2),
         balanceAfter: newBalAfterBill.toFixed(2),
         paymentMode: 'On Bill Credit',
         referenceNumber: billNumber,
         proofAttachmentUrl: billAttachmentUrl || null,
-        description: `Purchase Bill #${billNumber} (${cleanItems.length} items received in ${branchId})`,
+        description: `Purchase Bill #${billNumber} (${cleanItems.length} items received in ${branchId})${discNote}`,
       });
 
       // If paid amount > 0, insert payment transaction

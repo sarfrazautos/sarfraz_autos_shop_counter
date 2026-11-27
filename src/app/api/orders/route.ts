@@ -9,6 +9,8 @@ import {
   customerLedgerTransactions,
   notifications,
   tradeSchemes,
+  couriers,
+  courierLedgerTransactions,
 } from '@/schema';
 import { sql, and, eq, ilike, desc } from 'drizzle-orm';
 
@@ -220,6 +222,11 @@ export async function POST(req: NextRequest) {
       onlineReceived = 0,
       bankAccountId = null,
       bankAccountName = null,
+      courierId = null,
+      courierName = null,
+      courierDeductionPercent = 0,
+      courierDeductionAmount = 0,
+      courierNetReceivable = 0,
       paymentProofUrl = null,
       changeReturned = 0,
       netBalanceAdded = 0,
@@ -282,6 +289,11 @@ export async function POST(req: NextRequest) {
       onlineReceived: parseFloat(onlineReceived || 0).toFixed(2),
       bankAccountId: bankAccountId || null,
       bankAccountName: bankAccountName || null,
+      courierId: courierId || null,
+      courierName: courierName || null,
+      courierDeductionPercent: parseFloat(String(courierDeductionPercent || 0)).toFixed(2),
+      courierDeductionAmount: parseFloat(String(courierDeductionAmount || 0)).toFixed(2),
+      courierNetReceivable: parseFloat(String(courierNetReceivable || 0)).toFixed(2),
       paymentProofUrl: paymentProofUrl || null,
       changeReturned: parseFloat(changeReturned).toFixed(2),
       netBalanceAdded: parseFloat(netBalanceAdded).toFixed(2),
@@ -326,7 +338,7 @@ export async function POST(req: NextRequest) {
         });
 
         if (branchStockRecord) {
-          const newQty = Math.max(0, branchStockRecord.stockQuantity - qty);
+          const newQty = branchStockRecord.stockQuantity - qty;
           await db
             .update(productBranchStock)
             .set({ stockQuantity: newQty, updatedAt: new Date() })
@@ -342,7 +354,7 @@ export async function POST(req: NextRequest) {
             .update(products)
             .set({
               totalStock: newTotalStock,
-              status: newTotalStock === 0 ? 'Out of Stock' : newTotalStock <= 15 ? 'Low Stock' : 'In Stock',
+              status: newTotalStock <= 0 ? 'Out of Stock' : newTotalStock <= 15 ? 'Low Stock' : 'In Stock',
               updatedAt: new Date(),
             })
             .where(eq(products.id, prodId));
@@ -381,6 +393,44 @@ export async function POST(req: NextRequest) {
           currentBalance: updatedBal.toFixed(2),
         })
         .where(eq(customers.id, existingCust.id));
+    }
+
+    // 4. Courier COD Ledger Update if dispatched via Courier (e.g. PostEx)
+    const netCourierRec = parseFloat(String(courierNetReceivable || 0)) || 0;
+    if (paymentMethod === 'COD / Courier' && courierId && netCourierRec > 0) {
+      const courierRec = await db.query.couriers.findFirst({
+        where: eq(couriers.id, courierId),
+      });
+      if (courierRec) {
+        const curCourierBal = Number(courierRec.currentBalance || 0);
+        const nextCourierBal = curCourierBal + netCourierRec;
+        const dedPct = parseFloat(String(courierDeductionPercent || 0)) || 0;
+        const dedAmt = parseFloat(String(courierDeductionAmount || 0)) || 0;
+
+        await db.insert(courierLedgerTransactions).values({
+          id: `CTX-ORD-${orderId}`,
+          courierId: courierRec.id,
+          orderId,
+          invoiceNumber,
+          transactionType: 'COD_DISPATCH',
+          grossAmount: parseFloat(String(totalAmount || 0)).toFixed(2),
+          deductionPercent: dedPct.toFixed(2),
+          deductionAmount: dedAmt.toFixed(2),
+          netAmount: netCourierRec.toFixed(2),
+          runningBalance: nextCourierBal.toFixed(2),
+          bankAccountName: null,
+          description: `COD Invoice #${invoiceNumber} (${customerName}) — ${dedPct}% Tax/Fee Deducted`,
+          transactionDate: new Date(),
+        });
+
+        await db
+          .update(couriers)
+          .set({
+            currentBalance: nextCourierBal.toFixed(2),
+            updatedAt: new Date(),
+          })
+          .where(eq(couriers.id, courierRec.id));
+      }
     }
 
     // 4. Notification

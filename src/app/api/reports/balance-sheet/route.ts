@@ -1,0 +1,140 @@
+import { NextRequest, NextResponse } from 'next/server';
+import { db } from '@/db';
+import { products, productBranchStock, branches, vendors, customers, couriers } from '@/schema';
+import { eq } from 'drizzle-orm';
+
+export async function GET(req: NextRequest) {
+  try {
+    const { searchParams } = new URL(req.url);
+    const branchId = searchParams.get('branchId') || 'all';
+
+    // 1. Fetch all branches, products with branch stock, vendors, customers, and couriers dynamically
+    const [allBranches, allProducts, allVendors, allCustomers, allCouriers] = await Promise.all([
+      db.query.branches.findMany(),
+      db.query.products.findMany({
+        with: {
+          branchStock: true,
+        },
+      }),
+      db.query.vendors.findMany(),
+      db.query.customers.findMany(),
+      db.query.couriers.findMany(),
+    ]);
+
+    // 2. Compute Stock Value (Cost & Wholesale) dynamically
+    let totalStockUnits = 0;
+    let totalStockCostValue = 0;
+    let totalStockWholesaleValue = 0;
+    let negativeStockItemsCount = 0;
+    let negativeStockUnits = 0;
+
+    const branchMap = new Map<
+      string,
+      { branchId: string; branchName: string; shortName: string; units: number; costValue: number; wholesaleValue: number }
+    >();
+
+    for (const b of allBranches) {
+      branchMap.set(b.id, {
+        branchId: b.id,
+        branchName: b.name,
+        shortName: b.shortName,
+        units: 0,
+        costValue: 0,
+        wholesaleValue: 0,
+      });
+    }
+
+    for (const prod of allProducts) {
+      const costPrice = Number(prod.costPrice || 0);
+      const wholesalePrice = Number(prod.wholesalePrice || 0);
+
+      for (const bs of prod.branchStock || []) {
+        const qty = Number(bs.stockQuantity || 0);
+        const bEntry = branchMap.get(bs.branchId);
+        if (bEntry && qty > 0) {
+          bEntry.units += qty;
+          bEntry.costValue += qty * costPrice;
+          bEntry.wholesaleValue += qty * wholesalePrice;
+        }
+
+        if (branchId === 'all' || bs.branchId === branchId) {
+          if (qty < 0) {
+            negativeStockItemsCount += 1;
+            negativeStockUnits += Math.abs(qty);
+          } else {
+            totalStockUnits += qty;
+            totalStockCostValue += qty * costPrice;
+            totalStockWholesaleValue += qty * wholesalePrice;
+          }
+        }
+      }
+    }
+
+    // 3. Vendor Payables (What we owe to suppliers)
+    const vendorRows = allVendors
+      .map((v) => ({
+        id: v.id,
+        name: v.name,
+        phone: v.phone || '--',
+        city: v.city || '--',
+        openingBalance: Number(v.openingBalance || 0),
+        currentBalance: Number(v.currentBalance || 0),
+      }))
+      .sort((a, b) => b.currentBalance - a.currentBalance);
+
+    const totalVendorPayable = vendorRows.reduce((sum, v) => sum + v.currentBalance, 0);
+
+    // 4. Customer Receivables (What customers owe us)
+    const customerRows = allCustomers
+      .filter((c) => c.id !== 'walkin')
+      .map((c) => ({
+        id: c.id,
+        name: c.name,
+        phone: c.phone || '--',
+        city: c.city || '--',
+        route: c.route || '--',
+        salesman: c.salesman || '--',
+        openingBalance: Number(c.openingBalance || 0),
+        currentBalance: Number(c.currentBalance || 0),
+      }))
+      .sort((a, b) => b.currentBalance - a.currentBalance);
+
+    const totalCustomerReceivable = customerRows.reduce((sum, c) => sum + c.currentBalance, 0);
+    const totalCourierReceivable = allCouriers.reduce((sum, cr) => sum + Number(cr.currentBalance || 0), 0);
+
+    const totalAssets = totalStockCostValue + totalCustomerReceivable + totalCourierReceivable;
+    const netPosition = totalAssets - totalVendorPayable;
+
+    return NextResponse.json({
+      success: true,
+      data: {
+        branchId,
+        branches: Array.from(branchMap.values()),
+        summary: {
+          totalStockUnits,
+          totalStockCostValue: Math.round(totalStockCostValue),
+          totalStockWholesaleValue: Math.round(totalStockWholesaleValue),
+          negativeStockItemsCount,
+          negativeStockUnits,
+          totalVendorPayable: Math.round(totalVendorPayable),
+          activeVendorsWithPayable: vendorRows.filter((v) => v.currentBalance > 0).length,
+          totalVendorsCount: vendorRows.length,
+          totalCustomerReceivable: Math.round(totalCustomerReceivable),
+          totalCourierReceivable: Math.round(totalCourierReceivable),
+          activeCustomersWithReceivable: customerRows.filter((c) => c.currentBalance > 0).length,
+          totalCustomersCount: customerRows.length,
+          totalAssets: Math.round(totalAssets),
+          netPosition: Math.round(netPosition),
+        },
+        vendors: vendorRows,
+        customers: customerRows,
+      },
+    });
+  } catch (error: any) {
+    console.error('GET /api/reports/balance-sheet error:', error);
+    return NextResponse.json(
+      { success: false, error: error.message || 'Failed to compute balance sheet' },
+      { status: 500 }
+    );
+  }
+}

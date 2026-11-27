@@ -46,6 +46,7 @@ import {
 	RotateCcw,
 	Landmark,
 	Lock,
+	Truck,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -375,11 +376,14 @@ export function CounterView() {
 	const [discountInput, setDiscountInput] = useState<string>("0");
 	const [shippingOrFitting, setShippingOrFitting] = useState<number>(0);
 	const [cashReceived, setCashReceived] = useState<number>(0);
-	const [registerPaymentMode, setRegisterPaymentMode] = useState<"cash" | "online" | "split" | "credit">("cash");
+	const [registerPaymentMode, setRegisterPaymentMode] = useState<"cash" | "online" | "split" | "credit" | "cod">("cash");
 	const [onlineReceived, setOnlineReceived] = useState<number>(0);
 	const [bankAccounts, setBankAccounts] = useState<BankAccountItem[]>([]);
 	const [selectedBankAccountId, setSelectedBankAccountId] = useState<string | null>(null);
 	const [selectedBankAccountName, setSelectedBankAccountName] = useState<string | null>(null);
+	const [couriers, setCouriers] = useState<Array<{ id: string; name: string; defaultDeductionPercent: number }>>([]);
+	const [selectedCourierId, setSelectedCourierId] = useState<string>("");
+	const [courierDeductionPct, setCourierDeductionPct] = useState<number>(4);
 	const [paymentSlipUrl, setPaymentSlipUrl] = useState<string | null>(null);
 	const [isUploadingSlip, setIsUploadingSlip] = useState(false);
 	const [previewSlipModalOpen, setPreviewSlipModalOpen] = useState(false);
@@ -410,7 +414,7 @@ export function CounterView() {
 		return () => clearInterval(interval);
 	}, []);
 
-	// Fetch active bank accounts for online / split payments
+	// Fetch active bank accounts & couriers for online / split / COD payments
 	useEffect(() => {
 		fetchBankAccounts(true)
 			.then((res) => {
@@ -421,6 +425,17 @@ export function CounterView() {
 				}
 			})
 			.catch((err) => console.error("Failed to load bank accounts:", err));
+
+		fetch("/api/couriers?active=true")
+			.then((r) => r.json())
+			.then((res) => {
+				if (res.success && Array.isArray(res.data) && res.data.length > 0) {
+					setCouriers(res.data);
+					setSelectedCourierId(res.data[0].id);
+					setCourierDeductionPct(Number(res.data[0].defaultDeductionPercent || 4));
+				}
+			})
+			.catch((err) => console.error("Failed to load couriers:", err));
 	}, []);
 
 	// Stock lookup helper for active branch
@@ -1051,10 +1066,10 @@ export function CounterView() {
 				subtotalAmount: subtotal,
 				totalAmount: subtotal,
 				shippingCharges: shippingOrFitting,
-				cashReceived: registerPaymentMode === "online" ? 0 : registerPaymentMode === "credit" ? 0 : cashReceived,
+				cashReceived: registerPaymentMode === "online" || registerPaymentMode === "credit" || registerPaymentMode === "cod" ? 0 : cashReceived,
 				onlineReceived: registerPaymentMode === "online" ? onlineReceived : registerPaymentMode === "split" ? onlineReceived : 0,
 				netBill: netBill,
-				finalBalance: changeReturn < 0 ? Math.abs(changeReturn) : 0,
+				finalBalance: registerPaymentMode === "cod" ? 0 : changeReturn < 0 ? Math.abs(changeReturn) : 0,
 				discountAmount: discountValue,
 				openingBalance: customer.currentBalance ?? customer.openingBalance ?? 0,
 				status: "Completed",
@@ -1078,6 +1093,8 @@ export function CounterView() {
 						? "Online Transfer"
 						: registerPaymentMode === "split"
 						? "Split (Cash + Online)"
+						: registerPaymentMode === "cod"
+						? `COD (${couriers.find((c) => c.id === selectedCourierId)?.name || "Courier"})`
 						: registerPaymentMode === "credit" || customer.paymentMethod === "Credit / Khata"
 						? "On Credit / COD"
 						: customer.paymentMethod === "Online Transfer"
@@ -1086,6 +1103,13 @@ export function CounterView() {
 				godown: currentBranch.name.toUpperCase(),
 				remarks: schemeRemarks,
 			};
+
+			const selectedCourierObj = couriers.find((c) => c.id === selectedCourierId);
+			const codDeductionAmt =
+				registerPaymentMode === "cod"
+					? Math.round((netBill * Math.max(0, courierDeductionPct)) / 100)
+					: 0;
+			const codNetRec = registerPaymentMode === "cod" ? Math.max(0, netBill - codDeductionAmt) : 0;
 
 			// Push order to Neon PostgreSQL database
 			await createOrder({
@@ -1100,9 +1124,16 @@ export function CounterView() {
 						? "Online Transfer"
 						: registerPaymentMode === "split"
 						? "Split (Cash + Online)"
+						: registerPaymentMode === "cod"
+						? "COD / Courier"
 						: registerPaymentMode === "credit" || customer.paymentMethod === "Credit / Khata"
 						? "Credit / Khata"
 						: customer.paymentMethod,
+				courierId: registerPaymentMode === "cod" ? selectedCourierId || null : null,
+				courierName: registerPaymentMode === "cod" ? selectedCourierObj?.name || null : null,
+				courierDeductionPercent: registerPaymentMode === "cod" ? courierDeductionPct : 0,
+				courierDeductionAmount: codDeductionAmt,
+				courierNetReceivable: codNetRec,
 				paymentProofUrl: paymentSlipUrl || null,
 				items: cart.map((ci) => {
 					const sch = calculateItemScheme(ci);
@@ -2377,16 +2408,16 @@ export function CounterView() {
 									)}
 								</div>
 
-								{/* 4 Mode Buttons */}
-								<div className="grid grid-cols-4 gap-1 p-1 bg-muted/60 rounded-xl border">
+								{/* 5 Mode Buttons */}
+								<div className="grid grid-cols-5 gap-1 p-1 bg-muted/60 rounded-xl border">
 									<button
 										type="button"
 										onClick={() => {
 											setRegisterPaymentMode("cash");
-											setCashReceived(netBill);
+											setCashReceived(0);
 											setOnlineReceived(0);
 										}}
-										className={`py-1.5 px-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer flex items-center justify-center gap-1 ${
+										className={`py-1.5 px-1 rounded-lg text-[11px] font-bold transition-all cursor-pointer flex items-center justify-center gap-1 ${
 											registerPaymentMode === "cash"
 												? "bg-background text-foreground shadow-2xs border"
 												: "text-muted-foreground hover:text-foreground"
@@ -2403,7 +2434,7 @@ export function CounterView() {
 											setCashReceived(0);
 											setOnlineReceived(netBill);
 										}}
-										className={`py-1.5 px-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer flex items-center justify-center gap-1 ${
+										className={`py-1.5 px-1 rounded-lg text-[11px] font-bold transition-all cursor-pointer flex items-center justify-center gap-1 ${
 											registerPaymentMode === "online"
 												? "bg-background text-sky-600 dark:text-sky-400 shadow-2xs border border-sky-500/30"
 												: "text-muted-foreground hover:text-foreground"
@@ -2421,7 +2452,7 @@ export function CounterView() {
 											setCashReceived(half);
 											setOnlineReceived(netBill - half);
 										}}
-										className={`py-1.5 px-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer flex items-center justify-center gap-1 ${
+										className={`py-1.5 px-1 rounded-lg text-[11px] font-bold transition-all cursor-pointer flex items-center justify-center gap-1 ${
 											registerPaymentMode === "split"
 												? "bg-background text-amber-600 dark:text-amber-400 shadow-2xs border border-amber-500/30"
 												: "text-muted-foreground hover:text-foreground"
@@ -2438,7 +2469,7 @@ export function CounterView() {
 											setCashReceived(0);
 											setOnlineReceived(0);
 										}}
-										className={`py-1.5 px-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer flex items-center justify-center gap-1 ${
+										className={`py-1.5 px-1 rounded-lg text-[11px] font-bold transition-all cursor-pointer flex items-center justify-center gap-1 ${
 											registerPaymentMode === "credit"
 												? "bg-background text-rose-600 dark:text-rose-400 shadow-2xs border border-rose-500/30"
 												: "text-muted-foreground hover:text-foreground"
@@ -2447,11 +2478,91 @@ export function CounterView() {
 										<FileText className="size-3.5 text-rose-600 shrink-0" />
 										<span>Khata</span>
 									</button>
+
+									<button
+										type="button"
+										onClick={() => {
+											setRegisterPaymentMode("cod");
+											setCashReceived(0);
+											setOnlineReceived(0);
+										}}
+										className={`py-1.5 px-1 rounded-lg text-[11px] font-bold transition-all cursor-pointer flex items-center justify-center gap-1 ${
+											registerPaymentMode === "cod"
+												? "bg-background text-indigo-600 dark:text-indigo-400 shadow-2xs border border-indigo-500/30"
+												: "text-muted-foreground hover:text-foreground"
+										}`}
+									>
+										<Truck className="size-3.5 text-indigo-600 shrink-0" />
+										<span>COD</span>
+									</button>
 								</div>
 							</div>
 
 							{/* DYNAMIC TENDER INPUTS BASED ON PAYMENT MODE */}
 							<div className="space-y-2.5">
+								{/* 0. COURIER / COD MODE */}
+								{registerPaymentMode === "cod" && (
+									<div className="p-3 rounded-xl border border-indigo-500/30 bg-indigo-500/5 space-y-2.5">
+										<div className="flex items-center justify-between">
+											<span className="text-xs font-bold text-indigo-900 dark:text-indigo-300 flex items-center gap-1.5">
+												<Truck className="size-3.5 text-indigo-600" />
+												Courier Partner & Tax Deduction
+											</span>
+											<Link href="/dashboard/couriers" className="text-[10px] text-indigo-600 hover:underline font-bold">
+												Courier Ledger ↗
+											</Link>
+										</div>
+
+										<div className="grid grid-cols-3 gap-2">
+											<div className="col-span-2 space-y-1">
+												<label className="text-[10.5px] font-semibold text-muted-foreground">Select Courier:</label>
+												<select
+													value={selectedCourierId}
+													onChange={(e) => {
+														const cid = e.target.value;
+														setSelectedCourierId(cid);
+														const found = couriers.find((c) => c.id === cid);
+														if (found) setCourierDeductionPct(Number(found.defaultDeductionPercent || 0));
+													}}
+													className="w-full h-8 px-2 text-xs font-semibold rounded-lg border bg-background"
+												>
+													{couriers.map((c) => (
+														<option key={c.id} value={c.id}>
+															{c.name} (-{c.defaultDeductionPercent}%)
+														</option>
+													))}
+												</select>
+											</div>
+											<div className="space-y-1">
+												<label className="text-[10.5px] font-semibold text-muted-foreground">Tax / Fee %:</label>
+												<input
+													type="number"
+													step="0.1"
+													min={0}
+													max={100}
+													value={courierDeductionPct}
+													onChange={(e) => setCourierDeductionPct(Math.max(0, parseFloat(e.target.value) || 0))}
+													className="w-full h-8 px-2 text-xs font-mono font-bold text-right rounded-lg border bg-background"
+												/>
+											</div>
+										</div>
+
+										<div className="pt-2 border-t border-indigo-500/20 text-xs space-y-1">
+											<div className="flex justify-between text-muted-foreground">
+												<span>Tax / COD Deduction ({courierDeductionPct}%):</span>
+												<span className="font-mono text-rose-600 font-bold">
+													- Rs. {Math.round((netBill * courierDeductionPct) / 100).toLocaleString()}
+												</span>
+											</div>
+											<div className="flex justify-between font-bold text-foreground">
+												<span>Net Receivable from Courier:</span>
+												<span className="font-mono text-emerald-600 dark:text-emerald-400 text-sm font-black">
+													Rs. {Math.max(0, netBill - Math.round((netBill * courierDeductionPct) / 100)).toLocaleString()}
+												</span>
+											</div>
+										</div>
+									</div>
+								)}
 								{/* 1. CASH ONLY */}
 								{registerPaymentMode === "cash" && (
 									<div className="space-y-2">

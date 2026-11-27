@@ -23,6 +23,8 @@ import {
 	Building2,
 	TrendingUp,
 	Landmark,
+	Scale,
+	Truck,
 } from "lucide-react";
 
 export type SidebarNavItem = {
@@ -112,9 +114,19 @@ export const navGroups: SidebarNavGroup[] = [
 				icon: <Landmark className="size-4" />,
 			},
 			{
+				title: "Couriers & COD Ledger",
+				path: "/dashboard/couriers",
+				icon: <Truck className="size-4" />,
+			},
+			{
 				title: "Aging Receivables",
 				path: "/dashboard/reports/aging",
 				icon: <Clock className="size-4" />,
+			},
+			{
+				title: "Business Balance Sheet",
+				path: "/dashboard/reports/balance-sheet",
+				icon: <Scale className="size-4" />,
 			},
 		],
 	},
