@@ -59,9 +59,13 @@ export function expandBillRows(
 		totalDeliveredPieces += it.quantity + freeUnits;
 		totalFreePieces += freeUnits;
 
-		// Clean sublabel of free bonus tags to avoid repetitive text
+		// Clean sublabel of free bonus / fixed rate tags to avoid repetitive text
+		const isFixedRateItem = Boolean((it as any).isFixedRate) || Boolean(it.subLabel && /Fixed\s*Rate/i.test(it.subLabel));
 		const cleanSubLabel = it.subLabel
-			? it.subLabel.replace(/\[🎁\s*\+\d+\s*Free[^\]]*\]/gi, "").trim()
+			? it.subLabel
+					.replace(/\[🎁\s*\+\d+\s*Free[^\]]*\]/gi, "")
+					.replace(/\[🔒\s*Fixed\s*Rate\]/gi, "")
+					.trim()
 			: "";
 
 		const baseRate = it.originalRate || it.rate;
@@ -69,7 +73,7 @@ export function expandBillRows(
 		if (freeUnits > 0 && it.quantity > 0) {
 			effectiveRate = Math.round((it.rate * it.quantity) / (it.quantity + freeUnits));
 		}
-		if (discountRatio > 0) {
+		if (discountRatio > 0 && !isFixedRateItem) {
 			effectiveRate = Math.round(effectiveRate * (1 - discountRatio) * 10) / 10;
 		}
 
@@ -154,7 +158,12 @@ export function InvoiceSheet({ order, isOpen, onClose }: InvoiceSheetProps) {
 			: discountAmount > 0 && order.totalAmount <= order.netBill
 			? order.netBill + discountAmount
 			: order.totalAmount;
-	const discountRatio = grossSubtotal > 0 && discountAmount > 0 ? (discountAmount / grossSubtotal) : 0;
+	const fixedItemsTotal = order.items.reduce((sum, it) => {
+		const isFixed = Boolean((it as any).isFixedRate) || Boolean(it.subLabel && /Fixed\s*Rate/i.test(it.subLabel));
+		return isFixed ? sum + it.total : sum;
+	}, 0);
+	const discountableGross = Math.max(0, grossSubtotal - fixedItemsTotal);
+	const discountRatio = discountableGross > 0 && discountAmount > 0 ? (discountAmount / discountableGross) : 0;
 	const { rows: billRows, totalDeliveredPieces } = expandBillRows(order.items, discountRatio);
 	const openingBal = order.openingBalance ?? 0;
 

@@ -66,6 +66,7 @@ export interface CounterCartItem {
 	schemeRate?: number;
 	isSchemeActive?: boolean;
 	isSchemeDisabled?: boolean;
+	isFixedRate?: boolean;
 	freeQuantityOverride?: number | null;
 	quantity: number;
 	unit: string;

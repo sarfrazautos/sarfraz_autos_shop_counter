@@ -45,6 +45,7 @@ import {
 	Zap,
 	RotateCcw,
 	Landmark,
+	Lock,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -574,6 +575,15 @@ export function CounterView() {
 		showFlashNotice("Updated Free bonus units for item");
 	};
 
+	// Toggle Fixed Rate (exempts item from overall bill % discount)
+	const toggleFixedRate = (id: string) => {
+		setCart((prev) =>
+			prev.map((item) =>
+				item.id === id ? { ...item, isFixedRate: !item.isFixedRate } : item
+			)
+		);
+	};
+
 	// Master Net Scheme controls for entire cart
 	const [isNetSchemeModalOpen, setIsNetSchemeModalOpen] = useState(false);
 
@@ -705,21 +715,34 @@ export function CounterView() {
 		return cart.reduce((sum, item) => sum + item.rate * item.quantity, 0);
 	}, [cart]);
 
-	// Auto-calculated Counter Discount (supports Flat PKR or Percentage %)
+	const discountableSubtotal = useMemo(() => {
+		return cart.reduce(
+			(sum, item) => (item.isFixedRate ? sum : sum + item.rate * item.quantity),
+			0
+		);
+	}, [cart]);
+
+	const fixedSubtotal = subtotal - discountableSubtotal;
+
+	// Auto-calculated Counter Discount (supports Flat PKR or Percentage % — % applies ONLY to non-fixed items)
 	const discountValue = useMemo(() => {
 		const raw = parseFloat(discountInput.replace(/[^0-9.]/g, "")) || 0;
 		if (discountMode === "percent") {
-			return Math.min(subtotal, Math.round((subtotal * Math.max(0, raw)) / 100));
+			return Math.min(
+				discountableSubtotal,
+				Math.round((discountableSubtotal * Math.max(0, raw)) / 100)
+			);
 		}
 		return Math.min(subtotal, Math.max(0, raw));
-	}, [subtotal, discountMode, discountInput]);
+	}, [subtotal, discountableSubtotal, discountMode, discountInput]);
 
 	const handleSwitchDiscountToPercent = () => {
 		if (discountMode === "percent") return;
 		setDiscountMode("percent");
 		const cur = parseFloat(discountInput) || 0;
-		if (subtotal > 0 && cur > 0 && cur <= subtotal) {
-			const pct = ((cur / subtotal) * 100).toFixed(1).replace(/\.0$/, "");
+		const base = discountableSubtotal > 0 ? discountableSubtotal : subtotal;
+		if (base > 0 && cur > 0 && cur <= base) {
+			const pct = ((cur / base) * 100).toFixed(1).replace(/\.0$/, "");
 			setDiscountInput(pct);
 		}
 	};
@@ -983,9 +1006,10 @@ export function CounterView() {
 						: (isSchemeOn && sch.freeUnits > 0)
 						? ` [🎁 +${sch.freeUnits} Free Bonus Included]`
 						: "";
+					const fixedTag = ci.isFixedRate ? " [🔒 Fixed Rate]" : "";
 					return {
 						name: ci.name,
-						subLabel: `${ci.bikeModel.toUpperCase()} (${ci.category})${schemeTag}`,
+						subLabel: `${ci.bikeModel.toUpperCase()} (${ci.category})${schemeTag}${fixedTag}`,
 						quantity: ci.quantity,
 						rate: ci.rate,
 						total: ci.rate * ci.quantity,
@@ -1652,70 +1676,87 @@ export function CounterView() {
 																	)}
 																</div>
 
-																{/* Below Heading Line 2: Scheme & Net Badges (or Custom Spot Deal Badge) */}
-																{(item.tradeScheme || schemeInfo.freeUnits > 0) && (
-																	<div className="flex items-center gap-1.5 mt-1.5 flex-wrap">
-																		{item.tradeScheme ? (
-																			<>
-																				{/* Single Clean Interactive Scheme Pill */}
+																{/* Below Heading Line 2: Scheme, Net & Fixed Rate Badges */}
+																<div className="flex items-center gap-1.5 mt-1.5 flex-wrap">
+																	{item.tradeScheme ? (
+																		<>
+																			{/* Single Clean Interactive Scheme Pill */}
+																			<button
+																				type="button"
+																				onClick={() => toggleSchemeDisabled(item.id)}
+																				className={`text-[9.5px] font-bold px-2 py-0.5 rounded-full border transition-all cursor-pointer flex items-center gap-1 shrink-0 ${
+																					item.isSchemeDisabled
+																						? "bg-rose-50/80 border-rose-300 text-rose-700 dark:bg-rose-950/40 dark:border-rose-800 dark:text-rose-300"
+																						: item.isSchemeActive
+																						? "bg-amber-500/15 border-amber-500/50 text-amber-800 dark:text-amber-200"
+																						: "bg-emerald-500/10 hover:bg-emerald-500/20 border-emerald-500/40 text-emerald-800 dark:text-emerald-300"
+																				}`}
+																				title={
+																					item.isSchemeDisabled
+																						? "Scheme is OFF (0 free pieces). Click to turn ON scheme."
+																						: "Scheme is ON. Click to turn OFF scheme."
+																				}
+																			>
+																				{item.isSchemeDisabled ? (
+																					<>
+																						<X className="size-2.5 text-rose-500 stroke-[3]" />
+																						<span>Scheme Off</span>
+																					</>
+																				) : (
+																					<>
+																						<Check className="size-2.5 text-emerald-600 stroke-[3]" />
+																						<span>{schemeInfo.shortLabel || "Scheme On"}</span>
+																					</>
+																				)}
+																			</button>
+
+																			{/* Wholesale Net Scheme Button */}
+																			{!item.isSchemeDisabled && (
 																				<button
 																					type="button"
-																					onClick={() => toggleSchemeDisabled(item.id)}
-																					className={`text-[9.5px] font-bold px-2 py-0.5 rounded-full border transition-all cursor-pointer flex items-center gap-1 shrink-0 ${
-																						item.isSchemeDisabled
-																							? "bg-rose-50/80 border-rose-300 text-rose-700 dark:bg-rose-950/40 dark:border-rose-800 dark:text-rose-300"
-																							: item.isSchemeActive
-																							? "bg-amber-500/15 border-amber-500/50 text-amber-800 dark:text-amber-200"
-																							: "bg-emerald-500/10 hover:bg-emerald-500/20 border-emerald-500/40 text-emerald-800 dark:text-emerald-300"
+																					onClick={() => toggleNetScheme(item.id)}
+																					className={`text-[9.5px] font-bold px-2 py-0.5 rounded-full border transition-colors cursor-pointer flex items-center gap-1 shrink-0 ${
+																						item.isSchemeActive
+																							? "bg-amber-500 text-white border-amber-600 shadow-2xs"
+																							: "bg-muted/40 hover:bg-muted text-muted-foreground border-border hover:border-amber-400"
 																					}`}
 																					title={
-																						item.isSchemeDisabled
-																							? "Scheme is OFF (0 free pieces). Click to turn ON scheme."
-																							: "Scheme is ON. Click to turn OFF scheme."
+																						item.isSchemeActive
+																							? "Net Scheme Active (Cash Discount, 0 Free). Click for Normal Free pieces."
+																							: "Switch to Net Scheme (Cash Discount, 0 Free pieces)"
 																					}
 																				>
-																					{item.isSchemeDisabled ? (
-																						<>
-																							<X className="size-2.5 text-rose-500 stroke-[3]" />
-																							<span>Scheme Off</span>
-																						</>
-																					) : (
-																						<>
-																							<Check className="size-2.5 text-emerald-600 stroke-[3]" />
-																							<span>{schemeInfo.shortLabel || "Scheme On"}</span>
-																						</>
-																					)}
+																					<Zap className="size-2.5 fill-current" />
+																					<span>Net</span>
 																				</button>
+																			)}
+																		</>
+																	) : schemeInfo.freeUnits > 0 ? (
+																		<span className="text-[9.5px] font-bold px-2 py-0.5 rounded-full border bg-emerald-500/10 border-emerald-500/40 text-emerald-800 dark:text-emerald-300 flex items-center gap-1 shrink-0">
+																			<Gift className="size-2.5 text-emerald-600" />
+																			<span>Spot Deal: {item.quantity} + {schemeInfo.freeUnits} Free</span>
+																		</span>
+																	) : null}
 
-																				{/* Wholesale Net Scheme Button */}
-																				{!item.isSchemeDisabled && (
-																					<button
-																						type="button"
-																						onClick={() => toggleNetScheme(item.id)}
-																						className={`text-[9.5px] font-bold px-2 py-0.5 rounded-full border transition-colors cursor-pointer flex items-center gap-1 shrink-0 ${
-																							item.isSchemeActive
-																								? "bg-amber-500 text-white border-amber-600 shadow-2xs"
-																								: "bg-muted/40 hover:bg-muted text-muted-foreground border-border hover:border-amber-400"
-																						}`}
-																						title={
-																							item.isSchemeActive
-																								? "Net Scheme Active (Cash Discount, 0 Free). Click for Normal Free pieces."
-																								: "Switch to Net Scheme (Cash Discount, 0 Free pieces)"
-																						}
-																					>
-																						<Zap className="size-2.5 fill-current" />
-																						<span>Net</span>
-																					</button>
-																				)}
-																			</>
-																		) : (
-																			<span className="text-[9.5px] font-bold px-2 py-0.5 rounded-full border bg-emerald-500/10 border-emerald-500/40 text-emerald-800 dark:text-emerald-300 flex items-center gap-1 shrink-0">
-																				<Gift className="size-2.5 text-emerald-600" />
-																				<span>Spot Deal: {item.quantity} + {schemeInfo.freeUnits} Free</span>
-																			</span>
-																		)}
-																	</div>
-																)}
+																	{/* Fixed Rate (No % Discount) Toggle */}
+																	<button
+																		type="button"
+																		onClick={() => toggleFixedRate(item.id)}
+																		className={`text-[9.5px] font-bold px-2 py-0.5 rounded-full border transition-all cursor-pointer flex items-center gap-1 shrink-0 ${
+																			item.isFixedRate
+																				? "bg-slate-800 text-white border-slate-900 dark:bg-amber-500 dark:text-slate-950 dark:border-amber-400 shadow-2xs"
+																				: "bg-muted/40 hover:bg-muted text-muted-foreground border-border hover:border-slate-400"
+																		}`}
+																		title={
+																			item.isFixedRate
+																				? "Fixed Rate ON — Overall bill % discount will NOT apply to this item. Click to allow discount."
+																				: "Click to mark Fixed Rate (exempt from overall bill % discount)"
+																		}
+																	>
+																		<Lock className="size-2.5" />
+																		<span>{item.isFixedRate ? "Fixed (No Disc)" : "Fixed"}</span>
+																	</button>
+																</div>
 															</div>
 														</div>
 													</td>
@@ -2168,6 +2209,18 @@ export function CounterView() {
 									Rs. {subtotal.toLocaleString()}
 								</span>
 							</div>
+
+							{fixedSubtotal > 0 && (
+								<div className="flex items-center justify-between py-1 px-2 rounded-lg bg-amber-500/10 border border-amber-500/30 text-[11px]">
+									<span className="text-amber-800 dark:text-amber-300 font-semibold flex items-center gap-1">
+										<Lock className="size-3" />
+										Fixed Items (No % Disc): Rs. {fixedSubtotal.toLocaleString()}
+									</span>
+									<span className="font-mono font-bold text-foreground">
+										Disc on: Rs. {discountableSubtotal.toLocaleString()}
+									</span>
+								</div>
+							)}
 
 							<div className="py-1.5 border-b border-border/40 space-y-1">
 								<div className="flex items-center justify-between">
