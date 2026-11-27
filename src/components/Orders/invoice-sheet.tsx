@@ -195,12 +195,61 @@ export function InvoiceSheet({ order, isOpen, onClose }: InvoiceSheetProps) {
 			: `(Continuation Slip — Page ${pIdx + 1} of ${totalPages})`;
 	};
 
+	// Resolve active branch header dynamically based on order.branchId or godown
+	const resolvedBranchKey: "main" | "branch-2" | "branch-3" =
+		order.branchId === "branch-2" ||
+		(!order.branchId && (order.godown?.includes("GULSHAN") || order.branchName?.includes("Gulshan")))
+			? "branch-2"
+			: order.branchId === "branch-3" ||
+			  (!order.branchId && (order.godown?.includes("DHA") || order.branchName?.includes("DHA")))
+			? "branch-3"
+			: "main";
+
+	const branchHeaders = {
+		main: {
+			en: {
+				shopName: "SARFRAZ AUTOS (SHAHMIR)",
+				address: "SHOP #23 TAJ MEHAL QASIM AUTO MKT, SADDAR",
+				cityPhone: "KARACHI, 03331285556, 03332624410",
+			},
+			ur: {
+				shopName: "سرفراز آٹوز (شہمیر)",
+				address: "دکان نمبر 23، تاج محل قاسم آٹو مارکیٹ، صدر",
+				cityPhone: "کراچی، 03331285556، 03332624410",
+			},
+		},
+		"branch-2": {
+			en: {
+				shopName: "SARFRAZ AUTOS — GULSHAN BRANCH",
+				address: "PLOT 14-C, BLOCK 13-D, GULSHAN-E-IQBAL",
+				cityPhone: "KARACHI, 0333-2624410",
+			},
+			ur: {
+				shopName: "سرفراز آٹوز — گلشن اقبال برانچ",
+				address: "پلاٹ 14-C، بلاک 13-D، گلشن اقبال",
+				cityPhone: "کراچی، 0333-2624410",
+			},
+		},
+		"branch-3": {
+			en: {
+				shopName: "SARFRAZ AUTOS — DHA BRANCH",
+				address: "COMMERCIAL AREA B, PHASE 2, DHA",
+				cityPhone: "KARACHI, 0315-2666263",
+			},
+			ur: {
+				shopName: "سرفراز آٹوز — ڈی ایچ اے برانچ",
+				address: "کمرشل ایریا B، فیز 2، ڈی ایچ اے",
+				cityPhone: "کراچی، 0315-2666263",
+			},
+		},
+	}[resolvedBranchKey];
+
 	// Translation dictionaries
 	const t = {
 		en: {
-			shopName: "SARFRAZ AUTOS (SHAHMIR)",
-			address: "SHOP #23 TAJ MEHAL QASIM AUTO MKT, SADDAR",
-			cityPhone: "KARACHI, 03331285556, 03332624410",
+			shopName: branchHeaders.en.shopName,
+			address: branchHeaders.en.address,
+			cityPhone: branchHeaders.en.cityPhone,
 			pageText: getPageLabel(0),
 			customerLabel: "CUSTOMER / PARTY",
 			invNo: "Inv #",
@@ -228,9 +277,9 @@ export function InvoiceSheet({ order, isOpen, onClose }: InvoiceSheetProps) {
 			ownerLabel: "OWNER",
 		},
 		ur: {
-			shopName: "سرفراز آٹوز (شہمیر)",
-			address: "دکان نمبر 23، تاج محل قاسم آٹو مارکیٹ، صدر",
-			cityPhone: "کراچی، 03331285556، 03332624410",
+			shopName: branchHeaders.ur.shopName,
+			address: branchHeaders.ur.address,
+			cityPhone: branchHeaders.ur.cityPhone,
 			pageText: getPageLabel(0),
 			customerLabel: "گاہک / پارٹی کا نام",
 			invNo: "بل نمبر",
