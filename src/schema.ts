@@ -218,6 +218,7 @@ export const orderItems = pgTable(
     isSchemeApplied: boolean('is_scheme_applied').default(false).notNull(),
     schemeRate: numeric('scheme_rate', { precision: 10, scale: 2 }),
     quantity: integer('quantity').notNull(),
+    freeQuantity: integer('free_quantity').default(0).notNull(),
     lineTotal: numeric('line_total', { precision: 12, scale: 2 }).notNull(),
   },
   (table) => [index('order_items_order_idx').on(table.orderId)]

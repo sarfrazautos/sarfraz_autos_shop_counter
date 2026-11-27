@@ -1151,6 +1151,7 @@ export function CounterView() {
 							? ci.rate
 							: (isSchemeOn && (ci.schemeRate || (sch.hasScheme ? sch.effectiveRate : null))),
 						quantity: ci.quantity,
+						freeQuantity: (isSchemeOn && sch.freeUnits > 0) ? sch.freeUnits : 0,
 						lineTotal: ci.rate * ci.quantity,
 					};
 				}),

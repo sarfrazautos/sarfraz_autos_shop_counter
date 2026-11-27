@@ -35,6 +35,8 @@ interface EditableOrderItem {
 	name: string;
 	subLabel?: string;
 	quantity: number;
+	freeQuantity: number;
+	isSchemeApplied?: boolean;
 	rate: number;
 	total: number;
 }
@@ -89,6 +91,8 @@ export function OrderEditForm({ orderId }: { orderId: string }) {
 						name: it.name || "Item",
 						subLabel: it.subLabel || "",
 						quantity: Number(it.quantity) || 1,
+						freeQuantity: Number(it.freeQuantity) || 0,
+						isSchemeApplied: Boolean(it.isSchemeApplied || (Number(it.freeQuantity) || 0) > 0),
 						rate: Number(it.rate) || 0,
 						total: Number(it.total) || Number(it.quantity) * Number(it.rate),
 					}))
@@ -149,15 +153,18 @@ export function OrderEditForm({ orderId }: { orderId: string }) {
 		return Math.max(0, netBill - totalReceived);
 	}, [netBill, totalReceived]);
 
-	const handleItemChange = (index: number, field: "quantity" | "rate", val: number) => {
+	const handleItemChange = (index: number, field: "quantity" | "rate" | "freeQuantity", val: number) => {
 		setItems((prev) => {
 			const updated = [...prev];
 			const cur = updated[index];
 			const nextQty = field === "quantity" ? Math.max(1, val) : cur.quantity;
+			const nextFreeQty = field === "freeQuantity" ? Math.max(0, val) : cur.freeQuantity;
 			const nextRate = field === "rate" ? Math.max(0, val) : cur.rate;
 			updated[index] = {
 				...cur,
 				quantity: nextQty,
+				freeQuantity: nextFreeQty,
+				isSchemeApplied: nextFreeQty > 0 ? true : cur.isSchemeApplied,
 				rate: nextRate,
 				total: nextQty * nextRate,
 			};
@@ -201,6 +208,8 @@ export function OrderEditForm({ orderId }: { orderId: string }) {
 					id: it.id,
 					name: it.name,
 					quantity: it.quantity,
+					freeQuantity: it.freeQuantity || 0,
+					isSchemeApplied: Boolean(it.isSchemeApplied || (it.freeQuantity || 0) > 0),
 					rate: it.rate,
 					lineTotal: it.quantity * it.rate,
 				})),
@@ -456,7 +465,12 @@ export function OrderEditForm({ orderId }: { orderId: string }) {
 							Order Items ({items.length})
 						</h3>
 						<span className="text-xs text-muted-foreground font-mono">
-							Total Delivered Qty: <strong>{items.reduce((s, it) => s + (Number(it.quantity) || 0), 0)}</strong>
+							Total Delivered Qty: <strong>{items.reduce((s, it) => s + (Number(it.quantity) || 0) + (Number(it.freeQuantity) || 0), 0)}</strong>
+							{items.some((it) => (it.freeQuantity || 0) > 0) && (
+								<span className="ml-1.5 text-emerald-600 font-bold">
+									(+{items.reduce((s, it) => s + (Number(it.freeQuantity) || 0), 0)} Free)
+								</span>
+							)}
 						</span>
 					</div>
 
@@ -467,6 +481,7 @@ export function OrderEditForm({ orderId }: { orderId: string }) {
 									<th className="py-2.5 px-3">Item Description</th>
 									<th className="py-2.5 px-3 w-32 text-center">Rate (PKR)</th>
 									<th className="py-2.5 px-3 w-28 text-center">Qty</th>
+									<th className="py-2.5 px-3 w-24 text-center">Free Qty</th>
 									<th className="py-2.5 px-3 w-32 text-right">Line Total (PKR)</th>
 									<th className="py-2.5 px-2 w-10 text-center"></th>
 								</tr>
@@ -504,6 +519,17 @@ export function OrderEditForm({ orderId }: { orderId: string }) {
 													handleItemChange(idx, "quantity", parseInt(e.target.value) || 1)
 												}
 												className="h-8 w-24 text-center font-mono font-bold text-xs mx-auto bg-background"
+											/>
+										</td>
+										<td className="py-2.5 px-3 text-center">
+											<Input
+												type="number"
+												min={0}
+												value={it.freeQuantity}
+												onChange={(e) =>
+													handleItemChange(idx, "freeQuantity", parseInt(e.target.value) || 0)
+												}
+												className="h-8 w-20 text-center font-mono font-bold text-xs mx-auto bg-emerald-50/60 dark:bg-emerald-950/30 border-emerald-200 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300"
 											/>
 										</td>
 										<td className="py-2.5 px-3 text-right font-mono font-bold text-foreground">

@@ -77,15 +77,17 @@ export async function GET(req: NextRequest) {
 
     const formatted = orderRows.map((o) => {
       const itemsList = o.items.map((i) => {
-        const sch = schemeByProdId.get(i.productId);
-        let freeQuantity = 0;
-        if (
-          sch &&
-          sch.schemeType === 'buy_x_get_y' &&
-          sch.buyQuantity > 0 &&
-          (i.isSchemeApplied || (o.remarks && o.remarks.includes('Trade Scheme')))
-        ) {
-          freeQuantity = Math.floor(i.quantity / sch.buyQuantity) * sch.freeQuantity;
+        let freeQuantity = Number((i as any).freeQuantity) || 0;
+        if (freeQuantity === 0) {
+          const sch = schemeByProdId.get(i.productId);
+          if (
+            sch &&
+            sch.schemeType === 'buy_x_get_y' &&
+            sch.buyQuantity > 0 &&
+            (i.isSchemeApplied || (o.remarks && o.remarks.includes('Trade Scheme')))
+          ) {
+            freeQuantity = Math.floor(i.quantity / sch.buyQuantity) * sch.freeQuantity;
+          }
         }
 
         return {
@@ -326,6 +328,7 @@ export async function POST(req: NextRequest) {
         isSchemeApplied: Boolean(it.isSchemeActive || it.isSchemeApplied),
         schemeRate: it.schemeRate ? parseFloat(it.schemeRate).toFixed(2) : null,
         quantity: qty,
+        freeQuantity: parseInt(String(it.freeQuantity || 0), 10) || 0,
         lineTotal: lineTotal.toFixed(2),
       });
 
