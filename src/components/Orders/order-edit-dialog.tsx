@@ -51,6 +51,7 @@ import {
 import { updateOrder } from "@/lib/api/orders/orders-api";
 import { fetchBankAccounts, type BankAccountItem } from "@/lib/api/bank-accounts/bank-accounts-api";
 import { fetchProducts, type ProductItem } from "@/lib/api/products/products-api";
+import { CustomerSearchSelect } from "@/components/Counter/customer-search-select";
 import type { OrderRecord, OrderStatus, OrderType } from "./types";
 
 interface OrderEditDialogProps {
@@ -78,6 +79,7 @@ export function OrderEditDialog({
 	onClose,
 	onOrderUpdated,
 }: OrderEditDialogProps) {
+	const [selectedCustomerId, setSelectedCustomerId] = useState<string>("walkin");
 	const [customerName, setCustomerName] = useState("");
 	const [customerPhone, setCustomerPhone] = useState("");
 	const [customerCity, setCustomerCity] = useState("Karachi");
@@ -125,6 +127,7 @@ export function OrderEditDialog({
 	// Synchronize state when order changes
 	useEffect(() => {
 		if (order) {
+			setSelectedCustomerId(order.customerId || "walkin");
 			setCustomerName(order.customerName || "");
 			setCustomerPhone(order.customerPhone === "N/A" ? "" : order.customerPhone || "");
 			setCustomerCity(order.customerCity || "Karachi");
@@ -358,6 +361,7 @@ export function OrderEditDialog({
 
 		try {
 			await updateOrder(order.id, {
+				customerId: selectedCustomerId,
 				customerName: customerName.trim() || "Walk-in Retail Customer",
 				customerPhone: customerPhone.trim(),
 				customerCity: customerCity.trim() || "Karachi",
@@ -444,8 +448,58 @@ export function OrderEditDialog({
 						<div className="rounded-xl border bg-card p-4 sm:p-5 shadow-xs space-y-3.5">
 							<h4 className="text-xs font-bold uppercase tracking-wider text-muted-foreground flex items-center gap-2">
 								<User className="size-4 text-primary" />
-								Customer Information
+								Customer Information & Khata Account Link
 							</h4>
+
+							{/* Registered Khata Customer Selector (Transfer Walk-in / Retail Bill to Khata Ledger) */}
+							<div className="p-3 rounded-xl border bg-muted/20 space-y-2">
+								<div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1">
+									<label className="text-xs font-bold text-foreground">
+										Link Registered Khata Account (Transfer to Customer Ledger):
+									</label>
+									{selectedCustomerId && selectedCustomerId !== "walkin" ? (
+										<span className="text-[10.5px] font-semibold text-emerald-700 dark:text-emerald-400">
+											✅ Linked to Khata Ledger (Balance Due Rs. {balanceDue.toLocaleString()} will sync)
+										</span>
+									) : (
+										<span className="text-[10.5px] text-muted-foreground">
+											Walk-in / Unlinked (Select customer below to post to Khata)
+										</span>
+									)}
+								</div>
+
+								<CustomerSearchSelect
+									selectedCustomerId={selectedCustomerId}
+									onSelectCustomer={(c) => {
+										const nextId = c.id || "walkin";
+										setSelectedCustomerId(nextId);
+										setCustomerName(c.name);
+										setCustomerPhone(c.phone === "--" ? "" : c.phone || "");
+										setCustomerCity(c.city === "--" ? "Karachi" : c.city || "Karachi");
+									}}
+								/>
+
+								{selectedCustomerId && selectedCustomerId !== "walkin" && paymentMethod !== "Credit / Khata" && balanceDue === 0 && (
+									<div className="flex items-center justify-between gap-2 pt-1 text-[11px] bg-amber-500/10 border border-amber-500/30 rounded-lg px-2.5 py-1.5">
+										<span className="text-amber-800 dark:text-amber-300 font-medium">
+											Bill is currently marked Paid (Balance Due: Rs. 0). Switch to Credit / Khata to post Rs. {netBill.toLocaleString()} to Ledger?
+										</span>
+										<Button
+											type="button"
+											size="xs"
+											variant="outline"
+											onClick={() => {
+												setPaymentMethod("Credit / Khata");
+												setCashReceived(0);
+												setOnlineReceived(0);
+											}}
+											className="h-6 px-2 text-[10.5px] font-bold border-amber-500/50 text-amber-900 dark:text-amber-200 hover:bg-amber-500/20 shrink-0 cursor-pointer"
+										>
+											Post to Khata
+										</Button>
+									</div>
+								)}
+							</div>
 
 							<div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
 								<div className="space-y-1">
@@ -779,6 +833,9 @@ export function OrderEditDialog({
 													setOnlineReceived(netBill);
 												} else if (val === "Cash on Counter") {
 													setCashReceived(netBill);
+													setOnlineReceived(0);
+												} else if (val === "Credit / Khata") {
+													setCashReceived(0);
 													setOnlineReceived(0);
 												}
 											}}

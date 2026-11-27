@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { db } from '@/db';
-import { orders, orderItems, tradeSchemes } from '@/schema';
+import { orders, orderItems, tradeSchemes, customers, customerLedgerTransactions } from '@/schema';
 import { eq } from 'drizzle-orm';
 import type { OrderRecord } from '@/components/Orders/types';
 
@@ -77,6 +77,7 @@ export async function GET(
     const formatted: OrderRecord = {
       id: `#${o.invoiceNumber}`,
       invoiceNumber: o.invoiceNumber,
+      customerId: o.customerId || null,
       customerName: o.customerName,
       customerCity: o.customerCity,
       customerAddress: `${o.customerCity}, Pakistan`,
@@ -139,6 +140,7 @@ export async function PATCH(
     }
 
     const updatePayload: Record<string, any> = {};
+    if (body.customerId !== undefined) updatePayload.customerId = body.customerId || 'walkin';
     if (body.customerName !== undefined) updatePayload.customerName = body.customerName;
     if (body.customerPhone !== undefined) updatePayload.customerPhone = body.customerPhone;
     if (body.customerCity !== undefined) updatePayload.customerCity = body.customerCity;
@@ -164,6 +166,110 @@ export async function PATCH(
         .update(orders)
         .set(updatePayload)
         .where(eq(orders.id, existing.id));
+    }
+
+    // Synchronize Customer Khata Ledger if customerId or balance changed
+    const targetCustomerId =
+      body.customerId !== undefined ? body.customerId || 'walkin' : existing.customerId;
+    const newNetBalance =
+      body.netBalanceAdded !== undefined
+        ? Number(body.netBalanceAdded) || 0
+        : Number(existing.netBalanceAdded || 0);
+    const itemsCount = Array.isArray(body.items) ? body.items.length : existing.items.length;
+
+    const existingLedgerTx = await db.query.customerLedgerTransactions.findFirst({
+      where: eq(customerLedgerTransactions.orderId, existing.id),
+    });
+
+    // If order previously had a ledger entry on a DIFFERENT customer, reverse it from old customer
+    if (existingLedgerTx && existingLedgerTx.customerId !== targetCustomerId) {
+      const oldCust = await db.query.customers.findFirst({
+        where: eq(customers.id, existingLedgerTx.customerId),
+      });
+      if (oldCust) {
+        const reversedBal = Math.max(
+          0,
+          Number(oldCust.currentBalance || 0) - Number(existingLedgerTx.debitAmount || 0)
+        );
+        await db
+          .update(customers)
+          .set({ currentBalance: reversedBal.toFixed(2) })
+          .where(eq(customers.id, oldCust.id));
+      }
+      await db
+        .delete(customerLedgerTransactions)
+        .where(eq(customerLedgerTransactions.id, existingLedgerTx.id));
+    }
+
+    // Apply or update ledger entry on the target registered Khata customer
+    const targetCust =
+      targetCustomerId && targetCustomerId !== 'walkin'
+        ? await db.query.customers.findFirst({
+            where: eq(customers.id, targetCustomerId),
+          })
+        : null;
+
+    if (targetCust) {
+      const sameCustTx =
+        existingLedgerTx && existingLedgerTx.customerId === targetCust.id
+          ? existingLedgerTx
+          : null;
+
+      if (sameCustTx) {
+        const oldDebit = Number(sameCustTx.debitAmount || 0);
+        const diff = newNetBalance - oldDebit;
+        const updatedCustBal = Math.max(0, Number(targetCust.currentBalance || 0) + diff);
+
+        await db
+          .update(customers)
+          .set({ currentBalance: updatedCustBal.toFixed(2) })
+          .where(eq(customers.id, targetCust.id));
+
+        if (newNetBalance > 0) {
+          await db
+            .update(customerLedgerTransactions)
+            .set({
+              debitAmount: newNetBalance.toFixed(2),
+              runningBalance: updatedCustBal.toFixed(2),
+              description: `Sale Invoice #${existing.invoiceNumber} (${itemsCount} items)`,
+              proofUrl:
+                body.paymentProofUrl !== undefined
+                  ? body.paymentProofUrl || null
+                  : existing.paymentProofUrl,
+            })
+            .where(eq(customerLedgerTransactions.id, sameCustTx.id));
+        } else {
+          await db
+            .delete(customerLedgerTransactions)
+            .where(eq(customerLedgerTransactions.id, sameCustTx.id));
+        }
+      } else if (newNetBalance > 0) {
+        const currentBal = Number(targetCust.currentBalance || 0);
+        const updatedBal = currentBal + newNetBalance;
+
+        await db.insert(customerLedgerTransactions).values({
+          id: `CLT-ORD-${existing.id}-${Date.now()}`,
+          customerId: targetCust.id,
+          orderId: existing.id,
+          voucherNumber: existing.invoiceNumber,
+          transactionType: 'Sale Invoice',
+          description: `Sale Invoice #${existing.invoiceNumber} (${itemsCount} items)`,
+          debitAmount: newNetBalance.toFixed(2),
+          creditAmount: '0.00',
+          runningBalance: updatedBal.toFixed(2),
+          collectorName: 'Counter Cashier',
+          proofUrl:
+            body.paymentProofUrl !== undefined
+              ? body.paymentProofUrl || null
+              : existing.paymentProofUrl,
+          transactionDate: new Date(),
+        });
+
+        await db
+          .update(customers)
+          .set({ currentBalance: updatedBal.toFixed(2) })
+          .where(eq(customers.id, targetCust.id));
+      }
     }
 
     // If items were updated

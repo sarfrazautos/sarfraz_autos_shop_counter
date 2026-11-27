@@ -19,6 +19,7 @@ export interface OrderItem {
 export interface OrderRecord {
 	id: string; // e.g. "#SA-56143"
 	invoiceNumber: string; // e.g. "SA-64276"
+	customerId?: string | null;
 	customerName: string; // e.g. "Afraz"
 	customerCity: string; // e.g. "Karachi"
 	customerAddress?: string;

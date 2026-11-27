@@ -141,6 +141,7 @@ export async function GET(req: NextRequest) {
       return {
         id: `#${o.invoiceNumber}`,
         invoiceNumber: o.invoiceNumber,
+        customerId: o.customerId || null,
         customerName: o.customerName,
         customerCity: o.customerCity,
         customerAddress: `${o.customerCity}, Pakistan`,

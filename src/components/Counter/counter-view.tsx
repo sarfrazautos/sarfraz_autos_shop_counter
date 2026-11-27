@@ -619,12 +619,24 @@ export function CounterView() {
 		if (typeof selected === "string") {
 			if (selected === "walkin") {
 				setCustomer(DEFAULT_WALKIN_CUSTOMER);
+				setRegisterPaymentMode("cash");
+				setCashReceived(0);
+				setOnlineReceived(0);
 				showFlashNotice("Loaded Walk-in Wholesale Customer");
 			}
 		} else {
 			setCustomer(selected);
 			if (selected.paymentMethod === "Credit / Khata") {
+				setRegisterPaymentMode("credit");
 				setCashReceived(0);
+				setOnlineReceived(0);
+			} else if (selected.paymentMethod === "Online Transfer") {
+				setRegisterPaymentMode("online");
+				setCashReceived(0);
+			} else {
+				setRegisterPaymentMode("cash");
+				setCashReceived(0);
+				setOnlineReceived(0);
 			}
 			showFlashNotice(`Loaded ${selected.name} (Khata: Rs. ${(selected.currentBalance || 0).toLocaleString()})`);
 		}
@@ -826,10 +838,9 @@ export function CounterView() {
 		return Math.max(0, total);
 	}, [subtotal, discountValue, shippingOrFitting]);
 
-	// Auto match received payments based on active payment mode
+	// Keep payment fields clean based on active payment mode (no cash autofill — defaults to 0)
 	useEffect(() => {
 		if (registerPaymentMode === "cash") {
-			setCashReceived(netBill);
 			setOnlineReceived(0);
 		} else if (registerPaymentMode === "online") {
 			setCashReceived(0);
@@ -958,6 +969,14 @@ export function CounterView() {
 					return;
 				}
 			}
+		}
+
+		// Validation: Cash mode requires entering received cash amount (prevent saving with 0)
+		if (registerPaymentMode === "cash" && netBill > 0 && cashReceived <= 0) {
+			showErrorNotice(
+				"Please enter Cash Tender / Received amount (or click Exact), or switch Payment Method to Khata if unpaid."
+			);
+			return;
 		}
 
 		// Validation: Cash underpayment check for Walk-in customer
