@@ -69,6 +69,7 @@ export function LedgerView() {
 	const queryClient = useQueryClient();
 
 	const [selectedCustomerId, setSelectedCustomerId] = useState<string>("");
+	const [selectedSalesman, setSelectedSalesman] = useState<string>("all");
 	const [customerSearchTerm, setCustomerSearchTerm] = useState<string>("");
 	const [isDropdownOpen, setIsDropdownOpen] = useState(false);
 	const [isAddCustomerOpen, setIsAddCustomerOpen] = useState(false);
@@ -133,11 +134,31 @@ export function LedgerView() {
 		}));
 	}, [ledgerData]);
 
-	// Filter suggestions based on what user types
+	// Dynamic list of unique Salesmen / Recovery Officers from registered accounts
+	const salesmenList = useMemo(() => {
+		const set = new Set<string>();
+		accounts.forEach((a) => {
+			const s = (a.salesman || "").trim();
+			if (s && s !== "--") set.add(s);
+		});
+		return Array.from(set).sort((a, b) => a.localeCompare(b));
+	}, [accounts]);
+
+	// Accounts filtered by selected salesman
+	const salesmanFilteredAccounts = useMemo(() => {
+		if (selectedSalesman === "all") return accounts;
+		return accounts.filter((a) => a.salesman === selectedSalesman);
+	}, [accounts, selectedSalesman]);
+
+	const salesmanTotalReceivable = useMemo(() => {
+		return salesmanFilteredAccounts.reduce((sum, a) => sum + (a.currentBalance || 0), 0);
+	}, [salesmanFilteredAccounts]);
+
+	// Filter suggestions based on what user types (within salesman filter)
 	const suggestedAccounts = useMemo(() => {
-		if (!customerSearchTerm.trim()) return accounts;
+		if (!customerSearchTerm.trim()) return salesmanFilteredAccounts;
 		const term = customerSearchTerm.toLowerCase().trim();
-		return accounts.filter(
+		return salesmanFilteredAccounts.filter(
 			(acc) =>
 				acc.name.toLowerCase().includes(term) ||
 				acc.id.toLowerCase().includes(term) ||
@@ -145,19 +166,19 @@ export function LedgerView() {
 				acc.route.toLowerCase().includes(term) ||
 				acc.city.toLowerCase().includes(term)
 		);
-	}, [accounts, customerSearchTerm]);
+	}, [salesmanFilteredAccounts, customerSearchTerm]);
 
-	// Active Account (matches selectedCustomerId, or falls back to first account)
+	// Active Account (matches selectedCustomerId within salesman filter, or falls back to first account)
 	const currentAccount = useMemo(() => {
-		if (accounts.length === 0) return EMPTY_ACCOUNT;
+		if (salesmanFilteredAccounts.length === 0) return EMPTY_ACCOUNT;
 		if (selectedCustomerId) {
-			const found = accounts.find((a) => a.id === selectedCustomerId);
+			const found = salesmanFilteredAccounts.find((a) => a.id === selectedCustomerId);
 			if (found) return found;
 		}
-		return accounts[0] || EMPTY_ACCOUNT;
-	}, [accounts, selectedCustomerId]);
+		return salesmanFilteredAccounts[0] || EMPTY_ACCOUNT;
+	}, [salesmanFilteredAccounts, selectedCustomerId]);
 
-	const hasSelectedAccount = accounts.length > 0 && currentAccount.id !== "none";
+	const hasSelectedAccount = salesmanFilteredAccounts.length > 0 && currentAccount.id !== "none";
 
 	// Mutation for recording payment recovery
 	const recoveryMutation = useMutation({
@@ -294,6 +315,119 @@ export function LedgerView() {
 		window.open(`https://wa.me/${rawPhone}?text=${encodeURIComponent(msg)}`, "_blank");
 	};
 
+	// WhatsApp Combined Recovery Sheet for Selected Salesman
+	const handleWhatsAppSalesmanSheet = () => {
+		if (selectedSalesman === "all" || salesmanFilteredAccounts.length === 0) return;
+
+		const lines = salesmanFilteredAccounts
+			.map(
+				(acc, idx) =>
+					`${idx + 1}. *${acc.name}* (${acc.route})\n   📞 ${acc.phone} | *Dues:* Rs. ${acc.currentBalance.toLocaleString()}`
+			)
+			.join("\n");
+
+		const msg =
+			`*SARFRAZ AUTOS — SALESMAN RECOVERY SHEET*\n` +
+			`━━━━━━━━━━━━━━━━━━━━━━━━━\n` +
+			`*Salesman / Officer:* ${selectedSalesman}\n` +
+			`*Date:* ${new Date().toLocaleDateString("en-GB")}\n` +
+			`*Total Accounts:* ${salesmanFilteredAccounts.length}\n\n` +
+			`${lines}\n\n` +
+			`━━━━━━━━━━━━━━━━━━━━━━━━━\n` +
+			`*TOTAL RECEIVABLE:* Rs. ${salesmanTotalReceivable.toLocaleString()}\n` +
+			`━━━━━━━━━━━━━━━━━━━━━━━━━`;
+
+		window.open(`https://wa.me/?text=${encodeURIComponent(msg)}`, "_blank");
+	};
+
+	// Print Combined Recovery Sheet for Selected Salesman
+	const handlePrintSalesmanSheet = () => {
+		if (selectedSalesman === "all" || salesmanFilteredAccounts.length === 0) return;
+
+		const rowsHtml = salesmanFilteredAccounts
+			.map(
+				(acc, idx) => `
+        <tr>
+          <td style="text-align:center;">${idx + 1}</td>
+          <td><strong>${acc.name}</strong><br/><span style="font-size:10px;color:#555;">${acc.id} • ${acc.phone}</span></td>
+          <td>${acc.route} (${acc.city})</td>
+          <td style="text-align:right;font-family:monospace;">Rs. ${acc.openingBalance.toLocaleString()}</td>
+          <td style="text-align:right;font-family:monospace;font-weight:bold;">Rs. ${acc.currentBalance.toLocaleString()}</td>
+          <td style="width:90px;"></td>
+        </tr>
+      `
+			)
+			.join("");
+
+		const printHtml = `
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <title>Salesman Recovery Sheet - ${selectedSalesman}</title>
+  <style>
+    body { font-family: Arial, sans-serif; padding: 16px; color: #000; font-size: 12px; }
+    h1 { font-size: 18px; margin: 0 0 4px 0; text-transform: uppercase; }
+    .meta { font-size: 12px; margin-bottom: 12px; display: flex; justify-content: space-between; border-bottom: 2px solid #000; padding-bottom: 8px; }
+    table { width: 100%; border-collapse: collapse; margin-top: 8px; }
+    th, td { border: 1px solid #000; padding: 6px 8px; text-align: left; }
+    th { background: #f2f2f2; font-size: 11px; text-transform: uppercase; }
+    .total-row { background: #eaeaea; font-weight: bold; font-size: 13px; }
+  </style>
+</head>
+<body>
+  <h1>SARFRAZ AUTOS — SALESMAN RECOVERY LEDGER</h1>
+  <div class="meta">
+    <div><strong>Salesman / Recovery Officer:</strong> ${selectedSalesman}</div>
+    <div><strong>Date:</strong> ${new Date().toLocaleDateString("en-GB")} • <strong>Customers:</strong> ${salesmanFilteredAccounts.length}</div>
+  </div>
+  <table>
+    <thead>
+      <tr>
+        <th style="width:32px;text-align:center;">#</th>
+        <th>Customer / Party</th>
+        <th>Route / City</th>
+        <th style="text-align:right;">Opening Bal</th>
+        <th style="text-align:right;">Current Receivable</th>
+        <th style="text-align:center;">Cash Collected</th>
+      </tr>
+    </thead>
+    <tbody>
+      ${rowsHtml}
+      <tr class="total-row">
+        <td colspan="4" style="text-align:right;">TOTAL OUTSTANDING RECEIVABLE:</td>
+        <td style="text-align:right;font-family:monospace;">Rs. ${salesmanTotalReceivable.toLocaleString()}</td>
+        <td></td>
+      </tr>
+    </tbody>
+  </table>
+</body>
+</html>`;
+
+		let iframe = document.getElementById("salesman-sheet-print-iframe") as HTMLIFrameElement;
+		if (!iframe) {
+			iframe = document.createElement("iframe");
+			iframe.id = "salesman-sheet-print-iframe";
+			iframe.style.position = "fixed";
+			iframe.style.right = "0";
+			iframe.style.bottom = "0";
+			iframe.style.width = "0";
+			iframe.style.height = "0";
+			iframe.style.border = "none";
+			document.body.appendChild(iframe);
+		}
+		const doc = iframe.contentWindow?.document || iframe.contentDocument;
+		if (doc) {
+			doc.open();
+			doc.write(printHtml);
+			doc.close();
+			setTimeout(() => {
+				iframe.contentWindow?.focus();
+				iframe.contentWindow?.print();
+			}, 200);
+		}
+	};
+
 	if (isLoading && !ledgerData) {
 		return <CustomerLedgerSkeleton />;
 	}
@@ -329,9 +463,30 @@ export function LedgerView() {
 					</div>
 				</div>
 
-				{/* Searchable Autocomplete Customer Selector */}
-				<div className="flex flex-col sm:flex-row sm:items-center gap-3">
-					<div className="relative w-full sm:w-80" ref={dropdownRef}>
+				{/* Salesman Filter + Searchable Autocomplete Customer Selector */}
+				<div className="flex flex-col sm:flex-row sm:items-center gap-3 flex-wrap">
+					{/* Dynamic Salesman / Recovery Officer Filter */}
+					<div className="flex items-center gap-1.5">
+						<UserCheck className="size-4 text-emerald-600 shrink-0" />
+						<select
+							value={selectedSalesman}
+							onChange={(e) => {
+								setSelectedSalesman(e.target.value);
+								setSelectedCustomerId("");
+							}}
+							className="h-9 px-2.5 text-xs font-semibold rounded-lg border bg-background text-foreground focus:outline-none focus:ring-1 focus:ring-primary cursor-pointer"
+							title="Filter customers by Salesman / Recovery Officer"
+						>
+							<option value="all">All Salesmen ({accounts.length})</option>
+							{salesmenList.map((s) => (
+								<option key={s} value={s}>
+									{s} ({accounts.filter((a) => a.salesman === s).length})
+								</option>
+							))}
+						</select>
+					</div>
+
+					<div className="relative w-full sm:w-72" ref={dropdownRef}>
 						<div className="relative flex items-center">
 							<Search className="size-4 text-muted-foreground absolute left-3 pointer-events-none" />
 							<Input
@@ -486,6 +641,97 @@ export function LedgerView() {
 					</div>
 				</div>
 			</div>
+
+			{/* SALESMAN COMBINED RECOVERY SHEET (Shown when a specific Salesman is filtered) */}
+			{selectedSalesman !== "all" && salesmanFilteredAccounts.length > 0 && (
+				<div className="rounded-2xl border border-emerald-500/30 bg-emerald-500/5 p-4 sm:p-5 shadow-xs space-y-3">
+					<div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+						<div>
+							<div className="flex items-center gap-2">
+								<UserCheck className="size-4 text-emerald-600" />
+								<h3 className="text-sm font-bold text-foreground">
+									Salesman Recovery Sheet: {selectedSalesman}
+								</h3>
+								<Badge variant="secondary" className="text-[10px] font-mono">
+									{salesmanFilteredAccounts.length} Customers
+								</Badge>
+							</div>
+							<p className="text-xs text-muted-foreground mt-0.5">
+								Total Receivable across all assigned parties:{" "}
+								<strong className="text-emerald-700 dark:text-emerald-400 font-mono">
+									Rs. {salesmanTotalReceivable.toLocaleString()}
+								</strong>
+							</p>
+						</div>
+
+						<div className="flex items-center gap-2 shrink-0">
+							<Button
+								type="button"
+								size="sm"
+								variant="outline"
+								onClick={handleWhatsAppSalesmanSheet}
+								className="h-8 px-3 gap-1.5 border-emerald-600/30 text-emerald-700 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-950/30 hover:bg-emerald-100 text-xs font-semibold cursor-pointer"
+							>
+								<MessageCircle className="size-3.5 text-emerald-600" />
+								WhatsApp Salesman Sheet
+							</Button>
+							<Button
+								type="button"
+								size="sm"
+								variant="outline"
+								onClick={handlePrintSalesmanSheet}
+								className="h-8 px-3 gap-1.5 text-xs font-semibold cursor-pointer"
+							>
+								<Printer className="size-3.5" />
+								Print Salesman Sheet
+							</Button>
+						</div>
+					</div>
+
+					<div className="overflow-x-auto rounded-xl border bg-background">
+						<table className="w-full text-xs text-left">
+							<thead className="bg-muted/50 text-muted-foreground font-semibold border-b">
+								<tr>
+									<th className="py-2 px-3">Customer / Party</th>
+									<th className="py-2 px-3">Route / City</th>
+									<th className="py-2 px-3">Phone</th>
+									<th className="py-2 px-3 text-right">Opening Bal</th>
+									<th className="py-2 px-3 text-right">Current Receivable</th>
+									<th className="py-2 px-3 text-right">Last Payment</th>
+								</tr>
+							</thead>
+							<tbody className="divide-y divide-border/50">
+								{salesmanFilteredAccounts.map((acc) => (
+									<tr
+										key={acc.id}
+										onClick={() => setSelectedCustomerId(acc.id)}
+										className={cn(
+											"cursor-pointer transition-colors hover:bg-muted/40",
+											acc.id === currentAccount.id && "bg-primary/5 font-semibold"
+										)}
+									>
+										<td className="py-2 px-3">
+											<span className="font-bold text-foreground">{acc.name}</span>
+											<span className="ml-1.5 text-[10px] font-mono text-muted-foreground">({acc.id})</span>
+										</td>
+										<td className="py-2 px-3 text-muted-foreground">
+											{acc.route} ({acc.city})
+										</td>
+										<td className="py-2 px-3 font-mono text-muted-foreground">{acc.phone}</td>
+										<td className="py-2 px-3 text-right font-mono">
+											Rs. {acc.openingBalance.toLocaleString()}
+										</td>
+										<td className="py-2 px-3 text-right font-mono font-bold text-rose-600 dark:text-rose-400">
+											Rs. {acc.currentBalance.toLocaleString()}
+										</td>
+										<td className="py-2 px-3 text-right text-muted-foreground">{acc.lastPaymentDate}</td>
+									</tr>
+								))}
+							</tbody>
+						</table>
+					</div>
+				</div>
+			)}
 
 			{/* CUSTOMER PROFILE & TRANSACTIONS TABLE */}
 			{!hasSelectedAccount ? (
