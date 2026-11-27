@@ -4,6 +4,7 @@ import { useState, useMemo, useEffect, useRef } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { queryKeys } from "@/lib/query-keys";
 import { fetchLedgerAccounts, addLedgerTransaction } from "@/lib/api/ledger/ledger-api";
+import { fetchBankAccounts, type BankAccountItem } from "@/lib/api/bank-accounts/bank-accounts-api";
 import { updateCustomer } from "@/lib/api/customers/customers-api";
 import {
 	BookOpen,
@@ -27,6 +28,7 @@ import {
 	UserPlus,
 	Paperclip,
 	ExternalLink,
+	Landmark,
 } from "lucide-react";
 import { CustomerFormDialog } from "@/components/Customers/customer-form-dialog";
 import { CustomerLedgerSkeleton } from "@/components/Skeletons";
@@ -213,6 +215,21 @@ export function LedgerView() {
 	const [recoveryCollector, setRecoveryCollector] = useState("Tariq Mehmood");
 	const [recoveryMode, setRecoveryMode] = useState<"Cash Recovery" | "Bank Transfer">("Cash Recovery");
 	const [recoveryNotes, setRecoveryNotes] = useState("");
+	const [bankAccounts, setBankAccounts] = useState<BankAccountItem[]>([]);
+	const [selectedBankId, setSelectedBankId] = useState<string>("");
+
+	useEffect(() => {
+		fetchBankAccounts(true)
+			.then((res) => {
+				if (res.success && Array.isArray(res.data)) {
+					setBankAccounts(res.data);
+					if (res.data.length > 0) {
+						setSelectedBankId(res.data[0].id);
+					}
+				}
+			})
+			.catch(console.error);
+	}, []);
 
 	// Opening Balance modal state
 	const [isOpeningBalOpen, setIsOpeningBalOpen] = useState(false);
@@ -259,11 +276,20 @@ export function LedgerView() {
 			return;
 		}
 
+		const selectedBank = bankAccounts.find((b) => b.id === selectedBankId);
+		const bankTag =
+			recoveryMode === "Bank Transfer" && selectedBank
+				? ` [${selectedBank.bankName} - ${selectedBank.accountNumber}]`
+				: "";
+		const baseNotes = recoveryNotes.trim()
+			? recoveryNotes.trim()
+			: `Payment collected by ${recoveryCollector}`;
+
 		recoveryMutation.mutate({
 			customerId: currentAccount.id,
 			amount: recoveryAmount,
 			type: recoveryMode,
-			notes: recoveryNotes.trim() ? recoveryNotes : `Payment collected by ${recoveryCollector}`,
+			notes: `${baseNotes}${bankTag}`,
 			collector: recoveryCollector,
 		});
 
@@ -1028,10 +1054,46 @@ export function LedgerView() {
 								</SelectTrigger>
 								<SelectContent>
 									<SelectItem value="Cash Recovery">Cash Recovery (Collected at Shop)</SelectItem>
-									<SelectItem value="Bank Transfer">Bank Transfer (IBFT / Meezan Bank)</SelectItem>
+									<SelectItem value="Bank Transfer">Bank Transfer (Online / IBFT / Wallet)</SelectItem>
 								</SelectContent>
 							</Select>
 						</div>
+
+						{recoveryMode === "Bank Transfer" && (
+							<div className="space-y-1 p-2.5 rounded-xl border border-sky-500/30 bg-sky-500/5">
+								<div className="flex items-center justify-between">
+									<label className="text-xs font-semibold text-sky-800 dark:text-sky-300 flex items-center gap-1">
+										<Landmark className="size-3.5 text-sky-600" />
+										Receiving Bank Account:
+									</label>
+									<a
+										href="/dashboard/bank-accounts"
+										target="_blank"
+										rel="noreferrer"
+										className="text-[10px] text-sky-600 hover:underline font-medium"
+									>
+										Manage Banks ↗
+									</a>
+								</div>
+								{bankAccounts.length === 0 ? (
+									<p className="text-[11px] text-muted-foreground">
+										No active banks found. Add one in Bank Accounts page.
+									</p>
+								) : (
+									<select
+										value={selectedBankId}
+										onChange={(e) => setSelectedBankId(e.target.value)}
+										className="w-full h-9 px-2.5 text-xs font-semibold rounded-lg border border-sky-400/50 bg-background text-foreground focus:outline-none focus:ring-1 focus:ring-sky-500 cursor-pointer"
+									>
+										{bankAccounts.map((b) => (
+											<option key={b.id} value={b.id}>
+												{b.bankName} — {b.accountNumber} ({b.accountTitle})
+											</option>
+										))}
+									</select>
+								)}
+							</div>
+						)}
 
 						<div className="space-y-1">
 							<label className="text-xs font-semibold text-muted-foreground">
