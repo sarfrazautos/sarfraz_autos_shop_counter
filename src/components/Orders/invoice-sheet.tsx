@@ -166,6 +166,8 @@ export function InvoiceSheet({ order, isOpen, onClose }: InvoiceSheetProps) {
 	const discountRatio = discountableGross > 0 && discountAmount > 0 ? (discountAmount / discountableGross) : 0;
 	const { rows: billRows, totalDeliveredPieces } = expandBillRows(order.items, discountRatio);
 	const openingBal = order.openingBalance ?? 0;
+	const totalPaidOnOrder = (order.cashReceived || 0) + (order.onlineReceived || 0);
+	const cumulativeFinalBalance = Math.max(0, openingBal + order.netBill - totalPaidOnOrder);
 
 	// Calculate pagination pages
 	const pages = chunkBillRows(billRows, splitMode === "auto", 10, 12);
@@ -552,7 +554,7 @@ ${pages
 
       <tr>
         <td style="text-align: right; font-family: 'Courier New', monospace; font-weight: 900; font-size: 13px;">
-          ${order.cashReceived.toLocaleString()}
+          ${totalPaidOnOrder.toLocaleString()}
         </td>
         <td colspan="2" style="text-align: ${isUrdu ? "right" : "left"}; font-size: 12px; font-weight: 800;">
           <strong>${t.cashLabel}</strong>
@@ -576,7 +578,7 @@ ${pages
 
       <tr style="background: #f2f2f2;">
         <td style="border: 2px solid #000; text-align: right; font-family: 'Courier New', monospace; font-weight: 900; font-size: 15px;">
-          ${order.finalBalance.toLocaleString()}
+          ${cumulativeFinalBalance.toLocaleString()}
         </td>
         <td colspan="2" style="border: 2px solid #000; text-align: ${isUrdu ? "right" : "left"}; font-weight: 900; font-size: 14px;">
           <strong>${t.finalLabel}</strong>
@@ -659,9 +661,9 @@ ${pages
 				`*مال کی رقم:* روپے ${order.totalAmount.toLocaleString()}\n` +
 				(discountAmount > 0 ? `*ڈسکاؤنٹ رعایت:* -روپے ${discountAmount.toLocaleString()}\n` : "") +
 				`*کل صافی بل:* روپے ${order.netBill.toLocaleString()}\n` +
-				`*نقد وصولی:* روپے ${order.cashReceived.toLocaleString()}\n` +
+				`*نقد وصولی:* روپے ${totalPaidOnOrder.toLocaleString()}\n` +
 				(openingBal !== 0 ? `*سابقہ بقایا:* روپے ${openingBal.toLocaleString()}\n` : "") +
-				`*کل بقایا واجب الادا:* روپے ${order.finalBalance.toLocaleString()}\n` +
+				`*کل بقایا واجب الادا:* روپے ${cumulativeFinalBalance.toLocaleString()}\n` +
 				`━━━━━━━━━━━━━━━━━━━━\n` +
 				`اگر مال کی کمی ہو تو 3 دن میں اطلاع دیں، اور تبدیلی کے لیے اصل بل ضروری ہے۔\n` +
 				`_سرفراز آٹوز پر تشریف لانے کا شکریہ!_`
@@ -677,9 +679,9 @@ ${pages
 				`*Gross Total:* Rs. ${order.totalAmount.toLocaleString()}\n` +
 				(discountAmount > 0 ? `*Discount Relief:* -Rs. ${discountAmount.toLocaleString()}\n` : "") +
 				`*Net Bill:* Rs. ${order.netBill.toLocaleString()}\n` +
-				`*Cash Received:* Rs. ${order.cashReceived.toLocaleString()}\n` +
+				`*Cash Received:* Rs. ${totalPaidOnOrder.toLocaleString()}\n` +
 				(openingBal !== 0 ? `*Opening Balance:* Rs. ${openingBal.toLocaleString()}\n` : "") +
-				`*Final Balance Due:* Rs. ${order.finalBalance.toLocaleString()}\n` +
+				`*Final Balance Due:* Rs. ${cumulativeFinalBalance.toLocaleString()}\n` +
 				`━━━━━━━━━━━━━━━━━━━━\n` +
 				`Please report shortage within 3 days. Return/Exchange requires invoice.\n` +
 				`_Thank you for choosing Sarfraz Autos!_`;
@@ -1008,7 +1010,7 @@ ${pages
 													{/* Cash Received */}
 													<tr className="border-b border-black">
 														<td className="border border-black p-1 text-right font-mono font-bold text-xs">
-															{order.cashReceived.toLocaleString()}
+															{totalPaidOnOrder.toLocaleString()}
 														</td>
 														<td colSpan={2} className={`border border-black p-1 ${language === "ur" ? "text-right" : "text-left"} text-[11px] font-bold`}>
 															<strong>{t.cashLabel}</strong>
@@ -1030,7 +1032,7 @@ ${pages
 													{/* Highlighted Final Balance Box (Double thick border as in video) */}
 													<tr className="bg-neutral-100 border-t-2 border-black">
 														<td className="border-2 border-black p-1.5 text-right font-mono font-black text-[15px]">
-															{order.finalBalance.toLocaleString()}
+															{cumulativeFinalBalance.toLocaleString()}
 														</td>
 														<td colSpan={2} className={`border-2 border-black p-1.5 ${language === "ur" ? "text-right" : "text-left"} font-black text-[13.5px]`}>
 															<strong>{t.finalLabel}</strong>
