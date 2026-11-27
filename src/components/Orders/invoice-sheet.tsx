@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Image from "next/image";
 import {
 	Sheet,
@@ -138,11 +138,32 @@ export function chunkBillRows(
 	return pages;
 }
 
+interface BranchInfo {
+	id: string;
+	name: string;
+	shortName: string;
+	address: string;
+	phone: string | null;
+}
+
 export function InvoiceSheet({ order, isOpen, onClose }: InvoiceSheetProps) {
 	const printAreaRef = useRef<HTMLDivElement>(null);
 	const [whatsappSent, setWhatsappSent] = useState(false);
 	const [language, setLanguage] = useState<InvoiceLanguage>("ur"); // Default to Urdu for local market
 	const [splitMode, setSplitMode] = useState<"auto" | "single">("auto"); // Auto-split long receipts with cutter
+	const [branchesList, setBranchesList] = useState<BranchInfo[]>([]);
+
+	useEffect(() => {
+		if (!isOpen || branchesList.length > 0) return;
+		fetch("/api/branches")
+			.then((res) => res.json())
+			.then((data) => {
+				if (data.success && Array.isArray(data.data)) {
+					setBranchesList(data.data);
+				}
+			})
+			.catch(() => {});
+	}, [isOpen, branchesList.length]);
 
 	if (!order) return null;
 
@@ -195,61 +216,37 @@ export function InvoiceSheet({ order, isOpen, onClose }: InvoiceSheetProps) {
 			: `(Continuation Slip — Page ${pIdx + 1} of ${totalPages})`;
 	};
 
-	// Resolve active branch header dynamically based on order.branchId or godown
-	const resolvedBranchKey: "main" | "branch-2" | "branch-3" =
-		order.branchId === "branch-2" ||
-		(!order.branchId && (order.godown?.includes("GULSHAN") || order.branchName?.includes("Gulshan")))
-			? "branch-2"
-			: order.branchId === "branch-3" ||
-			  (!order.branchId && (order.godown?.includes("DHA") || order.branchName?.includes("DHA")))
-			? "branch-3"
-			: "main";
+	// Resolve active branch dynamically from fetched DB branches (no hardcoded branch names/addresses)
+	const matchedBranch =
+		branchesList.find((b) => order.branchId && b.id === order.branchId) ||
+		branchesList.find(
+			(b) =>
+				(order.branchShortName && b.shortName.toLowerCase() === order.branchShortName.toLowerCase()) ||
+				(order.branchName && b.name.toLowerCase() === order.branchName.toLowerCase())
+		) ||
+		branchesList.find((b) => {
+			const g = (order.godown || "").toLowerCase();
+			if (!g) return false;
+			return g.includes(b.shortName.toLowerCase()) || b.shortName.toLowerCase().includes(g) || g.includes(b.id.toLowerCase());
+		});
 
-	const branchHeaders = {
-		main: {
-			en: {
-				shopName: "SARFRAZ AUTOS (SHAHMIR)",
-				address: "SHOP #23 TAJ MEHAL QASIM AUTO MKT, SADDAR",
-				cityPhone: "KARACHI, 03331285556, 03332624410",
-			},
-			ur: {
-				shopName: "سرفراز آٹوز (شہمیر)",
-				address: "دکان نمبر 23، تاج محل قاسم آٹو مارکیٹ، صدر",
-				cityPhone: "کراچی، 03331285556، 03332624410",
-			},
-		},
-		"branch-2": {
-			en: {
-				shopName: "SARFRAZ AUTOS — GULSHAN BRANCH",
-				address: "PLOT 14-C, BLOCK 13-D, GULSHAN-E-IQBAL",
-				cityPhone: "KARACHI, 0333-2624410",
-			},
-			ur: {
-				shopName: "سرفراز آٹوز — گلشن اقبال برانچ",
-				address: "پلاٹ 14-C، بلاک 13-D، گلشن اقبال",
-				cityPhone: "کراچی، 0333-2624410",
-			},
-		},
-		"branch-3": {
-			en: {
-				shopName: "SARFRAZ AUTOS — DHA BRANCH",
-				address: "COMMERCIAL AREA B, PHASE 2, DHA",
-				cityPhone: "KARACHI, 0315-2666263",
-			},
-			ur: {
-				shopName: "سرفراز آٹوز — ڈی ایچ اے برانچ",
-				address: "کمرشل ایریا B، فیز 2، ڈی ایچ اے",
-				cityPhone: "کراچی، 0315-2666263",
-			},
-		},
-	}[resolvedBranchKey];
+	const dynamicBranchName =
+		matchedBranch?.shortName ||
+		matchedBranch?.name ||
+		order.branchShortName ||
+		order.branchName ||
+		order.godown ||
+		"";
+	const dynamicAddress = matchedBranch?.address || order.branchAddress || "";
+	const dynamicPhone = matchedBranch?.phone || order.branchPhone || "";
 
 	// Translation dictionaries
 	const t = {
 		en: {
-			shopName: branchHeaders.en.shopName,
-			address: branchHeaders.en.address,
-			cityPhone: branchHeaders.en.cityPhone,
+			shopName: "SARFRAZ AUTOS",
+			branchLine: dynamicBranchName,
+			address: dynamicAddress,
+			cityPhone: dynamicPhone,
 			pageText: getPageLabel(0),
 			customerLabel: "CUSTOMER / PARTY",
 			invNo: "Inv #",
@@ -277,9 +274,10 @@ export function InvoiceSheet({ order, isOpen, onClose }: InvoiceSheetProps) {
 			ownerLabel: "OWNER",
 		},
 		ur: {
-			shopName: branchHeaders.ur.shopName,
-			address: branchHeaders.ur.address,
-			cityPhone: branchHeaders.ur.cityPhone,
+			shopName: "سرفراز آٹوز",
+			branchLine: dynamicBranchName,
+			address: dynamicAddress,
+			cityPhone: dynamicPhone,
 			pageText: getPageLabel(0),
 			customerLabel: "گاہک / پارٹی کا نام",
 			invNo: "بل نمبر",
@@ -321,12 +319,7 @@ export function InvoiceSheet({ order, isOpen, onClose }: InvoiceSheetProps) {
 	};
 
 	const translateGodown = (godown: string) => {
-		if (language === "en") return godown;
-		if (godown.includes("SADDAR") || godown.includes("HEAD") || godown.includes("1ST"))
-			return "HEAD OFFICE";
-		if (godown.includes("GULSHAN") || godown.includes("2ND")) return "GULSHAN AUTO HUB";
-		if (godown.includes("DHA") || godown.includes("3RD")) return "DHA EXPRESS COUNTER";
-		return godown;
+		return matchedBranch?.shortName || matchedBranch?.name || godown;
 	};
 
 	// Dedicated Isolated Iframe Print for Thermal Receipt (Guarantees exact 80mm cut & solid box borders)
@@ -479,8 +472,9 @@ ${pages
     <!-- Header Page 1 -->
     <div class="text-center">
       <div class="header-title">${t.shopName}</div>
-      <div class="header-sub">${t.address}</div>
-      <div class="header-sub">${t.cityPhone}</div>
+      ${t.branchLine ? `<div class="header-sub" style="font-size: 11.5px; font-weight: 900; margin-top: 1px;">${t.branchLine}</div>` : ""}
+      ${t.address ? `<div class="header-sub">${t.address}</div>` : ""}
+      ${t.cityPhone ? `<div class="header-sub">${t.cityPhone}</div>` : ""}
       <div style="font-size: 9.5px; font-weight: bold; text-align: right; margin-top: 1px; color: #111;">
         ${getPageLabel(pIdx)}
       </div>
@@ -918,12 +912,21 @@ ${pages
 												<h1 className="font-black text-base tracking-wide text-black uppercase">
 													{t.shopName}
 												</h1>
-												<p className="text-[10.5px] font-bold text-neutral-800 leading-tight">
-													{t.address}
-												</p>
-												<p className="text-[10.5px] font-bold text-neutral-700">
-													{t.cityPhone}
-												</p>
+												{t.branchLine && (
+													<p className="text-[11px] font-black text-black leading-tight">
+														{t.branchLine}
+													</p>
+												)}
+												{t.address && (
+													<p className="text-[10.5px] font-bold text-neutral-800 leading-tight">
+														{t.address}
+													</p>
+												)}
+												{t.cityPhone && (
+													<p className="text-[10.5px] font-bold text-neutral-700">
+														{t.cityPhone}
+													</p>
+												)}
 												<div className="flex items-center justify-end text-[9px] text-neutral-600 pt-0.5 font-bold">
 													<span>{getPageLabel(pIdx)}</span>
 												</div>

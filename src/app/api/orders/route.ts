@@ -151,6 +151,8 @@ export async function GET(req: NextRequest) {
         branchId,
         branchName,
         branchShortName,
+        branchAddress: o.branch?.address || null,
+        branchPhone: o.branch?.phone || null,
         items: itemsList,
         totalQuantity,
         type: o.orderType as 'Wholesale' | 'Retail' | 'Both',

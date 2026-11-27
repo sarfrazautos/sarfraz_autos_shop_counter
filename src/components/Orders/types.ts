@@ -27,6 +27,8 @@ export interface OrderRecord {
 	branchId?: string; // 'main' | 'branch-2' | 'branch-3'
 	branchName?: string;
 	branchShortName?: string;
+	branchAddress?: string | null;
+	branchPhone?: string | null;
 	items: OrderItem[];
 	totalQuantity: number;
 	type: OrderType;
