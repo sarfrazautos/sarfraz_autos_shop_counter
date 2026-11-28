@@ -989,7 +989,7 @@ export function CounterView() {
 		// Validation: Cash mode requires entering received cash amount (prevent saving with 0)
 		if (registerPaymentMode === "cash" && netBill > 0 && cashReceived <= 0) {
 			showErrorNotice(
-				"Please enter Cash Tender / Received amount (or click Exact), or switch Payment Method to Khata if unpaid."
+				`Payment amount is missing or less than the bill (Net Bill: Rs. ${netBill.toLocaleString()}, Entered: Rs. 0). Please enter the Cash Received amount (or click Exact), or switch Payment Method to Khata.`
 			);
 			return;
 		}
@@ -1274,23 +1274,6 @@ export function CounterView() {
 						type="button"
 						onClick={() => setSuccessNotice(null)}
 						className="text-muted-foreground hover:text-foreground cursor-pointer"
-					>
-						<X className="size-3.5" />
-					</button>
-				</div>
-			)}
-
-			{/* ERROR / VALIDATION NOTIFICATION */}
-			{errorNotice && (
-				<div className="rounded-xl border border-rose-500/50 bg-rose-500/10 text-rose-800 dark:text-rose-300 px-4 py-3 text-xs font-medium flex items-center justify-between shadow-sm animate-in fade-in slide-in-from-top-1">
-					<div className="flex items-center gap-2.5">
-						<AlertTriangle className="size-4.5 text-rose-600 dark:text-rose-400 shrink-0" />
-						<span>{errorNotice}</span>
-					</div>
-					<button
-						type="button"
-						onClick={() => setErrorNotice(null)}
-						className="text-muted-foreground hover:text-foreground cursor-pointer p-0.5 rounded hover:bg-rose-500/20"
 					>
 						<X className="size-3.5" />
 					</button>
@@ -2994,6 +2977,23 @@ export function CounterView() {
 									</>
 								)}
 							</Button>
+
+							{errorNotice && (
+								<div className="rounded-xl border border-rose-500/50 bg-rose-500/10 text-rose-800 dark:text-rose-300 px-3.5 py-2.5 text-xs font-medium flex items-start justify-between gap-2 shadow-sm animate-in fade-in slide-in-from-top-1">
+									<div className="flex items-start gap-2">
+										<AlertTriangle className="size-4 text-rose-600 dark:text-rose-400 shrink-0 mt-0.5" />
+										<span className="leading-relaxed">{errorNotice}</span>
+									</div>
+									<button
+										type="button"
+										onClick={() => setErrorNotice(null)}
+										className="text-muted-foreground hover:text-foreground cursor-pointer p-0.5 rounded hover:bg-rose-500/20 shrink-0"
+										aria-label="Dismiss error"
+									>
+										<X className="size-3.5" />
+									</button>
+								</div>
+							)}
 						</div>
 					</div>
 				</div>
