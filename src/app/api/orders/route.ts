@@ -12,7 +12,7 @@ import {
   couriers,
   courierLedgerTransactions,
 } from '@/schema';
-import { sql, and, eq, ilike, desc } from 'drizzle-orm';
+import { sql, and, eq, ilike, desc, inArray } from 'drizzle-orm';
 
 export async function GET(req: NextRequest) {
   try {
@@ -74,6 +74,32 @@ export async function GET(req: NextRequest) {
       where: eq(tradeSchemes.status, 'Active'),
     });
     const schemeByProdId = new Map(activeSchemes.map((s) => [s.productId, s]));
+
+    // Fetch ledger transactions for these orders and customer balances so Opening Balance is accurate on re-print
+    const orderIds = orderRows.map((o) => o.id);
+    const customerIds = Array.from(
+      new Set(
+        orderRows
+          .map((o) => o.customerId)
+          .filter((cid): cid is string => Boolean(cid && cid !== 'walkin'))
+      )
+    );
+
+    const [orderLedgerTxs, orderCustomers] = await Promise.all([
+      orderIds.length > 0
+        ? db.query.customerLedgerTransactions.findMany({
+            where: inArray(customerLedgerTransactions.orderId, orderIds),
+          })
+        : Promise.resolve([]),
+      customerIds.length > 0
+        ? db.query.customers.findMany({
+            where: inArray(customers.id, customerIds),
+          })
+        : Promise.resolve([]),
+    ]);
+
+    const txByOrderId = new Map(orderLedgerTxs.map((tx) => [tx.orderId, tx]));
+    const custById = new Map(orderCustomers.map((c) => [c.id, c]));
 
     const formatted = orderRows.map((o) => {
       const itemsList = o.items.map((i) => {
@@ -164,6 +190,14 @@ export async function GET(req: NextRequest) {
         shippingCharges: Number(o.shippingCharges || 0),
         cashReceived: Number(o.cashReceived || 0),
         netBill: Number(o.totalAmount),
+        openingBalance: (() => {
+          const tx = txByOrderId.get(o.id);
+          if (tx) {
+            return Math.max(0, Number(tx.runningBalance || 0) - Number(tx.debitAmount || 0));
+          }
+          const cust = o.customerId ? custById.get(o.customerId) : undefined;
+          return cust ? Math.max(0, Number(cust.currentBalance || 0)) : 0;
+        })(),
         finalBalance: Number(o.netBalanceAdded || 0),
         status: o.orderStatus as 'Completed' | 'Pending' | 'In-Progress' | 'Cancelled',
         date: dateFormatted,

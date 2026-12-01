@@ -31,10 +31,25 @@ export async function GET(
     const o = order;
 
     // Fetch active trade schemes to reconstruct any free bonus units delivered
-    const activeSchemes = await db.query.tradeSchemes.findMany({
-      where: eq(tradeSchemes.status, 'Active'),
-    });
+    const [activeSchemes, ledgerTx, custRec] = await Promise.all([
+      db.query.tradeSchemes.findMany({
+        where: eq(tradeSchemes.status, 'Active'),
+      }),
+      db.query.customerLedgerTransactions.findFirst({
+        where: eq(customerLedgerTransactions.orderId, o.id),
+      }),
+      o.customerId && o.customerId !== 'walkin'
+        ? db.query.customers.findFirst({
+            where: eq(customers.id, o.customerId),
+          })
+        : Promise.resolve(null),
+    ]);
     const schemeByProdId = new Map(activeSchemes.map((s) => [s.productId, s]));
+    const openingBalance = ledgerTx
+      ? Math.max(0, Number(ledgerTx.runningBalance || 0) - Number(ledgerTx.debitAmount || 0))
+      : custRec
+      ? Math.max(0, Number(custRec.currentBalance || 0))
+      : 0;
 
     const itemsList = o.items.map((i) => {
       let freeQuantity = Number((i as any).freeQuantity) || 0;
@@ -97,6 +112,7 @@ export async function GET(
       cashReceived: Number(o.cashReceived || 0),
       onlineReceived: Number(o.onlineReceived || 0),
       netBill: Number(o.totalAmount),
+      openingBalance,
       finalBalance: Number(o.netBalanceAdded || 0),
       status: (o.orderStatus as any) || 'Completed',
       date: dateFormatted,
