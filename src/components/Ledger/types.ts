@@ -23,6 +23,7 @@ export interface CustomerLedgerAccount {
 	openingBalance: number;
 	currentBalance: number;
 	creditLimit: number;
+	defaultDiscountPercent?: number;
 	lastPaymentDate: string;
 	transactions: LedgerTransaction[];
 }

@@ -146,6 +146,7 @@ export const customers = pgTable(
     openingBalance: numeric('opening_balance', { precision: 12, scale: 2 }).default('0.00').notNull(),
     currentBalance: numeric('current_balance', { precision: 12, scale: 2 }).default('0.00').notNull(),
     creditLimit: numeric('credit_limit', { precision: 12, scale: 2 }).default('100000.00').notNull(),
+    defaultDiscountPercent: numeric('default_discount_percent', { precision: 5, scale: 2 }).default('0.00').notNull(),
     lastPaymentDate: timestamp('last_payment_date'),
     createdAt: timestamp('created_at').defaultNow().notNull(),
   },

@@ -822,6 +822,11 @@ export function LedgerView() {
 										<td className="py-2 px-3">
 											<span className="font-bold text-foreground">{acc.name}</span>
 											<span className="ml-1.5 text-[10px] font-mono text-muted-foreground">({acc.id})</span>
+											{(acc.defaultDiscountPercent || 0) > 0 && (
+												<Badge className="ml-1.5 text-[9px] py-0 px-1.5 bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 border border-emerald-500/30 font-mono">
+													{acc.defaultDiscountPercent}% Disc
+												</Badge>
+											)}
 										</td>
 										<td className="py-2 px-3 text-muted-foreground">
 											{acc.route} ({acc.city})
@@ -868,13 +873,18 @@ export function LedgerView() {
 					{/* CUSTOMER PROFILE HEADER CARD */}
 					<div className="rounded-2xl border bg-gradient-to-r from-card to-muted/20 p-5 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-4">
 						<div className="space-y-1.5">
-							<div className="flex items-center gap-2.5">
+							<div className="flex items-center gap-2.5 flex-wrap">
 								<h2 className="text-xl font-heading font-black text-foreground">
 									{currentAccount.name}
 								</h2>
 								<Badge variant="secondary" className="text-xs font-bold font-mono">
 									{currentAccount.id}
 								</Badge>
+								{(currentAccount.defaultDiscountPercent || 0) > 0 && (
+									<Badge className="text-xs font-bold font-mono bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 border border-emerald-500/30">
+										Default Discount: {currentAccount.defaultDiscountPercent}%
+									</Badge>
+								)}
 							</div>
 							<div className="flex flex-wrap items-center gap-4 text-xs text-muted-foreground">
 								<span className="flex items-center gap-1.5 font-medium">

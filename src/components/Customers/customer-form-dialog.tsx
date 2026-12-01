@@ -23,7 +23,7 @@ import {
 import { createCustomer } from "@/lib/api/customers/customers-api";
 import { queryKeys } from "@/lib/query-keys";
 import type { CustomerProfile } from "@/components/Counter/types";
-import { UserPlus, Loader2, AlertCircle, Building2, Phone, MapPin, Wallet, ShieldCheck } from "lucide-react";
+import { UserPlus, Loader2, AlertCircle, Building2, Phone, MapPin, Wallet, ShieldCheck, Percent } from "lucide-react";
 
 interface CustomerFormDialogProps {
 	open: boolean;
@@ -48,6 +48,7 @@ export function CustomerFormDialog({
 	const [paymentMethod, setPaymentMethod] = useState<"Credit / Khata" | "Cash on Counter">("Credit / Khata");
 	const [creditLimit, setCreditLimit] = useState("50000");
 	const [openingBalance, setOpeningBalance] = useState("0");
+	const [defaultDiscountPercent, setDefaultDiscountPercent] = useState("0");
 
 	const [isSubmitting, setIsSubmitting] = useState(false);
 	const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -61,6 +62,7 @@ export function CustomerFormDialog({
 		setPaymentMethod("Credit / Khata");
 		setCreditLimit("50000");
 		setOpeningBalance("0");
+		setDefaultDiscountPercent("0");
 		setErrorMessage(null);
 	};
 
@@ -85,6 +87,7 @@ export function CustomerFormDialog({
 		try {
 			const parsedCreditLimit = Math.max(0, parseFloat(creditLimit) || 0);
 			const parsedOpeningBalance = Math.max(0, parseFloat(openingBalance) || 0);
+			const parsedDefaultDiscount = Math.min(100, Math.max(0, parseFloat(defaultDiscountPercent) || 0));
 
 			const payload = {
 				name: trimmedName,
@@ -96,6 +99,7 @@ export function CustomerFormDialog({
 				paymentMethod,
 				creditLimit: parsedCreditLimit,
 				openingBalance: parsedOpeningBalance,
+				defaultDiscountPercent: parsedDefaultDiscount,
 			};
 
 			const response = await createCustomer(payload);
@@ -113,6 +117,7 @@ export function CustomerFormDialog({
 					openingBalance: parsedOpeningBalance,
 					currentBalance: parsedOpeningBalance,
 					creditLimit: parsedCreditLimit,
+					defaultDiscountPercent: parsedDefaultDiscount,
 				};
 
 				// Invalidate customer & ledger queries to refresh lists
@@ -314,6 +319,28 @@ export function CustomerFormDialog({
 									Previous dues from old notebooks/registers.
 								</p>
 							</div>
+						</div>
+
+						{/* Default Discount % */}
+						<div className="space-y-1.5 pt-1">
+							<Label htmlFor="cust-discount" className="text-xs font-semibold flex items-center gap-1">
+								<Percent className="size-3 text-emerald-600" />
+								Default Customer Discount (%)
+							</Label>
+							<Input
+								id="cust-discount"
+								type="number"
+								min="0"
+								max="100"
+								step="0.5"
+								placeholder="0"
+								value={defaultDiscountPercent}
+								onChange={(e) => setDefaultDiscountPercent(e.target.value)}
+								className="h-8.5 text-xs font-mono font-semibold text-emerald-700 dark:text-emerald-400"
+							/>
+							<p className="text-[10px] text-muted-foreground">
+								Auto-applied on Counter POS &amp; catalog rates whenever this customer is selected.
+							</p>
 						</div>
 					</div>
 

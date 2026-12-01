@@ -12,6 +12,7 @@ export interface CustomerItem {
   openingBalance: number;
   currentBalance: number;
   creditLimit: number;
+  defaultDiscountPercent?: number;
   lastPaymentDate: string | null;
   createdAt: string;
 }

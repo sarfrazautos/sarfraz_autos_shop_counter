@@ -639,10 +639,15 @@ export function CounterView() {
 				setRegisterPaymentMode("cash");
 				setCashReceived(0);
 				setOnlineReceived(0);
+				setDiscountMode("percent");
+				setDiscountInput("0");
 				showFlashNotice("Loaded Walk-in Wholesale Customer");
 			}
 		} else {
 			setCustomer(selected);
+			const custDisc = Number(selected.defaultDiscountPercent || 0);
+			setDiscountMode("percent");
+			setDiscountInput(custDisc > 0 ? String(custDisc) : "0");
 			if (selected.paymentMethod === "Credit / Khata") {
 				setRegisterPaymentMode("credit");
 				setCashReceived(0);
@@ -655,7 +660,9 @@ export function CounterView() {
 				setCashReceived(0);
 				setOnlineReceived(0);
 			}
-			showFlashNotice(`Loaded ${selected.name} (Khata: Rs. ${(selected.currentBalance || 0).toLocaleString()})`);
+			showFlashNotice(
+				`Loaded ${selected.name} (Khata: Rs. ${(selected.currentBalance || 0).toLocaleString()}${custDisc > 0 ? ` • ${custDisc}% Default Disc` : ""})`
+			);
 		}
 	};
 
@@ -1483,6 +1490,14 @@ export function CounterView() {
 												selectedPricingTier === "Retail"
 													? Math.round(prod.retailPrice || prod.price * 1.15)
 													: prod.price;
+											const activeCatalogPct =
+												discountMode === "percent"
+													? Math.min(100, Math.max(0, parseFloat(discountInput.replace(/[^0-9.]/g, "")) || 0))
+													: 0;
+											const discountedDisplayPrice =
+												activeCatalogPct > 0
+													? Math.round(displayPrice * (1 - activeCatalogPct / 100) * 10) / 10
+													: displayPrice;
 
 											return (
 												<div
@@ -1527,6 +1542,11 @@ export function CounterView() {
 																<span className="text-foreground font-medium">
 																	Rs. {displayPrice.toLocaleString()} ({selectedPricingTier})
 																</span>
+																{activeCatalogPct > 0 && (
+																	<span className="px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 font-mono font-bold text-[10.5px]">
+																		-{activeCatalogPct}%: Rs. {discountedDisplayPrice.toLocaleString()}
+																	</span>
+																)}
 																<span>•</span>
 																<span
 																	className={`font-semibold ${

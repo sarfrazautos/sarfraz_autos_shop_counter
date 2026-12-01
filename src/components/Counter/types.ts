@@ -97,6 +97,7 @@ export interface CustomerProfile {
 	openingBalance?: number;
 	currentBalance?: number;
 	creditLimit?: number;
+	defaultDiscountPercent?: number;
 }
 
 export const DEFAULT_WALKIN_CUSTOMER: CustomerProfile = {
@@ -111,6 +112,7 @@ export const DEFAULT_WALKIN_CUSTOMER: CustomerProfile = {
 	openingBalance: 0,
 	currentBalance: 0,
 	creditLimit: 0,
+	defaultDiscountPercent: 0,
 };
 
 export const FREQUENT_CUSTOMERS: CustomerProfile[] = [];

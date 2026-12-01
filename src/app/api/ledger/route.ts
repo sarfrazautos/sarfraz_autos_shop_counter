@@ -19,6 +19,7 @@ export async function GET(req: NextRequest) {
         salesman: customers.salesman,
         currentBalance: customers.currentBalance,
         creditLimit: customers.creditLimit,
+        defaultDiscountPercent: customers.defaultDiscountPercent,
         openingBalance: customers.openingBalance,
         lastPaymentDate: customers.lastPaymentDate,
       })
@@ -61,6 +62,7 @@ export async function GET(req: NextRequest) {
       salesman: c.salesman,
       currentBalance: Number(c.currentBalance),
       creditLimit: Number(c.creditLimit),
+      defaultDiscountPercent: Number(c.defaultDiscountPercent || 0),
       openingBalance: Number(c.openingBalance),
       lastPaymentDate: c.lastPaymentDate
         ? c.lastPaymentDate.toISOString().split('T')[0]

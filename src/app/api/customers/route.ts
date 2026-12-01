@@ -62,6 +62,7 @@ export async function GET(req: NextRequest) {
       openingBalance: Number(c.openingBalance),
       currentBalance: Number(c.currentBalance),
       creditLimit: Number(c.creditLimit),
+      defaultDiscountPercent: Number(c.defaultDiscountPercent || 0),
       lastPaymentDate: c.lastPaymentDate
         ? c.lastPaymentDate.toISOString().split('T')[0]
         : null,
@@ -102,6 +103,7 @@ export async function POST(req: NextRequest) {
       paymentMethod = 'Credit / Khata',
       creditLimit = 100000,
       openingBalance = 0,
+      defaultDiscountPercent = 0,
     } = body;
 
     if (!name || !phone) {
@@ -127,6 +129,7 @@ export async function POST(req: NextRequest) {
     const customerId = `CUST-${nextIdNumber}`;
     const opBalNum = parseFloat(openingBalance) || 0;
     const credLimitNum = parseFloat(creditLimit) || 100000;
+    const defaultDiscNum = Math.min(100, Math.max(0, parseFloat(defaultDiscountPercent) || 0));
 
     await db.insert(customers).values({
       id: customerId,
@@ -140,6 +143,7 @@ export async function POST(req: NextRequest) {
       openingBalance: opBalNum.toFixed(2),
       currentBalance: opBalNum.toFixed(2),
       creditLimit: credLimitNum.toFixed(2),
+      defaultDiscountPercent: defaultDiscNum.toFixed(2),
       createdAt: new Date(),
     });
 
@@ -173,6 +177,7 @@ export async function POST(req: NextRequest) {
         openingBalance: opBalNum,
         currentBalance: opBalNum,
         creditLimit: credLimitNum,
+        defaultDiscountPercent: defaultDiscNum,
       },
       message: 'Customer registered successfully',
     });

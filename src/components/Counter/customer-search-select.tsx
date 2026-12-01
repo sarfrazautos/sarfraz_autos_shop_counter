@@ -45,6 +45,7 @@ export function CustomerSearchSelect({
 						paymentMethod: (c.paymentMethod || "Credit / Khata") as any,
 						currentBalance: Number(c.currentBalance || 0),
 						creditLimit: Number(c.creditLimit || 0),
+						defaultDiscountPercent: Number(c.defaultDiscountPercent || 0),
 					}));
 					setApiResults(mapped);
 				}
@@ -109,6 +110,7 @@ export function CustomerSearchSelect({
 							paymentMethod: (c.paymentMethod || "Credit / Khata") as any,
 							currentBalance: Number(c.currentBalance || 0),
 							creditLimit: Number(c.creditLimit || 0),
+							defaultDiscountPercent: Number(c.defaultDiscountPercent || 0),
 						}));
 						setApiResults(mapped);
 					}
@@ -322,6 +324,11 @@ export function CustomerSearchSelect({
 											<div className="min-w-0">
 												<div className="font-semibold truncate flex items-center gap-1.5">
 													<span>{cust.name}</span>
+													{(cust.defaultDiscountPercent || 0) > 0 && (
+														<Badge className="text-[9px] py-0 px-1.5 bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 border border-emerald-500/30 font-mono">
+															{cust.defaultDiscountPercent}% Disc
+														</Badge>
+													)}
 													{isCurrent && <Check className="size-3 text-primary shrink-0" />}
 												</div>
 												<div className="flex items-center gap-1.5 text-[10px] text-muted-foreground mt-0.5">

@@ -41,6 +41,7 @@ export async function GET(
         openingBalance: Number(customer.openingBalance),
         currentBalance: Number(customer.currentBalance),
         creditLimit: Number(customer.creditLimit),
+        defaultDiscountPercent: Number(customer.defaultDiscountPercent || 0),
         lastPaymentDate: customer.lastPaymentDate
           ? customer.lastPaymentDate.toISOString().split('T')[0]
           : null,
@@ -94,6 +95,7 @@ export async function PUT(
       paymentMethod,
       creditLimit,
       openingBalance,
+      defaultDiscountPercent,
     } = body;
 
     const updatePayload: Record<string, any> = {};
@@ -106,6 +108,8 @@ export async function PUT(
     if (paymentMethod !== undefined) updatePayload.paymentMethod = paymentMethod;
     if (creditLimit !== undefined)
       updatePayload.creditLimit = parseFloat(creditLimit).toFixed(2);
+    if (defaultDiscountPercent !== undefined)
+      updatePayload.defaultDiscountPercent = Math.min(100, Math.max(0, parseFloat(defaultDiscountPercent) || 0)).toFixed(2);
 
     if (openingBalance !== undefined) {
       const newOpeningBal = Math.max(0, parseFloat(openingBalance) || 0);
