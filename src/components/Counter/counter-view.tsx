@@ -8,6 +8,7 @@ import { fetchProducts } from "@/lib/api/products/products-api";
 import { fetchCustomers } from "@/lib/api/customers/customers-api";
 import { createOrder } from "@/lib/api/orders/orders-api";
 import { fetchBankAccounts, type BankAccountItem } from "@/lib/api/bank-accounts/bank-accounts-api";
+import { useSession } from "@/lib/auth-client";
 import {
 	Store,
 	Search,
@@ -265,6 +266,7 @@ export function calculateItemScheme(item: CounterCartItem): ItemSchemeCalculatio
 
 export function CounterView() {
 	const queryClient = useQueryClient();
+	const { data: session } = useSession();
 
 	// Branch selection with localStorage persistence
 	const [activeBranchId, setActiveBranchId] = useState<BranchId>("main");
@@ -1166,6 +1168,8 @@ export function CounterView() {
 				changeReturned: changeReturn > 0 ? changeReturn : 0,
 				netBalanceAdded: changeReturn < 0 ? Math.abs(changeReturn) : 0,
 				remarks: schemeRemarks,
+				collectorName: session?.user?.name || "Counter Cashier",
+				createdByUserId: session?.user?.email || "admin@sarfrazautos-counter.com",
 			});
 
 			queryClient.invalidateQueries({ queryKey: queryKeys.orders.all });

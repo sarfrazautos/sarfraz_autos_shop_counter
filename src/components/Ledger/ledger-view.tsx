@@ -11,6 +11,7 @@ import {
 	Search,
 	Plus,
 	Printer,
+	Download,
 	MessageCircle,
 	ArrowUpRight,
 	ArrowDownLeft,
@@ -51,6 +52,7 @@ import {
 	DialogFooter,
 } from "@/components/ui/dialog";
 import { cn } from "@/lib/utils";
+import { useSession } from "@/lib/auth-client";
 import type { CustomerLedgerAccount, LedgerTransaction } from "./types";
 
 const EMPTY_ACCOUNT: CustomerLedgerAccount = {
@@ -210,9 +212,12 @@ export function LedgerView() {
 	const [searchFilter, setSearchFilter] = useState("");
 
 	// Recovery payment modal state
+	const { data: session } = useSession();
 	const [isRecoveryOpen, setIsRecoveryOpen] = useState(false);
 	const [recoveryAmount, setRecoveryAmount] = useState<number>(10000);
-	const [recoveryCollector, setRecoveryCollector] = useState("Tariq Mehmood");
+	const [teamStaff, setTeamStaff] = useState<{ id: string; name: string; role: string }[]>([]);
+	const [recoveryCollector, setRecoveryCollector] = useState("");
+	const [isCustomCollector, setIsCustomCollector] = useState(false);
 	const [recoveryMode, setRecoveryMode] = useState<"Cash Recovery" | "Bank Transfer">("Cash Recovery");
 	const [recoveryNotes, setRecoveryNotes] = useState("");
 	const [bankAccounts, setBankAccounts] = useState<BankAccountItem[]>([]);
@@ -229,7 +234,18 @@ export function LedgerView() {
 				}
 			})
 			.catch(console.error);
-	}, []);
+
+		fetch("/api/team")
+			.then((r) => r.json())
+			.then((res) => {
+				if (res.success && Array.isArray(res.data)) {
+					const active = res.data.filter((m: any) => m.status === "active" || !m.status);
+					setTeamStaff(active);
+					setRecoveryCollector((prev) => prev || session?.user?.name || active[0]?.name || "Counter Cashier");
+				}
+			})
+			.catch(console.error);
+	}, [session?.user?.name]);
 
 	// Opening Balance modal state
 	const [isOpeningBalOpen, setIsOpeningBalOpen] = useState(false);
@@ -315,6 +331,73 @@ export function LedgerView() {
 		} catch (err: any) {
 			alert(err.message || "Failed to update opening balance.");
 		}
+	};
+
+	// Download Full Customer Ledger as PDF (for WhatsApp / Email sharing)
+	const handleDownloadPdf = async () => {
+		if (!currentAccount || currentAccount.id === "none") return;
+
+		const { default: jsPDF } = await import("jspdf");
+		const { default: autoTable } = await import("jspdf-autotable");
+
+		const doc = new jsPDF({ orientation: "portrait", unit: "mm", format: "a4" });
+
+		// Header
+		doc.setFontSize(16);
+		doc.setFont("helvetica", "bold");
+		doc.text("SARFRAZ AUTOS", 14, 15);
+
+		doc.setFontSize(10);
+		doc.setFont("helvetica", "normal");
+		doc.text("Customer Account Khata Statement", 14, 21);
+		doc.text(`Date: ${new Date().toLocaleDateString("en-GB")}`, 196, 15, { align: "right" });
+
+		// Customer Info Box
+		doc.setDrawColor(210);
+		doc.line(14, 24, 196, 24);
+		doc.setFontSize(9.5);
+		doc.setFont("helvetica", "bold");
+		doc.text(`Customer: ${currentAccount.name}`, 14, 30);
+		doc.setFont("helvetica", "normal");
+		doc.text(`Market / Route: ${currentAccount.route} (${currentAccount.city})`, 14, 35);
+		doc.text(`Phone: ${currentAccount.phone}  |  Recovery Officer: ${currentAccount.salesman}`, 14, 40);
+
+		// KPI Summary Line
+		doc.setFont("helvetica", "bold");
+		doc.text(`Opening: Rs. ${currentAccount.openingBalance.toLocaleString()}`, 14, 48);
+		doc.text(`Total Billed (Dr): Rs. ${totalDebits.toLocaleString()}`, 65, 48);
+		doc.text(`Total Paid (Cr): Rs. ${totalCredits.toLocaleString()}`, 122, 48);
+		doc.setTextColor(180, 20, 20);
+		doc.text(`Net Due: Rs. ${currentAccount.currentBalance.toLocaleString()}`, 196, 48, { align: "right" });
+		doc.setTextColor(0, 0, 0);
+
+		const rows = [...filteredTransactions].reverse().map((tx) => [
+			tx.date,
+			tx.voucherNo,
+			tx.type,
+			tx.description,
+			tx.collectorOrCashier || "-",
+			tx.debit > 0 ? `Rs. ${tx.debit.toLocaleString()}` : "-",
+			tx.credit > 0 ? `Rs. ${tx.credit.toLocaleString()}` : "-",
+			`Rs. ${tx.balance.toLocaleString()}`,
+		]);
+
+		autoTable(doc, {
+			startY: 52,
+			head: [["Date", "Voucher #", "Type", "Particulars", "Collector / Cashier", "Debit (Dr)", "Credit (Cr)", "Balance"]],
+			body: rows,
+			styles: { fontSize: 7.5, cellPadding: 2 },
+			headStyles: { fillColor: [24, 24, 27], textColor: 255, fontStyle: "bold" },
+			columnStyles: {
+				5: { halign: "right" },
+				6: { halign: "right" },
+				7: { halign: "right", fontStyle: "bold" },
+			},
+		});
+
+		const safeName = (currentAccount.name || "Customer").replace(/[^a-zA-Z0-9_-]+/g, "_");
+		doc.save(`Sarfraz_Autos_${safeName}_Ledger.pdf`);
+		showNotice(`Downloaded PDF Ledger for ${currentAccount.name}`);
 	};
 
 	// WhatsApp Statement Share
@@ -809,7 +892,16 @@ export function LedgerView() {
 							</div>
 						</div>
 
-						<div className="flex items-center gap-2 shrink-0">
+						<div className="flex items-center gap-2 shrink-0 flex-wrap">
+							<Button
+								variant="outline"
+								size="sm"
+								onClick={handleDownloadPdf}
+								className="h-8 px-3 gap-1.5 border-rose-600/30 text-rose-700 dark:text-rose-400 bg-rose-50 dark:bg-rose-950/30 hover:bg-rose-100 text-xs font-semibold cursor-pointer"
+							>
+								<Download className="size-3.5 text-rose-600" />
+								Download PDF
+							</Button>
 							<Button
 								variant="outline"
 								size="sm"
@@ -1095,25 +1187,45 @@ export function LedgerView() {
 							</div>
 						)}
 
-						<div className="space-y-1">
-							<label className="text-xs font-semibold text-muted-foreground">
-								Recovery Collector / Officer:
-							</label>
-							<Select
-								value={recoveryCollector}
-								onValueChange={(val) => {
-									if (val) setRecoveryCollector(val);
-								}}
-							>
-								<SelectTrigger className="h-9 text-xs w-full">
-									<SelectValue />
-								</SelectTrigger>
-								<SelectContent>
-									<SelectItem value="Tariq Mehmood">Tariq Mehmood (Saddar & Hyderabad)</SelectItem>
-									<SelectItem value="Sarfraz Ahmed">Sarfraz Ahmed (Malir & Baluchistan)</SelectItem>
-									<SelectItem value="Kashif Raza">Kashif Raza (Gulshan Counter)</SelectItem>
-								</SelectContent>
-							</Select>
+						<div className="space-y-1.5">
+							<div className="flex items-center justify-between">
+								<label className="text-xs font-semibold text-muted-foreground">
+									Recovery Collector / Officer:
+								</label>
+								<button
+									type="button"
+									onClick={() => setIsCustomCollector((prev) => !prev)}
+									className="text-[11px] font-semibold text-primary hover:underline cursor-pointer"
+								>
+									{isCustomCollector ? "Choose from Team" : "+ Type Custom Name"}
+								</button>
+							</div>
+							{isCustomCollector || teamStaff.length === 0 ? (
+								<Input
+									value={recoveryCollector}
+									onChange={(e) => setRecoveryCollector(e.target.value)}
+									placeholder="e.g. Shahmeer, Counter Cashier..."
+									className="text-xs h-9"
+								/>
+							) : (
+								<Select
+									value={recoveryCollector}
+									onValueChange={(val) => {
+										if (val) setRecoveryCollector(val);
+									}}
+								>
+									<SelectTrigger className="h-9 text-xs w-full">
+										<SelectValue placeholder="Select staff member" />
+									</SelectTrigger>
+									<SelectContent>
+										{teamStaff.map((member) => (
+											<SelectItem key={member.id} value={member.name}>
+												{member.name} ({member.role})
+											</SelectItem>
+										))}
+									</SelectContent>
+								</Select>
+							)}
 						</div>
 
 						<div className="space-y-1">

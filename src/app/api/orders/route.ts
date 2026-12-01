@@ -269,6 +269,7 @@ export async function POST(req: NextRequest) {
       changeReturned = 0,
       netBalanceAdded = 0,
       remarks = '',
+      collectorName = 'Counter Cashier',
       createdByUserId = 'admin@sarfrazautos-counter.com',
     } = body;
 
@@ -421,7 +422,7 @@ export async function POST(req: NextRequest) {
         debitAmount: netBalNum.toFixed(2),
         creditAmount: '0.00',
         runningBalance: updatedBal.toFixed(2),
-        collectorName: 'Counter Cashier',
+        collectorName: collectorName || 'Counter Cashier',
         proofUrl: paymentProofUrl || null,
         transactionDate: new Date(),
       });
