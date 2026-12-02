@@ -1,15 +1,15 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { db } from '@/db';
-import { products, productBranchStock, branches, vendors, customers, couriers } from '@/schema';
-import { eq } from 'drizzle-orm';
+import { products, productBranchStock, branches, vendors, customers, couriers, cashRegisterSessions } from '@/schema';
+import { desc, eq } from 'drizzle-orm';
 
 export async function GET(req: NextRequest) {
   try {
     const { searchParams } = new URL(req.url);
     const branchId = searchParams.get('branchId') || 'all';
 
-    // 1. Fetch all branches, products with branch stock, vendors, customers, and couriers dynamically
-    const [allBranches, allProducts, allVendors, allCustomers, allCouriers] = await Promise.all([
+    // 1. Fetch all branches, products with branch stock, vendors, customers, couriers, and latest cash register sessions dynamically
+    const [allBranches, allProducts, allVendors, allCustomers, allCouriers, allCashSessions] = await Promise.all([
       db.query.branches.findMany(),
       db.query.products.findMany({
         with: {
@@ -19,6 +19,9 @@ export async function GET(req: NextRequest) {
       db.query.vendors.findMany(),
       db.query.customers.findMany(),
       db.query.couriers.findMany(),
+      db.query.cashRegisterSessions.findMany({
+        orderBy: [desc(cashRegisterSessions.registerDate), desc(cashRegisterSessions.updatedAt)],
+      }),
     ]);
 
     // 2. Compute Stock Value (Cost & Wholesale) dynamically
@@ -102,7 +105,21 @@ export async function GET(req: NextRequest) {
     const totalCustomerReceivable = customerRows.reduce((sum, c) => sum + c.currentBalance, 0);
     const totalCourierReceivable = allCouriers.reduce((sum, cr) => sum + Number(cr.currentBalance || 0), 0);
 
-    const totalAssets = totalStockCostValue + totalCustomerReceivable + totalCourierReceivable;
+    // Latest Cash-in-Hand per branch from Cash Register
+    const latestCashByBranch = new Map<string, number>();
+    for (const cs of allCashSessions) {
+      if (branchId !== 'all' && cs.branchId !== branchId) continue;
+      if (!latestCashByBranch.has(cs.branchId)) {
+        const val =
+          cs.status === 'Closed' && cs.actualCountedCash !== null
+            ? Number(cs.actualCountedCash || 0)
+            : Number(cs.expectedClosingCash || cs.openingCash || 0);
+        latestCashByBranch.set(cs.branchId, val);
+      }
+    }
+    const totalCashInHand = Array.from(latestCashByBranch.values()).reduce((s, v) => s + v, 0);
+
+    const totalAssets = totalStockCostValue + totalCustomerReceivable + totalCourierReceivable + totalCashInHand;
     const netPosition = totalAssets - totalVendorPayable;
 
     return NextResponse.json({
@@ -121,6 +138,7 @@ export async function GET(req: NextRequest) {
           totalVendorsCount: vendorRows.length,
           totalCustomerReceivable: Math.round(totalCustomerReceivable),
           totalCourierReceivable: Math.round(totalCourierReceivable),
+          totalCashInHand: Math.round(totalCashInHand),
           activeCustomersWithReceivable: customerRows.filter((c) => c.currentBalance > 0).length,
           totalCustomersCount: customerRows.length,
           totalAssets: Math.round(totalAssets),

@@ -1,0 +1,621 @@
+"use client";
+
+import React, { useState, useEffect } from "react";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Badge } from "@/components/ui/badge";
+import { useSession } from "@/lib/auth-client";
+import {
+	Wallet,
+	PlusCircle,
+	MinusCircle,
+	CheckCircle2,
+	AlertTriangle,
+	Loader2,
+	Printer,
+	RefreshCw,
+	Lock,
+	Unlock,
+	Trash2,
+	ArrowDownLeft,
+	ArrowUpRight,
+	Calculator,
+} from "lucide-react";
+
+interface CashRegisterData {
+	branchId: string;
+	registerDate: string;
+	branches: { id: string; name: string; shortName: string }[];
+	session: {
+		id: string;
+		branchId: string;
+		registerDate: string;
+		openingCash: number;
+		actualCountedCash: number | null;
+		expectedClosingCash: number;
+		difference: number;
+		status: string;
+		notes: string;
+		openedBy: string;
+		closedBy: string | null;
+		closedAt: string | null;
+	} | null;
+	suggestedOpeningCash: number;
+	summary: {
+		openingCash: number;
+		cashSales: number;
+		cashRecoveries: number;
+		manualCashIn: number;
+		vendorCashPaid: number;
+		manualExpensesOut: number;
+		expectedClosingCash: number;
+	};
+	entries: {
+		id: string;
+		entryType: string;
+		amount: number;
+		description: string;
+		recordedBy: string;
+		createdAt: string;
+	}[];
+	cashOrders: {
+		id: string;
+		invoiceNumber: string;
+		customerName: string;
+		paymentMethod: string;
+		netCash: number;
+		time: string;
+	}[];
+	cashRecoveries: {
+		id: string;
+		voucherNumber: string;
+		description: string;
+		amount: number;
+		collectorName: string;
+		date: string;
+	}[];
+	vendorCashPayments: {
+		id: string;
+		description: string;
+		amount: number;
+		date: string;
+	}[];
+	recentSessions: {
+		id: string;
+		branchId: string;
+		branchName: string;
+		registerDate: string;
+		openingCash: number;
+		expectedClosingCash: number;
+		actualCountedCash: number | null;
+		difference: number;
+		status: string;
+		closedBy: string | null;
+	}[];
+}
+
+function getTodayPkt(): string {
+	const now = new Date();
+	const pkt = new Date(now.getTime() + 5 * 60 * 60 * 1000);
+	return pkt.toISOString().split("T")[0];
+}
+
+export function CashRegisterView() {
+	const { data: session } = useSession();
+
+	const [branchId, setBranchId] = useState<string>("main");
+	const [registerDate, setRegisterDate] = useState<string>("");
+	const [data, setData] = useState<CashRegisterData | null>(null);
+	const [isLoading, setIsLoading] = useState(true);
+
+	const [openingInput, setOpeningInput] = useState<string>("0");
+	const [entryType, setEntryType] = useState<"EXPENSE" | "CASH_IN" | "CASH_OUT">("EXPENSE");
+	const [entryAmount, setEntryAmount] = useState<string>("");
+	const [entryDesc, setEntryDesc] = useState<string>("");
+	const [countedInput, setCountedInput] = useState<string>("");
+	const [closeNotes, setCloseNotes] = useState<string>("");
+
+	const [isSaving, setIsSaving] = useState(false);
+	const [notice, setNotice] = useState<{ type: "success" | "error"; text: string } | null>(null);
+
+	const loadRegister = async () => {
+		setIsLoading(true);
+		try {
+			const res = await fetch(
+				`/api/cash-register?branchId=${encodeURIComponent(branchId)}&date=${encodeURIComponent(registerDate)}`
+			);
+			const json = await res.json();
+			if (json.success && json.data) {
+				setData(json.data);
+				setOpeningInput(String(json.data.summary.openingCash ?? 0));
+				setCountedInput(
+					json.data.session?.actualCountedCash !== null &&
+						json.data.session?.actualCountedCash !== undefined
+						? String(json.data.session.actualCountedCash)
+						: String(Math.max(0, Math.round(json.data.summary.expectedClosingCash)))
+				);
+			}
+		} catch (err) {
+			console.error("Failed to load cash register:", err);
+		} finally {
+			setIsLoading(false);
+		}
+	};
+
+	useEffect(() => {
+		if (!registerDate) {
+			setRegisterDate(getTodayPkt());
+			return;
+		}
+		loadRegister();
+	}, [branchId, registerDate]);
+
+	const postAction = async (payload: Record<string, any>) => {
+		setIsSaving(true);
+		setNotice(null);
+		try {
+			const res = await fetch("/api/cash-register", {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({
+					...payload,
+					branchId,
+					registerDate,
+					userName: session?.user?.name || "Admin",
+				}),
+			});
+			const json = await res.json();
+			if (!res.ok || !json.success) {
+				throw new Error(json.error || "Action failed");
+			}
+			setNotice({ type: "success", text: json.message || "Updated successfully" });
+			await loadRegister();
+		} catch (err: any) {
+			setNotice({ type: "error", text: err.message || "Operation failed" });
+		} finally {
+			setIsSaving(false);
+		}
+	};
+
+	const isClosed = data?.session?.status === "Closed";
+	const summary = data?.summary || {
+		openingCash: 0,
+		cashSales: 0,
+		cashRecoveries: 0,
+		manualCashIn: 0,
+		vendorCashPaid: 0,
+		manualExpensesOut: 0,
+		expectedClosingCash: 0,
+	};
+
+	const countedNum = parseFloat(countedInput) || 0;
+	const liveDiff = countedNum - summary.expectedClosingCash;
+
+	return (
+		<div className="space-y-6 pb-16">
+			{/* Header */}
+			<div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b pb-4">
+				<div>
+					<div className="flex items-center gap-2">
+						<Wallet className="size-6 text-primary" />
+						<h1 className="font-heading font-black text-xl text-foreground">
+							Day-End Cash Register
+						</h1>
+						{data?.session && (
+							<Badge
+								variant={isClosed ? "secondary" : "default"}
+								className={
+									isClosed
+										? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/30"
+										: "bg-amber-500/15 text-amber-800 dark:text-amber-300 border-amber-500/30"
+								}
+							>
+								{isClosed ? "Closed" : "Open"}
+							</Badge>
+						)}
+					</div>
+					<p className="text-xs text-muted-foreground mt-0.5">
+						Synced live with Counter Cash Sales, Customer Cash Recoveries, Vendor Cash Payments &amp; Shop Expenses
+					</p>
+				</div>
+
+				<div className="flex flex-wrap items-center gap-2">
+					<select
+						value={branchId}
+						onChange={(e) => setBranchId(e.target.value)}
+						className="h-8 px-2.5 rounded-lg border text-xs bg-background font-semibold"
+					>
+						{(data?.branches || []).map((b) => (
+							<option key={b.id} value={b.id}>
+								{b.shortName} — {b.name}
+							</option>
+						))}
+					</select>
+
+					<Input
+						type="date"
+						value={registerDate}
+						onChange={(e) => setRegisterDate(e.target.value)}
+						className="h-8 w-36 text-xs font-mono"
+					/>
+
+					<Button
+						type="button"
+						variant="outline"
+						size="sm"
+						onClick={loadRegister}
+						className="h-8 text-xs gap-1.5 cursor-pointer"
+					>
+						<RefreshCw className="size-3.5" />
+						Sync
+					</Button>
+
+					<Button
+						type="button"
+						variant="outline"
+						size="sm"
+						onClick={() => window.print()}
+						className="h-8 text-xs gap-1.5 cursor-pointer print:hidden"
+					>
+						<Printer className="size-3.5" />
+						Print
+					</Button>
+				</div>
+			</div>
+
+			{notice && (
+				<div
+					className={`p-3 rounded-xl border text-xs flex items-center gap-2 ${
+						notice.type === "success"
+							? "border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
+							: "border-rose-500/40 bg-rose-500/10 text-rose-700 dark:text-rose-300"
+					}`}
+				>
+					{notice.type === "success" ? (
+						<CheckCircle2 className="size-4 shrink-0" />
+					) : (
+						<AlertTriangle className="size-4 shrink-0" />
+					)}
+					<span>{notice.text}</span>
+				</div>
+			)}
+
+			{isLoading && !data ? (
+				<div className="py-20 text-center text-xs text-muted-foreground">
+					<Loader2 className="size-6 animate-spin mx-auto mb-2 text-primary" />
+					Loading live cash register...
+				</div>
+			) : (
+				<>
+					{/* Opening Balance Setup Bar */}
+					<div className="rounded-2xl border bg-card p-4 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+						<div>
+							<h2 className="text-sm font-bold text-foreground">
+								Opening Cash Balance (Morning Galla)
+							</h2>
+							<p className="text-[11px] text-muted-foreground">
+								{data?.suggestedOpeningCash
+									? `Previous closing cash carried forward: Rs. ${data.suggestedOpeningCash.toLocaleString()}`
+									: "Enter starting cash in the counter drawer for this date"}
+							</p>
+						</div>
+						<div className="flex items-center gap-2">
+							<Input
+								type="number"
+								step="any"
+								min="0"
+								disabled={isClosed}
+								value={openingInput}
+								onChange={(e) => setOpeningInput(e.target.value)}
+								className="h-9 w-36 text-right font-mono font-bold text-sm"
+							/>
+							<Button
+								type="button"
+								size="sm"
+								disabled={isSaving || isClosed}
+								onClick={() =>
+									postAction({
+										action: "set_opening",
+										openingCash: parseFloat(openingInput) || 0,
+									})
+								}
+								className="h-9 px-4 text-xs font-bold cursor-pointer"
+							>
+								Save Opening Cash
+							</Button>
+						</div>
+					</div>
+
+					{/* 6 Summary Cards */}
+					<div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3">
+						<div className="rounded-xl border bg-card p-3.5 space-y-1">
+							<span className="text-[10.5px] font-bold uppercase text-muted-foreground">Opening Cash</span>
+							<div className="text-lg font-mono font-black text-foreground">
+								Rs. {summary.openingCash.toLocaleString()}
+							</div>
+						</div>
+
+						<div className="rounded-xl border bg-card p-3.5 space-y-1">
+							<span className="text-[10.5px] font-bold uppercase text-emerald-600">+ Cash Sales</span>
+							<div className="text-lg font-mono font-black text-emerald-600">
+								Rs. {summary.cashSales.toLocaleString()}
+							</div>
+							<span className="text-[10px] text-muted-foreground">
+								{data?.cashOrders.length || 0} bills (Counter POS)
+							</span>
+						</div>
+
+						<div className="rounded-xl border bg-card p-3.5 space-y-1">
+							<span className="text-[10.5px] font-bold uppercase text-emerald-600">+ Recoveries</span>
+							<div className="text-lg font-mono font-black text-emerald-600">
+								Rs. {summary.cashRecoveries.toLocaleString()}
+							</div>
+							<span className="text-[10px] text-muted-foreground">
+								{data?.cashRecoveries.length || 0} khata receipts
+							</span>
+						</div>
+
+						<div className="rounded-xl border bg-card p-3.5 space-y-1">
+							<span className="text-[10.5px] font-bold uppercase text-blue-600">+ Manual Cash In</span>
+							<div className="text-lg font-mono font-black text-blue-600">
+								Rs. {summary.manualCashIn.toLocaleString()}
+							</div>
+						</div>
+
+						<div className="rounded-xl border bg-card p-3.5 space-y-1">
+							<span className="text-[10.5px] font-bold uppercase text-rose-600">- Cash Out / Paid</span>
+							<div className="text-lg font-mono font-black text-rose-600">
+								Rs. {(summary.vendorCashPaid + summary.manualExpensesOut).toLocaleString()}
+							</div>
+							<span className="text-[10px] text-muted-foreground">
+								Vendors: {summary.vendorCashPaid.toLocaleString()} | Exp: {summary.manualExpensesOut.toLocaleString()}
+							</span>
+						</div>
+
+						<div className="rounded-xl border-2 border-primary/40 bg-primary/5 p-3.5 space-y-1">
+							<span className="text-[10.5px] font-bold uppercase text-primary">Day-End Cash</span>
+							<div className="text-lg font-mono font-black text-primary">
+								Rs. {summary.expectedClosingCash.toLocaleString()}
+							</div>
+							<span className="text-[10px] text-muted-foreground">Expected Drawer Balance</span>
+						</div>
+					</div>
+
+					{/* Two-Column: Manual Cash Entry + Day-End Closing */}
+					<div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+						{/* Add Shop Expense / Cash In / Cash Out */}
+						<div className="rounded-2xl border bg-card p-5 shadow-xs space-y-4">
+							<h3 className="font-heading font-bold text-sm flex items-center gap-2">
+								<PlusCircle className="size-4 text-primary" />
+								Add Shop Expense / Cash Adjustment
+							</h3>
+
+							<div className="grid grid-cols-3 gap-2">
+								{(["EXPENSE", "CASH_OUT", "CASH_IN"] as const).map((t) => (
+									<button
+										key={t}
+										type="button"
+										disabled={isClosed}
+										onClick={() => setEntryType(t)}
+										className={`py-2 px-2 rounded-lg text-xs font-bold border transition-colors cursor-pointer ${
+											entryType === t
+												? t === "CASH_IN"
+													? "bg-emerald-500/15 border-emerald-500 text-emerald-700"
+													: "bg-rose-500/15 border-rose-500 text-rose-700"
+												: "bg-background text-muted-foreground hover:text-foreground"
+										}`}
+									>
+										{t === "EXPENSE" ? "Shop Expense" : t === "CASH_OUT" ? "Cash Withdrawal" : "+ Cash Deposit"}
+									</button>
+								))}
+							</div>
+
+							<div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+								<Input
+									type="number"
+									min="1"
+									step="any"
+									disabled={isClosed}
+									placeholder="Amount (Rs.)"
+									value={entryAmount}
+									onChange={(e) => setEntryAmount(e.target.value)}
+									className="h-9 text-xs font-mono font-bold"
+								/>
+								<Input
+									disabled={isClosed}
+									placeholder="Description (e.g. Tea, Bill, Owner)"
+									value={entryDesc}
+									onChange={(e) => setEntryDesc(e.target.value)}
+									className="h-9 text-xs sm:col-span-2"
+								/>
+							</div>
+
+							<Button
+								type="button"
+								disabled={isSaving || isClosed}
+								onClick={async () => {
+									await postAction({
+										action: "add_entry",
+										entryType,
+										amount: parseFloat(entryAmount) || 0,
+										description: entryDesc,
+									});
+									setEntryAmount("");
+									setEntryDesc("");
+								}}
+								className="w-full h-9 text-xs font-bold cursor-pointer"
+							>
+								Record Entry
+							</Button>
+
+							{/* Entries List */}
+							<div className="border-t pt-3 space-y-2 max-h-48 overflow-y-auto">
+								{(data?.entries || []).length === 0 ? (
+									<p className="text-xs text-muted-foreground text-center py-3">
+										No manual expenses or adjustments for {registerDate}.
+									</p>
+								) : (
+									data?.entries.map((e) => (
+										<div key={e.id} className="flex items-center justify-between text-xs p-2 rounded-lg bg-muted/30">
+											<div className="flex items-center gap-2 min-w-0">
+												{e.entryType === "CASH_IN" ? (
+													<ArrowDownLeft className="size-3.5 text-emerald-600 shrink-0" />
+												) : (
+													<ArrowUpRight className="size-3.5 text-rose-600 shrink-0" />
+												)}
+												<div className="truncate">
+													<span className="font-semibold">{e.description}</span>
+													<span className="text-[10px] text-muted-foreground ml-2">({e.recordedBy})</span>
+												</div>
+											</div>
+											<div className="flex items-center gap-2 shrink-0">
+												<span className={`font-mono font-bold ${e.entryType === "CASH_IN" ? "text-emerald-600" : "text-rose-600"}`}>
+													{e.entryType === "CASH_IN" ? "+" : "-"} Rs. {e.amount.toLocaleString()}
+												</span>
+												{!isClosed && (
+													<button
+														type="button"
+														onClick={() => postAction({ action: "delete_entry", entryId: e.id })}
+														className="text-muted-foreground hover:text-rose-600 cursor-pointer"
+													>
+														<Trash2 className="size-3.5" />
+													</button>
+												)}
+											</div>
+										</div>
+									))
+								)}
+							</div>
+						</div>
+
+						{/* Close Day-End Register */}
+						<div className="rounded-2xl border bg-card p-5 shadow-xs space-y-4">
+							<h3 className="font-heading font-bold text-sm flex items-center gap-2">
+								<Calculator className="size-4 text-primary" />
+								Day-End Closing &amp; Cash Count
+							</h3>
+
+							<div className="rounded-xl bg-muted/30 border p-3.5 space-y-2 text-xs">
+								<div className="flex justify-between">
+									<span className="text-muted-foreground">Expected Drawer Cash:</span>
+									<span className="font-mono font-bold">Rs. {summary.expectedClosingCash.toLocaleString()}</span>
+								</div>
+								<div className="flex justify-between items-center gap-3">
+									<span className="text-muted-foreground">Actual Counted Cash (Rs.):</span>
+									<Input
+										type="number"
+										step="any"
+										min="0"
+										disabled={isClosed}
+										value={countedInput}
+										onChange={(e) => setCountedInput(e.target.value)}
+										className="h-8 w-36 text-right font-mono font-bold text-xs bg-background"
+									/>
+								</div>
+								<div className="flex justify-between border-t pt-2">
+									<span className="font-semibold">Difference (Over / Short):</span>
+									<span
+										className={`font-mono font-bold ${
+											liveDiff === 0 ? "text-emerald-600" : liveDiff > 0 ? "text-blue-600" : "text-rose-600"
+										}`}
+									>
+										{liveDiff >= 0 ? "+" : ""}Rs. {liveDiff.toLocaleString()}
+									</span>
+								</div>
+							</div>
+
+							<Input
+								disabled={isClosed}
+								value={closeNotes}
+								onChange={(e) => setCloseNotes(e.target.value)}
+								placeholder="Closing notes (optional)..."
+								className="h-9 text-xs"
+							/>
+
+							{isClosed ? (
+								<Button
+									type="button"
+									variant="outline"
+									disabled={isSaving}
+									onClick={() => postAction({ action: "reopen_register" })}
+									className="w-full h-9 text-xs font-bold gap-2 cursor-pointer"
+								>
+									<Unlock className="size-3.5" />
+									Reopen Day-End Register
+								</Button>
+							) : (
+								<Button
+									type="button"
+									disabled={isSaving}
+									onClick={() =>
+										postAction({
+											action: "close_register",
+											openingCash: parseFloat(openingInput) || 0,
+											actualCountedCash: parseFloat(countedInput) || 0,
+											notes: closeNotes,
+										})
+									}
+									className="w-full h-9 text-xs font-bold gap-2 bg-emerald-600 hover:bg-emerald-700 text-white cursor-pointer"
+								>
+									<Lock className="size-3.5" />
+									Close &amp; Lock Day-End Cash
+								</Button>
+							)}
+						</div>
+					</div>
+
+					{/* Recent Closed / Open Register Sessions */}
+					<div className="rounded-2xl border bg-card shadow-xs overflow-hidden">
+						<div className="px-5 py-3.5 border-b bg-muted/20">
+							<h3 className="font-heading font-bold text-sm">Recent Daily Cash Register History</h3>
+						</div>
+						<div className="overflow-x-auto">
+							<table className="w-full text-xs text-left">
+								<thead className="bg-muted/40 text-muted-foreground font-semibold border-b">
+									<tr>
+										<th className="py-2.5 px-4">Date</th>
+										<th className="py-2.5 px-3">Branch</th>
+										<th className="py-2.5 px-3 text-right">Opening Cash</th>
+										<th className="py-2.5 px-3 text-right">Expected</th>
+										<th className="py-2.5 px-3 text-right">Actual Counted</th>
+										<th className="py-2.5 px-3 text-center">Status</th>
+									</tr>
+								</thead>
+								<tbody className="divide-y">
+									{(data?.recentSessions || []).length === 0 ? (
+										<tr>
+											<td colSpan={6} className="py-8 text-center text-muted-foreground">
+												No cash register sessions saved yet. Set Opening Cash above to start.
+											</td>
+										</tr>
+									) : (
+										data?.recentSessions.map((s) => (
+											<tr key={s.id} className="hover:bg-muted/20">
+												<td className="py-2.5 px-4 font-mono font-bold">{s.registerDate}</td>
+												<td className="py-2.5 px-3">{s.branchName}</td>
+												<td className="py-2.5 px-3 text-right font-mono">
+													Rs. {s.openingCash.toLocaleString()}
+												</td>
+												<td className="py-2.5 px-3 text-right font-mono">
+													Rs. {s.expectedClosingCash.toLocaleString()}
+												</td>
+												<td className="py-2.5 px-3 text-right font-mono font-bold">
+													{s.actualCountedCash !== null ? `Rs. ${s.actualCountedCash.toLocaleString()}` : "-"}
+												</td>
+												<td className="py-2.5 px-3 text-center">
+													<Badge variant={s.status === "Closed" ? "secondary" : "outline"} className="text-[10px]">
+														{s.status}
+													</Badge>
+												</td>
+											</tr>
+										))
+									)}
+								</tbody>
+							</table>
+						</div>
+					</div>
+				</>
+			)}
+		</div>
+	);
+}

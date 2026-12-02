@@ -763,3 +763,60 @@ export const stockTransferItemsRelations = relations(stockTransferItems, ({ one 
     references: [products.id],
   }),
 }));
+
+// 15. DAY-END CASH REGISTER & CASH-IN-HAND TRACKING
+export const cashRegisterSessions = pgTable(
+  'cash_register_sessions',
+  {
+    id: varchar('id', { length: 50 }).primaryKey(),
+    branchId: varchar('branch_id', { length: 50 })
+      .notNull()
+      .references(() => branches.id),
+    registerDate: varchar('register_date', { length: 20 }).notNull(), // YYYY-MM-DD
+    openingCash: numeric('opening_cash', { precision: 12, scale: 2 }).default('0.00').notNull(),
+    actualCountedCash: numeric('actual_counted_cash', { precision: 12, scale: 2 }),
+    expectedClosingCash: numeric('expected_closing_cash', { precision: 12, scale: 2 }).default('0.00').notNull(),
+    difference: numeric('difference', { precision: 12, scale: 2 }).default('0.00').notNull(),
+    status: varchar('status', { length: 20 }).default('Open').notNull(), // 'Open' | 'Closed'
+    notes: text('notes'),
+    openedBy: varchar('opened_by', { length: 120 }).default('Admin').notNull(),
+    closedBy: varchar('closed_by', { length: 120 }),
+    closedAt: timestamp('closed_at'),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+    updatedAt: timestamp('updated_at').defaultNow().notNull(),
+  },
+  (table) => [
+    index('cash_reg_branch_date_idx').on(table.branchId, table.registerDate),
+  ]
+);
+
+export const cashRegisterEntries = pgTable(
+  'cash_register_entries',
+  {
+    id: varchar('id', { length: 80 }).primaryKey(),
+    sessionId: varchar('session_id', { length: 50 })
+      .notNull()
+      .references(() => cashRegisterSessions.id, { onDelete: 'cascade' }),
+    entryType: varchar('entry_type', { length: 20 }).notNull(), // 'CASH_IN' | 'EXPENSE' | 'CASH_OUT'
+    amount: numeric('amount', { precision: 12, scale: 2 }).notNull(),
+    description: text('description').notNull(),
+    recordedBy: varchar('recorded_by', { length: 120 }).default('Admin').notNull(),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+  },
+  (table) => [index('cash_reg_entries_session_idx').on(table.sessionId)]
+);
+
+export const cashRegisterSessionsRelations = relations(cashRegisterSessions, ({ one, many }) => ({
+  branch: one(branches, {
+    fields: [cashRegisterSessions.branchId],
+    references: [branches.id],
+  }),
+  entries: many(cashRegisterEntries),
+}));
+
+export const cashRegisterEntriesRelations = relations(cashRegisterEntries, ({ one }) => ({
+  session: one(cashRegisterSessions, {
+    fields: [cashRegisterEntries.sessionId],
+    references: [cashRegisterSessions.id],
+  }),
+}));

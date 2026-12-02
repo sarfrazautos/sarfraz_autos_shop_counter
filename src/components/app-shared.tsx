@@ -26,6 +26,7 @@ import {
 	Scale,
 	Truck,
 	ArrowLeftRight,
+	Wallet,
 } from "lucide-react";
 
 export type SidebarNavItem = {
@@ -118,6 +119,11 @@ export const navGroups: SidebarNavGroup[] = [
 				title: "Bank Accounts",
 				path: "/dashboard/bank-accounts",
 				icon: <Landmark className="size-4" />,
+			},
+			{
+				title: "Day-End Cash Register",
+				path: "/dashboard/cash-register",
+				icon: <Wallet className="size-4" />,
 			},
 			{
 				title: "Couriers & COD Ledger",
