@@ -20,6 +20,8 @@ export interface CustomerLedgerAccount {
 	city: string;
 	route: string;
 	salesman: string;
+	customerType?: string;
+	paymentMethod?: string;
 	openingBalance: number;
 	currentBalance: number;
 	creditLimit: number;

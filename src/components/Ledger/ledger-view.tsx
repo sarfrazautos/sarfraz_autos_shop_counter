@@ -30,8 +30,10 @@ import {
 	Paperclip,
 	ExternalLink,
 	Landmark,
+	Edit2,
 } from "lucide-react";
 import { CustomerFormDialog } from "@/components/Customers/customer-form-dialog";
+import type { CustomerProfile } from "@/components/Counter/types";
 import { CustomerLedgerSkeleton } from "@/components/Skeletons";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -77,14 +79,39 @@ export function LedgerView() {
 	const [customerSearchTerm, setCustomerSearchTerm] = useState<string>("");
 	const [isDropdownOpen, setIsDropdownOpen] = useState(false);
 	const [isAddCustomerOpen, setIsAddCustomerOpen] = useState(false);
+	const [customerToEdit, setCustomerToEdit] = useState<CustomerProfile | null>(null);
 	const [selectedSlipUrl, setSelectedSlipUrl] = useState<string | null>(null);
 	const dropdownRef = useRef<HTMLDivElement>(null);
 
+	const openEditCustomer = (acc: CustomerLedgerAccount) => {
+		setCustomerToEdit({
+			id: acc.id,
+			name: acc.name,
+			phone: acc.phone,
+			city: acc.city,
+			route: acc.route,
+			salesman: acc.salesman,
+			type: (acc.customerType as any) || "Wholesale Dealer",
+			paymentMethod: (acc.paymentMethod as any) || "Credit / Khata",
+			openingBalance: acc.openingBalance,
+			currentBalance: acc.currentBalance,
+			creditLimit: acc.creditLimit,
+			defaultDiscountPercent: acc.defaultDiscountPercent ?? 0,
+		});
+		setIsAddCustomerOpen(true);
+	};
+
 	const handleCustomerCreated = (newCust: any) => {
-		setSelectedCustomerId(newCust.id);
+		if (newCust.id) setSelectedCustomerId(newCust.id);
 		setCustomerSearchTerm(newCust.name);
 		setIsAddCustomerOpen(false);
-		setNotice(`Customer ${newCust.name} successfully registered with Khata ledger!`);
+		const wasEdit = Boolean(customerToEdit?.id);
+		setCustomerToEdit(null);
+		setNotice(
+			wasEdit
+				? `Customer ${newCust.name} updated successfully!`
+				: `Customer ${newCust.name} successfully registered with Khata ledger!`
+		);
 		setTimeout(() => setNotice(null), 4000);
 	};
 
@@ -838,7 +865,22 @@ export function LedgerView() {
 										<td className="py-2 px-3 text-right font-mono font-bold text-rose-600 dark:text-rose-400">
 											Rs. {acc.currentBalance.toLocaleString()}
 										</td>
-										<td className="py-2 px-3 text-right text-muted-foreground">{acc.lastPaymentDate}</td>
+										<td className="py-2 px-3 text-right text-muted-foreground">
+											<div className="flex items-center justify-end gap-2">
+												<span>{acc.lastPaymentDate}</span>
+												<button
+													type="button"
+													onClick={(e) => {
+														e.stopPropagation();
+														openEditCustomer(acc);
+													}}
+													className="p-1 rounded hover:bg-muted text-muted-foreground hover:text-foreground cursor-pointer"
+													title="Edit Customer"
+												>
+													<Edit2 className="size-3.5" />
+												</button>
+											</div>
+										</td>
 									</tr>
 								))}
 							</tbody>
@@ -903,6 +945,15 @@ export function LedgerView() {
 						</div>
 
 						<div className="flex items-center gap-2 shrink-0 flex-wrap">
+							<Button
+								variant="outline"
+								size="sm"
+								onClick={() => openEditCustomer(currentAccount)}
+								className="h-8 px-3 gap-1.5 text-xs font-semibold cursor-pointer"
+							>
+								<Edit2 className="size-3.5 text-primary" />
+								Edit Customer
+							</Button>
 							<Button
 								variant="outline"
 								size="sm"
@@ -1345,7 +1396,11 @@ export function LedgerView() {
 
 			<CustomerFormDialog
 				open={isAddCustomerOpen}
-				onOpenChange={setIsAddCustomerOpen}
+				onOpenChange={(val) => {
+					setIsAddCustomerOpen(val);
+					if (!val) setCustomerToEdit(null);
+				}}
+				customerToEdit={customerToEdit}
 				onSuccess={handleCustomerCreated}
 			/>
 

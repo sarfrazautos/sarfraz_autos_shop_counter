@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useState, useEffect } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import {
 	Dialog,
@@ -20,16 +20,17 @@ import {
 	SelectTrigger,
 	SelectValue,
 } from "@/components/ui/select";
-import { createCustomer } from "@/lib/api/customers/customers-api";
+import { createCustomer, updateCustomer } from "@/lib/api/customers/customers-api";
 import { queryKeys } from "@/lib/query-keys";
 import type { CustomerProfile } from "@/components/Counter/types";
-import { UserPlus, Loader2, AlertCircle, Building2, Phone, MapPin, Wallet, ShieldCheck, Percent } from "lucide-react";
+import { UserPlus, Loader2, AlertCircle, Building2, Phone, MapPin, Wallet, ShieldCheck, Percent, Edit2 } from "lucide-react";
 
 interface CustomerFormDialogProps {
 	open: boolean;
 	onOpenChange: (open: boolean) => void;
 	onSuccess?: (newCustomer: CustomerProfile) => void;
 	defaultType?: "Wholesale Dealer" | "Workshop / Mechanic" | "Retail Customer";
+	customerToEdit?: CustomerProfile | null;
 }
 
 export function CustomerFormDialog({
@@ -37,7 +38,9 @@ export function CustomerFormDialog({
 	onOpenChange,
 	onSuccess,
 	defaultType = "Wholesale Dealer",
+	customerToEdit = null,
 }: CustomerFormDialogProps) {
+	const isEditMode = Boolean(customerToEdit?.id);
 	const queryClient = useQueryClient();
 
 	const [name, setName] = useState("");
@@ -65,6 +68,24 @@ export function CustomerFormDialog({
 		setDefaultDiscountPercent("0");
 		setErrorMessage(null);
 	};
+
+	useEffect(() => {
+		if (!open) return;
+		if (customerToEdit) {
+			setName(customerToEdit.name || "");
+			setPhone(customerToEdit.phone || "");
+			setCity(customerToEdit.city || "Karachi");
+			setRoute(customerToEdit.route || "Saddar Counter");
+			setCustomerType((customerToEdit.type as any) || defaultType);
+			setPaymentMethod((customerToEdit.paymentMethod as any) || "Credit / Khata");
+			setCreditLimit(String(customerToEdit.creditLimit ?? 50000));
+			setOpeningBalance(String(customerToEdit.openingBalance ?? 0));
+			setDefaultDiscountPercent(String(customerToEdit.defaultDiscountPercent ?? 0));
+			setErrorMessage(null);
+		} else {
+			resetForm();
+		}
+	}, [open, customerToEdit, defaultType]);
 
 	const handleSubmit = async (e: React.FormEvent) => {
 		e.preventDefault();
@@ -94,7 +115,7 @@ export function CustomerFormDialog({
 				phone: trimmedPhone,
 				city: city.trim() || "Karachi",
 				route: route.trim() || "Saddar Counter",
-				salesman: "Counter Cashier",
+				salesman: customerToEdit?.salesman || "Counter Cashier",
 				customerType,
 				paymentMethod,
 				creditLimit: parsedCreditLimit,
@@ -102,20 +123,23 @@ export function CustomerFormDialog({
 				defaultDiscountPercent: parsedDefaultDiscount,
 			};
 
-			const response = await createCustomer(payload);
+			const response = isEditMode && customerToEdit?.id
+				? await updateCustomer(customerToEdit.id, payload)
+				: await createCustomer(payload);
 
-			if (response.success && response.data) {
-				const createdProfile: CustomerProfile = {
-					id: response.data.id,
-					name: response.data.name || trimmedName,
-					phone: response.data.phone || trimmedPhone,
-					city: response.data.city || city,
-					route: response.data.route || route,
-					salesman: response.data.salesman || "Counter Cashier",
+			if (response.success) {
+				const savedData = (response as any).data || {};
+				const savedProfile: CustomerProfile = {
+					id: savedData.id || customerToEdit?.id,
+					name: savedData.name || trimmedName,
+					phone: savedData.phone || trimmedPhone,
+					city: savedData.city || city,
+					route: savedData.route || route,
+					salesman: savedData.salesman || payload.salesman,
 					type: customerType,
 					paymentMethod,
 					openingBalance: parsedOpeningBalance,
-					currentBalance: parsedOpeningBalance,
+					currentBalance: Number(savedData.currentBalance ?? customerToEdit?.currentBalance ?? parsedOpeningBalance),
 					creditLimit: parsedCreditLimit,
 					defaultDiscountPercent: parsedDefaultDiscount,
 				};
@@ -127,10 +151,10 @@ export function CustomerFormDialog({
 				resetForm();
 				onOpenChange(false);
 				if (onSuccess) {
-					onSuccess(createdProfile);
+					onSuccess(savedProfile);
 				}
 			} else {
-				setErrorMessage(response.message || "Failed to create customer.");
+				setErrorMessage(response.message || (isEditMode ? "Failed to update customer." : "Failed to create customer."));
 			}
 		} catch (err: any) {
 			setErrorMessage(err.message || "An unexpected error occurred while registering the customer.");
@@ -152,12 +176,14 @@ export function CustomerFormDialog({
 					<DialogHeader>
 						<DialogTitle className="flex items-center gap-2 text-lg font-bold">
 							<div className="size-8 rounded-lg bg-primary/10 text-primary flex items-center justify-center">
-								<UserPlus className="size-4" />
+								{isEditMode ? <Edit2 className="size-4" /> : <UserPlus className="size-4" />}
 							</div>
-							Register New Khata Customer
+							{isEditMode ? "Edit Khata Customer" : "Register New Khata Customer"}
 						</DialogTitle>
 						<DialogDescription className="text-xs">
-							Create a wholesale dealer, mechanic workshop, or credit account for Sarfraz Autos.
+							{isEditMode
+								? "Update customer contact details, credit limit, opening balance, or default discount %."
+								: "Create a wholesale dealer, mechanic workshop, or credit account for Sarfraz Autos."}
 						</DialogDescription>
 					</DialogHeader>
 
@@ -364,12 +390,12 @@ export function CustomerFormDialog({
 							{isSubmitting ? (
 								<>
 									<Loader2 className="size-3.5 animate-spin" />
-									Registering...
+									{isEditMode ? "Saving Changes..." : "Registering..."}
 								</>
 							) : (
 								<>
-									<UserPlus className="size-3.5" />
-									Save & Register Customer
+									{isEditMode ? <Edit2 className="size-3.5" /> : <UserPlus className="size-3.5" />}
+									{isEditMode ? "Save Customer Changes" : "Save & Register Customer"}
 								</>
 							)}
 						</Button>
