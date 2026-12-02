@@ -15,6 +15,7 @@ import {
 import { VendorTable } from "./vendor-table";
 import { VendorModal } from "./vendor-modal";
 import { VendorLedgerModal } from "./vendor-ledger-modal";
+import { VendorDeleteDialog } from "./vendor-delete-dialog";
 import type { VendorProfile } from "./types";
 import Link from "next/link";
 
@@ -29,6 +30,10 @@ export function VendorView() {
 
 	const [isLedgerOpen, setIsLedgerOpen] = useState(false);
 	const [selectedVendorForLedger, setSelectedVendorForLedger] = useState<VendorProfile | null>(null);
+
+	const [vendorToDelete, setVendorToDelete] = useState<VendorProfile | null>(null);
+	const [isDeleting, setIsDeleting] = useState(false);
+	const [deleteError, setDeleteError] = useState<string | null>(null);
 
 	const fetchVendors = async () => {
 		setIsLoading(true);
@@ -69,6 +74,27 @@ export function VendorView() {
 			if (!res.ok) throw new Error("Failed to create vendor");
 		}
 		fetchVendors();
+	};
+
+	const handleConfirmDelete = async () => {
+		if (!vendorToDelete) return;
+		setIsDeleting(true);
+		setDeleteError(null);
+		try {
+			const res = await fetch(`/api/vendors/${vendorToDelete.id}`, {
+				method: "DELETE",
+			});
+			const data = await res.json().catch(() => ({}));
+			if (!res.ok) {
+				throw new Error(data.error || "Failed to delete vendor");
+			}
+			setVendorToDelete(null);
+			await fetchVendors();
+		} catch (err: any) {
+			setDeleteError(err.message || "Failed to delete vendor");
+		} finally {
+			setIsDeleting(false);
+		}
 	};
 
 	const totalPayable = vendors.reduce((sum, v) => sum + (v.currentBalance || 0), 0);
@@ -196,8 +222,24 @@ export function VendorView() {
 						setSelectedVendorForLedger(v);
 						setIsLedgerOpen(true);
 					}}
+					onDelete={(v) => {
+						setDeleteError(null);
+						setVendorToDelete(v);
+					}}
 				/>
 			</div>
+
+			{/* Delete Vendor Confirmation Dialog */}
+			<VendorDeleteDialog
+				vendor={vendorToDelete}
+				isDeleting={isDeleting}
+				errorMessage={deleteError}
+				onClose={() => {
+					setVendorToDelete(null);
+					setDeleteError(null);
+				}}
+				onConfirmDelete={handleConfirmDelete}
+			/>
 
 			{/* Add / Edit Vendor Modal */}
 			<VendorModal

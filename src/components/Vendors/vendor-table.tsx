@@ -3,7 +3,7 @@
 import React from "react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
-import { Building2, Phone, MapPin, BookOpen, Edit2, User } from "lucide-react";
+import { Building2, Phone, MapPin, BookOpen, Edit2, User, Trash2 } from "lucide-react";
 import type { VendorProfile } from "./types";
 
 interface VendorTableProps {
@@ -11,9 +11,10 @@ interface VendorTableProps {
 	isLoading: boolean;
 	onEdit: (vendor: VendorProfile) => void;
 	onViewLedger: (vendor: VendorProfile) => void;
+	onDelete: (vendor: VendorProfile) => void;
 }
 
-export function VendorTable({ vendors, isLoading, onEdit, onViewLedger }: VendorTableProps) {
+export function VendorTable({ vendors, isLoading, onEdit, onViewLedger, onDelete }: VendorTableProps) {
 	if (isLoading) {
 		return (
 			<div className="py-20 text-center text-xs text-muted-foreground space-y-2">
@@ -140,6 +141,16 @@ export function VendorTable({ vendors, isLoading, onEdit, onViewLedger }: Vendor
 											title="Edit Vendor"
 										>
 											<Edit2 className="size-3.5" />
+										</Button>
+										<Button
+											type="button"
+											variant="ghost"
+											size="xs"
+											onClick={() => onDelete(vendor)}
+											className="h-7 w-7 p-0 cursor-pointer text-muted-foreground hover:text-rose-600 hover:bg-rose-500/10"
+											title="Delete Vendor"
+										>
+											<Trash2 className="size-3.5" />
 										</Button>
 									</div>
 								</td>

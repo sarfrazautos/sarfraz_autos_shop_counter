@@ -64,3 +64,27 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: 
     return NextResponse.json({ error: error.message || 'Failed to update vendor' }, { status: 500 });
   }
 }
+
+export async function DELETE(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+  try {
+    const { id } = await params;
+
+    const existing = await db.query.vendors.findFirst({
+      where: eq(vendors.id, id),
+    });
+
+    if (!existing) {
+      return NextResponse.json({ error: 'Vendor not found' }, { status: 404 });
+    }
+
+    await db.delete(vendors).where(eq(vendors.id, id));
+
+    return NextResponse.json({
+      success: true,
+      message: `Vendor "${existing.name}" deleted successfully`,
+    });
+  } catch (error: any) {
+    console.error('Error deleting vendor:', error);
+    return NextResponse.json({ error: error.message || 'Failed to delete vendor' }, { status: 500 });
+  }
+}
