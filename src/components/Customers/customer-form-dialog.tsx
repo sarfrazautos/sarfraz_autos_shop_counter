@@ -289,7 +289,7 @@ export function CustomerFormDialog({
 									id="cust-limit"
 									type="number"
 									min="0"
-									step="1000"
+									step="any"
 									placeholder="50000"
 									value={creditLimit}
 									onChange={(e) => setCreditLimit(e.target.value)}
@@ -309,7 +309,7 @@ export function CustomerFormDialog({
 									id="cust-opening"
 									type="number"
 									min="0"
-									step="100"
+									step="any"
 									placeholder="0"
 									value={openingBalance}
 									onChange={(e) => setOpeningBalance(e.target.value)}
