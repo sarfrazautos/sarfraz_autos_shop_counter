@@ -25,6 +25,7 @@ import {
 	Landmark,
 	Scale,
 	Truck,
+	ArrowLeftRight,
 } from "lucide-react";
 
 export type SidebarNavItem = {
@@ -82,6 +83,11 @@ export const navGroups: SidebarNavGroup[] = [
 				title: "Trade schemes",
 				path: "/dashboard/trade-schemes",
 				icon: <BadgePercent className="size-4" />,
+			},
+			{
+				title: "Branch Transfers",
+				path: "/dashboard/stock-transfers",
+				icon: <ArrowLeftRight className="size-4" />,
 			},
 		],
 	},

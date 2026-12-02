@@ -696,3 +696,70 @@ export const courierLedgerTransactionsRelations = relations(courierLedgerTransac
     references: [couriers.id],
   }),
 }));
+
+// 14. BRANCH-TO-BRANCH STOCK TRANSFERS (No payment / khata impact)
+export const stockTransfers = pgTable(
+  'stock_transfers',
+  {
+    id: varchar('id', { length: 50 }).primaryKey(),
+    transferNumber: varchar('transfer_number', { length: 50 }).notNull().unique(),
+    fromBranchId: varchar('from_branch_id', { length: 50 })
+      .notNull()
+      .references(() => branches.id),
+    toBranchId: varchar('to_branch_id', { length: 50 })
+      .notNull()
+      .references(() => branches.id),
+    totalItems: integer('total_items').default(0).notNull(),
+    totalQuantity: integer('total_quantity').default(0).notNull(),
+    remarks: text('remarks'),
+    transferredBy: varchar('transferred_by', { length: 120 }).default('Admin').notNull(),
+    transferDate: timestamp('transfer_date').defaultNow().notNull(),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+  },
+  (table) => [
+    index('stock_transfers_from_idx').on(table.fromBranchId),
+    index('stock_transfers_to_idx').on(table.toBranchId),
+    index('stock_transfers_date_idx').on(table.transferDate),
+  ]
+);
+
+export const stockTransferItems = pgTable(
+  'stock_transfer_items',
+  {
+    id: varchar('id', { length: 100 }).primaryKey(),
+    transferId: varchar('transfer_id', { length: 50 })
+      .notNull()
+      .references(() => stockTransfers.id, { onDelete: 'cascade' }),
+    productId: varchar('product_id', { length: 50 })
+      .notNull()
+      .references(() => products.id),
+    productName: varchar('product_name', { length: 255 }).notNull(),
+    sku: varchar('sku', { length: 100 }).notNull(),
+    bikeModel: varchar('bike_model', { length: 100 }).notNull(),
+    quantity: integer('quantity').notNull(),
+  },
+  (table) => [index('stock_transfer_items_transfer_idx').on(table.transferId)]
+);
+
+export const stockTransfersRelations = relations(stockTransfers, ({ one, many }) => ({
+  fromBranch: one(branches, {
+    fields: [stockTransfers.fromBranchId],
+    references: [branches.id],
+  }),
+  toBranch: one(branches, {
+    fields: [stockTransfers.toBranchId],
+    references: [branches.id],
+  }),
+  items: many(stockTransferItems),
+}));
+
+export const stockTransferItemsRelations = relations(stockTransferItems, ({ one }) => ({
+  transfer: one(stockTransfers, {
+    fields: [stockTransferItems.transferId],
+    references: [stockTransfers.id],
+  }),
+  product: one(products, {
+    fields: [stockTransferItems.productId],
+    references: [products.id],
+  }),
+}));
