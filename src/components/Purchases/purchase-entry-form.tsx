@@ -89,16 +89,17 @@ export function PurchaseEntryForm() {
 		loadData();
 	}, []);
 
-	// Filter products for quick search
-	const filteredProducts = productSearch.trim()
-		? productsList
-				.filter(
-					(p) =>
-						p.name.toLowerCase().includes(productSearch.toLowerCase()) ||
-						p.sku.toLowerCase().includes(productSearch.toLowerCase())
-				)
-				.slice(0, 8)
+	// Filter products for quick search with Load More pagination
+	const [searchLimit, setSearchLimit] = useState(15);
+	const allMatchingProducts = productSearch.trim()
+		? productsList.filter(
+				(p) =>
+					p.name.toLowerCase().includes(productSearch.toLowerCase()) ||
+					p.sku.toLowerCase().includes(productSearch.toLowerCase()) ||
+					p.bikeModel.toLowerCase().includes(productSearch.toLowerCase())
+		  )
 		: [];
+	const filteredProducts = allMatchingProducts.slice(0, searchLimit);
 
 	const handleAddProductToCart = (prod: ProductItem) => {
 		const cost = prod.costPrice ? Number(prod.costPrice) : Math.round(prod.price * 0.85);
@@ -442,40 +443,65 @@ export function PurchaseEntryForm() {
 						<div className="relative">
 							<Search className="size-4 absolute left-3 top-2.5 text-muted-foreground" />
 							<Input
-								placeholder="Search product by name or SKU to add to purchase bill..."
+								placeholder="Search product by name, SKU, or bike model to add to purchase bill..."
 								value={productSearch}
-								onChange={(e) => setProductSearch(e.target.value)}
+								onChange={(e) => {
+									setProductSearch(e.target.value);
+									setSearchLimit(15);
+								}}
 								className="pl-9 h-9 text-xs bg-background"
 							/>
 						</div>
 
 						{/* Search Autocomplete */}
 						{filteredProducts.length > 0 && (
-							<div className="rounded-xl border bg-popover shadow-md divide-y divide-border overflow-hidden">
-								{filteredProducts.map((p) => (
-									<div
-										key={p.id}
-										className="p-2.5 hover:bg-muted/50 flex items-center justify-between gap-3 transition-colors cursor-pointer"
-										onClick={() => handleAddProductToCart(p)}
-									>
-										<div>
-											<span className="font-semibold text-xs text-foreground block">
-												{p.name}
-											</span>
-											<div className="flex items-center gap-2 text-[11px] text-muted-foreground mt-0.5">
-												<span>SKU: {p.sku}</span>
-												<span>•</span>
-												<span>Model: {p.bikeModel}</span>
-												<span>•</span>
-												<span>Retail: Rs. {p.price}</span>
+							<div className="rounded-xl border bg-popover shadow-md overflow-hidden">
+								<div className="px-3 py-1.5 bg-muted/40 border-b flex items-center justify-between text-[11px] text-muted-foreground font-medium">
+									<span>
+										Showing <strong>{filteredProducts.length}</strong> of{" "}
+										<strong>{allMatchingProducts.length}</strong> matching items
+									</span>
+									<span>Scroll or Load More</span>
+								</div>
+								<div className="max-h-80 overflow-y-auto divide-y divide-border">
+									{filteredProducts.map((p) => (
+										<div
+											key={p.id}
+											className="p-2.5 hover:bg-muted/50 flex items-center justify-between gap-3 transition-colors cursor-pointer"
+											onClick={() => handleAddProductToCart(p)}
+										>
+											<div>
+												<span className="font-semibold text-xs text-foreground block">
+													{p.name}
+												</span>
+												<div className="flex items-center gap-2 text-[11px] text-muted-foreground mt-0.5">
+													<span>SKU: {p.sku}</span>
+													<span>•</span>
+													<span>Model: {p.bikeModel}</span>
+													<span>•</span>
+													<span>Retail: Rs. {p.price}</span>
+												</div>
 											</div>
+											<Button size="xs" type="button" className="h-6 text-[10px] gap-1 cursor-pointer shrink-0">
+												<Plus className="size-2.5" />
+												Add to Bill
+											</Button>
 										</div>
-										<Button size="xs" className="h-6 text-[10px] gap-1 cursor-pointer">
-											<Plus className="size-2.5" />
-											Add to Bill
+									))}
+								</div>
+								{allMatchingProducts.length > filteredProducts.length && (
+									<div className="p-2 border-t bg-muted/20 text-center">
+										<Button
+											type="button"
+											variant="outline"
+											size="xs"
+											onClick={() => setSearchLimit((prev) => prev + 15)}
+											className="h-7 px-4 text-xs font-semibold cursor-pointer"
+										>
+											Load More ({allMatchingProducts.length - filteredProducts.length} more)
 										</Button>
 									</div>
-								))}
+								)}
 							</div>
 						)}
 					</div>
