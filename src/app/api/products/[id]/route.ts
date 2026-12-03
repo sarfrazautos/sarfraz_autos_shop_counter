@@ -1,7 +1,15 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { db } from '@/db';
-import { products, productBranchStock, productPriceHistory } from '@/schema';
-import { eq } from 'drizzle-orm';
+import {
+  products,
+  productBranchStock,
+  productPriceHistory,
+  orderItems,
+  orders,
+  purchaseItems,
+  purchases,
+} from '@/schema';
+import { desc, eq } from 'drizzle-orm';
 
 export async function GET(
   _req: NextRequest,
@@ -34,6 +42,59 @@ export async function GET(
       stock: bs.stockQuantity,
     }));
 
+    // Fetch Party-wise Sales History & Vendor Purchase History dynamically
+    const [salesRows, purchaseRows] = await Promise.all([
+      db
+        .select({
+          id: orderItems.id,
+          orderId: orders.id,
+          invoiceNumber: orders.invoiceNumber,
+          customerId: orders.customerId,
+          customerName: orders.customerName,
+          customerCity: orders.customerCity,
+          branchId: orders.branchId,
+          orderStatus: orders.orderStatus,
+          quantity: orderItems.quantity,
+          freeQuantity: orderItems.freeQuantity,
+          unitRate: orderItems.unitRate,
+          lineTotal: orderItems.lineTotal,
+          date: orders.createdAt,
+        })
+        .from(orderItems)
+        .innerJoin(orders, eq(orderItems.orderId, orders.id))
+        .where(eq(orderItems.productId, id))
+        .orderBy(desc(orders.createdAt))
+        .limit(100),
+      db
+        .select({
+          id: purchaseItems.id,
+          purchaseId: purchases.id,
+          invoiceNumber: purchases.invoiceNumber,
+          vendorId: purchases.vendorId,
+          vendorName: purchases.vendorName,
+          branchId: purchases.branchId,
+          quantity: purchaseItems.quantity,
+          freeQuantity: purchaseItems.freeQuantity,
+          purchaseRate: purchaseItems.purchaseRate,
+          lineTotal: purchaseItems.lineTotal,
+          date: purchases.purchaseDate,
+        })
+        .from(purchaseItems)
+        .innerJoin(purchases, eq(purchaseItems.purchaseId, purchases.id))
+        .where(eq(purchaseItems.productId, id))
+        .orderBy(desc(purchases.purchaseDate))
+        .limit(100),
+    ]);
+
+    const activeSales = salesRows.filter((s) => s.orderStatus !== 'Cancelled');
+    const totalSoldQty = activeSales.reduce((s, r) => s + Number(r.quantity || 0), 0);
+    const totalSoldFreeQty = activeSales.reduce((s, r) => s + Number(r.freeQuantity || 0), 0);
+    const totalSalesAmount = activeSales.reduce((s, r) => s + Number(r.lineTotal || 0), 0);
+
+    const totalPurchasedQty = purchaseRows.reduce((s, r) => s + Number(r.quantity || 0), 0);
+    const totalPurchasedFreeQty = purchaseRows.reduce((s, r) => s + Number(r.freeQuantity || 0), 0);
+    const totalPurchaseAmount = purchaseRows.reduce((s, r) => s + Number(r.lineTotal || 0), 0);
+
     return NextResponse.json({
       success: true,
       data: {
@@ -52,6 +113,39 @@ export async function GET(
         imageUrl: prod.imageUrl || '/logo.png',
         status: prod.status,
         branches: branchesList,
+        historySummary: {
+          totalSoldQty,
+          totalSoldFreeQty,
+          totalSalesAmount,
+          salesCount: activeSales.length,
+          totalPurchasedQty,
+          totalPurchasedFreeQty,
+          totalPurchaseAmount,
+          purchasesCount: purchaseRows.length,
+        },
+        salesHistory: activeSales.map((s) => ({
+          id: s.id,
+          invoiceNumber: s.invoiceNumber,
+          customerName: s.customerName,
+          customerCity: s.customerCity,
+          branchId: s.branchId,
+          quantity: Number(s.quantity || 0),
+          freeQuantity: Number(s.freeQuantity || 0),
+          unitRate: Number(s.unitRate || 0),
+          lineTotal: Number(s.lineTotal || 0),
+          date: s.date.toISOString(),
+        })),
+        purchaseHistory: purchaseRows.map((p) => ({
+          id: p.id,
+          invoiceNumber: p.invoiceNumber,
+          vendorName: p.vendorName,
+          branchId: p.branchId,
+          quantity: Number(p.quantity || 0),
+          freeQuantity: Number(p.freeQuantity || 0),
+          purchaseRate: Number(p.purchaseRate || 0),
+          lineTotal: Number(p.lineTotal || 0),
+          date: p.date.toISOString(),
+        })),
       },
     });
   } catch (error) {
