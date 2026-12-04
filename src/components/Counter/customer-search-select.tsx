@@ -21,49 +21,73 @@ export function CustomerSearchSelect({
 	const [isOpen, setIsOpen] = useState(false);
 	const [isAddCustomerOpen, setIsAddCustomerOpen] = useState(false);
 	const [searchQuery, setSearchQuery] = useState("");
+	const [activeSearchTerm, setActiveSearchTerm] = useState("");
 	const [isSearchingApi, setIsSearchingApi] = useState(false);
+	const [isLoadingMore, setIsLoadingMore] = useState(false);
+	const [currentPage, setCurrentPage] = useState(1);
+	const [hasNextPage, setHasNextPage] = useState(false);
+	const [totalCount, setTotalCount] = useState(0);
 	const [apiResults, setApiResults] = useState<CustomerProfile[]>([]);
 	const [activeCustomer, setActiveCustomer] = useState<CustomerProfile | null>(null);
 	const containerRef = useRef<HTMLDivElement>(null);
 	const inputRef = useRef<HTMLInputElement>(null);
 
-	// Fetch initial real customers from database
-	const fetchInitialCustomers = async () => {
+	const mapCustomerRow = (c: any): CustomerProfile => ({
+		id: c.id,
+		name: c.name,
+		phone: c.phone || "--",
+		city: c.city || "--",
+		route: c.route || "--",
+		salesman: c.salesman || "--",
+		type: (c.customerType || "Wholesale Dealer") as any,
+		paymentMethod: (c.paymentMethod || "Credit / Khata") as any,
+		currentBalance: Number(c.currentBalance || 0),
+		creditLimit: Number(c.creditLimit || 0),
+		defaultDiscountPercent: Number(c.defaultDiscountPercent || 0),
+	});
+
+	// Fetch customers page from database (only on mount, explicit Search, or Load More)
+	const fetchCustomersPage = async (pageToLoad: number, query: string, append: boolean) => {
+		if (append) {
+			setIsLoadingMore(true);
+		} else {
+			setIsSearchingApi(true);
+		}
 		try {
-			const res = await fetch("/api/customers?page=1");
+			const params = new URLSearchParams({ page: String(pageToLoad) });
+			if (query) params.set("search", query);
+			const res = await fetch(`/api/customers?${params.toString()}`);
 			if (res.ok) {
 				const json = await res.json();
 				if (json.success && Array.isArray(json.data)) {
-					const mapped: CustomerProfile[] = json.data.map((c: any) => ({
-						id: c.id,
-						name: c.name,
-						phone: c.phone || "--",
-						city: c.city || "--",
-						route: c.route || "--",
-						salesman: c.salesman || "--",
-						type: (c.customerType || "Wholesale Dealer") as any,
-						paymentMethod: (c.paymentMethod || "Credit / Khata") as any,
-						currentBalance: Number(c.currentBalance || 0),
-						creditLimit: Number(c.creditLimit || 0),
-						defaultDiscountPercent: Number(c.defaultDiscountPercent || 0),
-					}));
-					setApiResults(mapped);
+					const mapped = json.data.map(mapCustomerRow);
+					setApiResults((prev) => {
+						if (!append) return mapped;
+						const seen = new Set(prev.map((p) => p.id));
+						return [...prev, ...mapped.filter((m: CustomerProfile) => !seen.has(m.id))];
+					});
+					setCurrentPage(json.pagination?.page || pageToLoad);
+					setHasNextPage(Boolean(json.pagination?.hasNextPage));
+					setTotalCount(Number(json.pagination?.totalCount ?? mapped.length));
+					setActiveSearchTerm(query);
 				}
 			}
 		} catch (err) {
-			console.error("Failed to load initial customers:", err);
+			console.error("Failed to load customers:", err);
+		} finally {
+			setIsSearchingApi(false);
+			setIsLoadingMore(false);
 		}
 	};
 
 	useEffect(() => {
-		fetchInitialCustomers();
+		fetchCustomersPage(1, "", false);
 	}, []);
 
-	// Keep activeCustomer in sync with selectedCustomerId prop from parent
+	// Keep activeCustomer in sync with selectedCustomerId prop from parent without wiping searchQuery
 	useEffect(() => {
 		if (!selectedCustomerId || selectedCustomerId === "walkin") {
 			setActiveCustomer(null);
-			setSearchQuery("");
 		} else if (apiResults.length > 0) {
 			const found = apiResults.find((c) => c.id === selectedCustomerId);
 			if (found) {
@@ -83,47 +107,18 @@ export function CustomerSearchSelect({
 		return () => document.removeEventListener("mousedown", handleClickOutside);
 	}, []);
 
-	// Live API search debounce
-	useEffect(() => {
+	const handleExplicitSearch = () => {
 		const trimmed = searchQuery.trim();
-		if (!trimmed) {
-			fetchInitialCustomers();
-			setIsSearchingApi(false);
-			return;
+		setIsOpen(true);
+		fetchCustomersPage(1, trimmed, false);
+	};
+
+	const handleClearSearch = () => {
+		setSearchQuery("");
+		if (activeSearchTerm) {
+			fetchCustomersPage(1, "", false);
 		}
-
-		setIsSearchingApi(true);
-		const timer = setTimeout(async () => {
-			try {
-				const res = await fetch(`/api/customers?search=${encodeURIComponent(trimmed)}&page=1`);
-				if (res.ok) {
-					const json = await res.json();
-					if (json.success && Array.isArray(json.data)) {
-						const mapped: CustomerProfile[] = json.data.map((c: any) => ({
-							id: c.id,
-							name: c.name,
-							phone: c.phone || "--",
-							city: c.city || "--",
-							route: c.route || "--",
-							salesman: c.salesman || "--",
-							type: (c.customerType || "Wholesale Dealer") as any,
-							paymentMethod: (c.paymentMethod || "Credit / Khata") as any,
-							currentBalance: Number(c.currentBalance || 0),
-							creditLimit: Number(c.creditLimit || 0),
-							defaultDiscountPercent: Number(c.defaultDiscountPercent || 0),
-						}));
-						setApiResults(mapped);
-					}
-				}
-			} catch (err) {
-				console.error("Failed to search customers:", err);
-			} finally {
-				setIsSearchingApi(false);
-			}
-		}, 200);
-
-		return () => clearTimeout(timer);
-	}, [searchQuery]);
+	};
 
 	// Display suggestions
 	const displaySuggestions = useMemo(() => {
@@ -234,7 +229,10 @@ export function CustomerSearchSelect({
 							}}
 							onFocus={() => setIsOpen(true)}
 							onKeyDown={(e) => {
-								if (e.key === "Escape") {
+								if (e.key === "Enter") {
+									e.preventDefault();
+									handleExplicitSearch();
+								} else if (e.key === "Escape") {
 									setIsOpen(false);
 								}
 							}}
@@ -246,7 +244,7 @@ export function CustomerSearchSelect({
 						) : searchQuery ? (
 							<button
 								type="button"
-								onClick={() => setSearchQuery("")}
+								onClick={handleClearSearch}
 								className="absolute right-2.5 top-1/2 -translate-y-1/2 p-0.5 rounded text-muted-foreground hover:text-foreground"
 							>
 								<X className="size-3.5" />
@@ -255,6 +253,23 @@ export function CustomerSearchSelect({
 							<ChevronsUpDown className="absolute right-3 top-1/2 -translate-y-1/2 size-3.5 text-muted-foreground opacity-60" />
 						)}
 					</div>
+					{searchQuery.trim().length > 0 && (
+						<Button
+							type="button"
+							size="sm"
+							onClick={handleExplicitSearch}
+							disabled={isSearchingApi}
+							className="h-8.5 px-3 text-xs font-semibold shrink-0 gap-1"
+							title="Search Customers"
+						>
+							{isSearchingApi ? (
+								<Loader2 className="size-3.5 animate-spin" />
+							) : (
+								<Search className="size-3.5" />
+							)}
+							<span>Search</span>
+						</Button>
+					)}
 					<Button
 						type="button"
 						variant="outline"
@@ -283,7 +298,11 @@ export function CustomerSearchSelect({
 						</span>
 						<div className="flex items-center gap-2">
 							<span className="text-[10px] font-mono">
-								{displaySuggestions.length} {displaySuggestions.length === 1 ? "customer" : "customers"}
+								{displaySuggestions.length}
+								{totalCount > displaySuggestions.length && !searchQuery.trim()
+									? ` of ${totalCount}`
+									: ""}{" "}
+								{displaySuggestions.length === 1 ? "customer" : "customers"}
 							</span>
 							<Button
 								type="button"
@@ -370,26 +389,69 @@ export function CustomerSearchSelect({
 										<p className="font-semibold text-foreground">
 											{searchQuery ? `No customer found matching "${searchQuery}"` : "No registered khata customers found"}
 										</p>
-										<p className="text-[11px] text-muted-foreground leading-normal max-w-xs mx-auto">
-											Register wholesale dealers and workshops to maintain their running Khata ledger and credit line.
-										</p>
-										<Button
-											type="button"
-											size="sm"
-											onClick={(e) => {
-												e.stopPropagation();
-												setIsAddCustomerOpen(true);
-											}}
-											className="h-7 px-3 text-xs gap-1.5 bg-primary text-primary-foreground font-semibold shadow-xs"
-										>
-											<UserPlus className="size-3.5" />
-											+ Register New Customer
-										</Button>
+										{searchQuery.trim() && searchQuery.trim() !== activeSearchTerm ? (
+											<Button
+												type="button"
+												size="sm"
+												onClick={handleExplicitSearch}
+												className="h-7 px-3 text-xs gap-1.5 font-semibold"
+											>
+												<Search className="size-3.5" />
+												Search Database for &quot;{searchQuery.trim()}&quot;
+											</Button>
+										) : (
+											<>
+												<p className="text-[11px] text-muted-foreground leading-normal max-w-xs mx-auto">
+													Register wholesale dealers and workshops to maintain their running Khata ledger and credit line.
+												</p>
+												<Button
+													type="button"
+													size="sm"
+													onClick={(e) => {
+														e.stopPropagation();
+														setIsAddCustomerOpen(true);
+													}}
+													className="h-7 px-3 text-xs gap-1.5 bg-primary text-primary-foreground font-semibold shadow-xs"
+												>
+													<UserPlus className="size-3.5" />
+													+ Register New Customer
+												</Button>
+											</>
+										)}
 									</div>
 								)}
 							</div>
 						)}
 					</div>
+
+					{/* Load More Footer */}
+					{hasNextPage && (
+						<div className="p-2 border-t bg-muted/30 flex items-center justify-center">
+							<Button
+								type="button"
+								variant="outline"
+								size="sm"
+								disabled={isLoadingMore}
+								onClick={(e) => {
+									e.stopPropagation();
+									fetchCustomersPage(currentPage + 1, activeSearchTerm, true);
+								}}
+								className="w-full h-7.5 text-xs font-semibold gap-1.5"
+							>
+								{isLoadingMore ? (
+									<>
+										<Loader2 className="size-3.5 animate-spin" />
+										Loading more customers...
+									</>
+								) : (
+									<>
+										<Plus className="size-3.5" />
+										Load More Customers ({apiResults.length} of {totalCount})
+									</>
+								)}
+							</Button>
+						</div>
+					)}
 				</div>
 			)}
 
