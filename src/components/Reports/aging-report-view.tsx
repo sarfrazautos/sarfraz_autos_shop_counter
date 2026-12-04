@@ -66,32 +66,33 @@ export function AgingReportView() {
 	});
 
 	const agingRows: CustomerAgingRow[] = reportResponse?.data || [];
+	const summary = reportResponse?.summary;
 	const totalPages = reportResponse?.pagination?.totalPages || 1;
 	const totalCount = reportResponse?.pagination?.totalCount || 0;
 
 	// Filtered Rows
 	const filteredRows = agingRows;
 
-	// KPI Metrics Totals
+	// KPI Metrics Totals (across all matching customers from API summary)
 	const totalReceivables = useMemo(() => {
-		return filteredRows.reduce((sum, r) => sum + r.totalBalance, 0);
-	}, [filteredRows]);
+		return summary ? summary.totalReceivables : filteredRows.reduce((sum, r) => sum + r.totalBalance, 0);
+	}, [summary, filteredRows]);
 
 	const total0To30 = useMemo(() => {
-		return filteredRows.reduce((sum, r) => sum + r.bucket0To30, 0);
-	}, [filteredRows]);
+		return summary ? summary.total0To30 : filteredRows.reduce((sum, r) => sum + r.bucket0To30, 0);
+	}, [summary, filteredRows]);
 
 	const total31To60 = useMemo(() => {
-		return filteredRows.reduce((sum, r) => sum + r.bucket31To60, 0);
-	}, [filteredRows]);
+		return summary ? summary.total31To60 : filteredRows.reduce((sum, r) => sum + r.bucket31To60, 0);
+	}, [summary, filteredRows]);
 
 	const total61To90 = useMemo(() => {
-		return filteredRows.reduce((sum, r) => sum + r.bucket61To90, 0);
-	}, [filteredRows]);
+		return summary ? summary.total61To90 : filteredRows.reduce((sum, r) => sum + r.bucket61To90, 0);
+	}, [summary, filteredRows]);
 
 	const totalAbove90 = useMemo(() => {
-		return filteredRows.reduce((sum, r) => sum + r.bucketAbove90, 0);
-	}, [filteredRows]);
+		return summary ? summary.totalAbove90 : filteredRows.reduce((sum, r) => sum + r.bucketAbove90, 0);
+	}, [summary, filteredRows]);
 
 	// WhatsApp Overdue Payment Reminder
 	const handleSendOverdueWhatsApp = (row: CustomerAgingRow) => {
@@ -229,7 +230,10 @@ export function AgingReportView() {
 						<button
 							key={bracket}
 							type="button"
-							onClick={() => setFilterMinDays(bracket)}
+							onClick={() => {
+								setFilterMinDays(bracket);
+								setCurrentPage(1);
+							}}
 							className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-all cursor-pointer ${
 								filterMinDays === bracket
 									? "bg-background text-foreground shadow-2xs font-bold"
@@ -246,7 +250,10 @@ export function AgingReportView() {
 					<Search className="size-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground" />
 					<Input
 						value={searchQuery}
-						onChange={(e) => setSearchQuery(e.target.value)}
+						onChange={(e) => {
+							setSearchQuery(e.target.value);
+							setCurrentPage(1);
+						}}
 						placeholder="Search dealer, city, route..."
 						className="h-8.5 text-xs pl-8 bg-background"
 					/>

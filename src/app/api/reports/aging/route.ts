@@ -203,19 +203,21 @@ export async function GET(req: NextRequest) {
 
     const totalCount = filteredRows.length;
     const totalPages = Math.ceil(totalCount / pageSize);
-    const paginatedRows = filteredRows.slice(offset, offset + pageSize);
+    const safePage = totalPages > 0 ? Math.min(page, totalPages) : 1;
+    const safeOffset = (safePage - 1) * pageSize;
+    const paginatedRows = filteredRows.slice(safeOffset, safeOffset + pageSize);
 
     return NextResponse.json({
       success: true,
       data: paginatedRows,
       summary: totals,
       pagination: {
-        page,
+        page: safePage,
         pageSize,
         totalCount,
         totalPages,
-        hasNextPage: page < totalPages,
-        hasPrevPage: page > 1,
+        hasNextPage: safePage < totalPages,
+        hasPrevPage: safePage > 1,
       },
     });
   } catch (error) {
