@@ -345,9 +345,9 @@ export function InvoiceSheet({ order, isOpen, onClose }: InvoiceSheetProps) {
       print-color-adjust: exact !important;
     }
     html, body {
-      width: 68mm;
-      max-width: 68mm;
-      margin: 0;
+      width: 100%;
+      max-width: 80mm;
+      margin: 0 auto;
       padding: 0;
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Noto Sans Arabic", Tahoma, Arial, sans-serif;
       font-size: 12px;
@@ -356,10 +356,10 @@ export function InvoiceSheet({ order, isOpen, onClose }: InvoiceSheetProps) {
       background: #fff;
     }
     .receipt-page {
-      width: 68mm;
-      max-width: 68mm;
-      margin: 0;
-      padding: 1.5mm 3mm 3.5mm 1.5mm;
+      width: 66mm;
+      max-width: 66mm;
+      margin: 0 auto;
+      padding: 1.5mm 2mm 3.5mm 2mm;
       page-break-after: always;
       break-after: page;
       page-break-inside: avoid;
@@ -374,28 +374,32 @@ export function InvoiceSheet({ order, isOpen, onClose }: InvoiceSheetProps) {
     .text-left { text-align: left; }
     .bold { font-weight: bold; }
     .font-mono { font-family: "Courier New", Courier, monospace; }
+    .num-cell {
+      white-space: nowrap;
+      direction: ltr;
+      unicode-bidi: isolate;
+    }
 
     /* Boxed Grid Table exactly matching client legacy receipt */
     table.receipt-grid {
       width: 100%;
-      table-layout: fixed;
-      word-wrap: break-word;
       border-collapse: collapse;
       border: 1.5px solid #000;
       margin-top: 4px;
     }
     table.receipt-grid th {
       border: 1px solid #000;
-      padding: 4px 2px;
+      padding: 4px 2.5px;
       font-size: 11px;
       font-weight: 900;
       text-align: center;
+      white-space: nowrap;
       background: #f0f0f0;
       color: #000;
     }
     table.receipt-grid td {
       border: 1px solid #000;
-      padding: 4px 2px;
+      padding: 3.5px 2.5px;
       font-size: 12px;
       vertical-align: middle;
       color: #000;
@@ -404,8 +408,6 @@ export function InvoiceSheet({ order, isOpen, onClose }: InvoiceSheetProps) {
     /* Summary Grid directly attached to bottom of table */
     table.summary-grid {
       width: 100%;
-      table-layout: fixed;
-      word-wrap: break-word;
       border-collapse: collapse;
       border: 1.5px solid #000;
       border-top: none;
@@ -420,6 +422,8 @@ export function InvoiceSheet({ order, isOpen, onClose }: InvoiceSheetProps) {
       display: flex;
       justify-content: space-between;
       align-items: baseline;
+      flex-wrap: wrap;
+      gap: 2px;
       padding: 1.5px 0;
     }
     .header-title {
@@ -525,10 +529,10 @@ ${pages
     <table class="receipt-grid">
       <thead>
         <tr>
-          <th style="width: 22%; text-align: right;">${t.tableTotal}</th>
-          <th style="width: 18%; text-align: center;">${t.tableRate}</th>
-          <th style="width: 48%; text-align: ${isUrdu ? "right" : "left"};">${t.tableItem}</th>
-          <th style="width: 12%; text-align: center;">${t.tableQty}</th>
+          <th style="text-align: right;">${t.tableTotal}</th>
+          <th style="text-align: center;">${t.tableRate}</th>
+          <th style="width: 100%; text-align: ${isUrdu ? "right" : "left"};">${t.tableItem}</th>
+          <th style="text-align: center;">${t.tableQty}</th>
         </tr>
       </thead>
       <tbody>
@@ -536,16 +540,16 @@ ${pages
 					.map(
 						(row) => `
           <tr style="${row.isFree ? "background-color: #fafafa; font-weight: bold;" : ""}">
-            <td style="text-align: right; font-family: 'Courier New', Courier, monospace; font-weight: 900; font-size: 13px;">
+            <td class="num-cell" style="text-align: right; font-family: 'Courier New', Courier, monospace; font-weight: 900; font-size: 12px;">
               ${row.totalDisplay}
             </td>
-            <td style="text-align: center; font-family: 'Courier New', Courier, monospace; font-size: 11.5px; font-weight: 800;">
+            <td class="num-cell" style="text-align: center; font-family: 'Courier New', Courier, monospace; font-size: 11px; font-weight: 800;">
               ${row.rateDisplay}
             </td>
             <td style="text-align: ${isUrdu ? "right" : "left"};">
-              <div style="font-weight: 900; font-size: 13px; line-height: 1.2; color: #000;">${row.name}</div>
+              <div style="font-weight: 900; font-size: 12.5px; line-height: 1.2; color: #000;">${row.name}</div>
             </td>
-            <td style="text-align: center; font-family: 'Courier New', Courier, monospace; font-weight: 900; font-size: 14px;">
+            <td class="num-cell" style="text-align: center; font-family: 'Courier New', Courier, monospace; font-weight: 900; font-size: 12.5px;">
               ${row.qty}
             </td>
           </tr>
@@ -567,13 +571,13 @@ ${pages
     <!-- Boxed Bottom Summary (Only on Final Slip) -->
     <table class="summary-grid">
       <tr>
-        <td style="width: 22%; text-align: right; font-family: 'Courier New', monospace; font-weight: 900; font-size: 13px;">
+        <td class="num-cell" style="text-align: right; font-family: 'Courier New', monospace; font-weight: 900; font-size: 12.5px;">
           ${grossSubtotal.toLocaleString()}
         </td>
-        <td style="text-align: center; font-weight: 900; font-size: 12px;">
+        <td style="width: 100%; text-align: center; font-weight: 900; font-size: 12px;">
           ${t.itemsCount}: ${billRows.length}
         </td>
-        <td style="width: 12%; text-align: center; font-family: 'Courier New', monospace; font-weight: 900; font-size: 14px;">
+        <td class="num-cell" style="text-align: center; font-family: 'Courier New', monospace; font-weight: 900; font-size: 12.5px;">
           ${totalDeliveredPieces}
         </td>
       </tr>
@@ -582,7 +586,7 @@ ${pages
 				discountAmount > 0
 					? `
       <tr>
-        <td style="text-align: right; font-family: 'Courier New', monospace; font-weight: 900; font-size: 12.5px;">
+        <td class="num-cell" style="text-align: right; font-family: 'Courier New', monospace; font-weight: 900; font-size: 12px;">
           -${discountAmount.toLocaleString()}
         </td>
         <td colspan="2" style="text-align: ${isUrdu ? "right" : "left"}; font-size: 11.5px; font-weight: 900;">
@@ -597,7 +601,7 @@ ${pages
 				shippingCharges > 0
 					? `
       <tr>
-        <td style="text-align: right; font-family: 'Courier New', monospace; font-weight: 900; font-size: 12.5px;">
+        <td class="num-cell" style="text-align: right; font-family: 'Courier New', monospace; font-weight: 900; font-size: 12px;">
           +${shippingCharges.toLocaleString()}
         </td>
         <td colspan="2" style="text-align: ${isUrdu ? "right" : "left"}; font-size: 11.5px; font-weight: 900;">
@@ -609,16 +613,16 @@ ${pages
 			}
 
       <tr>
-        <td style="text-align: right; font-family: 'Courier New', monospace; font-weight: 900; font-size: 14px;">
+        <td class="num-cell" style="text-align: right; font-family: 'Courier New', monospace; font-weight: 900; font-size: 13px;">
           ${order.netBill.toLocaleString()}
         </td>
-        <td colspan="2" style="text-align: ${isUrdu ? "right" : "left"}; font-weight: 900; font-size: 13.5px;">
+        <td colspan="2" style="text-align: ${isUrdu ? "right" : "left"}; font-weight: 900; font-size: 13px;">
           <strong>${t.netLabel}</strong>
         </td>
       </tr>
 
       <tr>
-        <td style="text-align: right; font-family: 'Courier New', monospace; font-weight: 900; font-size: 13px;">
+        <td class="num-cell" style="text-align: right; font-family: 'Courier New', monospace; font-weight: 900; font-size: 12.5px;">
           ${totalPaidOnOrder.toLocaleString()}
         </td>
         <td colspan="2" style="text-align: ${isUrdu ? "right" : "left"}; font-size: 12px; font-weight: 800;">
@@ -630,7 +634,7 @@ ${pages
 				openingBal !== 0
 					? `
       <tr>
-        <td style="text-align: right; font-family: 'Courier New', monospace; font-weight: 900; font-size: 13px;">
+        <td class="num-cell" style="text-align: right; font-family: 'Courier New', monospace; font-weight: 900; font-size: 12.5px;">
           ${openingBal.toLocaleString()}
         </td>
         <td colspan="2" style="text-align: ${isUrdu ? "right" : "left"}; font-size: 12px; font-weight: 800;">
@@ -642,10 +646,10 @@ ${pages
 			}
 
       <tr style="background: #f2f2f2;">
-        <td style="border: 2px solid #000; text-align: right; font-family: 'Courier New', monospace; font-weight: 900; font-size: 15px;">
+        <td class="num-cell" style="border: 2px solid #000; text-align: right; font-family: 'Courier New', monospace; font-weight: 900; font-size: 13.5px;">
           ${cumulativeFinalBalance.toLocaleString()}
         </td>
-        <td colspan="2" style="border: 2px solid #000; text-align: ${isUrdu ? "right" : "left"}; font-weight: 900; font-size: 14px;">
+        <td colspan="2" style="border: 2px solid #000; text-align: ${isUrdu ? "right" : "left"}; font-weight: 900; font-size: 13.5px;">
           <strong>${t.finalLabel}</strong>
         </td>
       </tr>
