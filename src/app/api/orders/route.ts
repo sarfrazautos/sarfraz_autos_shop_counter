@@ -110,7 +110,7 @@ export async function GET(req: NextRequest) {
             sch &&
             sch.schemeType === 'buy_x_get_y' &&
             sch.buyQuantity > 0 &&
-            (i.isSchemeApplied || (o.remarks && o.remarks.includes('Trade Scheme')))
+            i.isSchemeApplied
           ) {
             freeQuantity = Math.floor(i.quantity / sch.buyQuantity) * sch.freeQuantity;
           }
