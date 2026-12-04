@@ -101,30 +101,81 @@ interface EditProductFormProps {
 export function EditProductForm({ productId }: EditProductFormProps) {
 	const queryClient = useQueryClient();
 
-	const { data: remoteData } = useQuery({
+	const { data: remoteData, isLoading, isError } = useQuery({
 		queryKey: queryKeys.products.detail(productId),
 		queryFn: () => fetchProductById(productId),
-		staleTime: 1000 * 60 * 5,
+		staleTime: 0,
+		refetchOnMount: "always",
 	});
 
-	const initialProduct: ProductItem =
-		remoteData?.data ||
-		INITIAL_PRODUCTS.find((p) => p.id === productId) ||
-		INITIAL_PRODUCTS[0];
+	const loadedProduct = remoteData?.data;
 
-	// Extract brand
-	const detectedBrand =
-		POPULAR_BRANDS.find((b) => initialProduct.name.toLowerCase().includes(b.toLowerCase())) || "Crown";
-
-	// Core form fields pre-populated with selected product
-	const [productName, setProductName] = useState(initialProduct.name);
-	const [listingType, setListingType] = useState<ProductType>(initialProduct.type || "Wholesale");
-	const [brandName, setBrandName] = useState(detectedBrand);
-	const [category, setCategory] = useState<ProductCategory>(initialProduct.category);
-	const [sku, setSku] = useState(initialProduct.sku);
-	const [productImage, setProductImage] = useState<string>(initialProduct.imageUrl || "/logo.png");
+	// Core form fields populated dynamically from database product
+	const [productName, setProductName] = useState("");
+	const [listingType, setListingType] = useState<ProductType>("Wholesale");
+	const [brandName, setBrandName] = useState("Crown");
+	const [category, setCategory] = useState<ProductCategory>("Engine & Transmission");
+	const [sku, setSku] = useState("");
+	const [productImage, setProductImage] = useState<string>("/logo.png");
 	const [isUploadingImage, setIsUploadingImage] = useState(false);
 	const fileInputRef = useRef<HTMLInputElement>(null);
+
+	// Multi-select bike models (70cc, 100cc, 110cc, etc.)
+	const [selectedModels, setSelectedModels] = useState<string[]>([]);
+
+	// Multi-select colors
+	const [selectedColors, setSelectedColors] = useState<string[]>(["Silver / Chrome", "Black"]);
+
+	// Pricing
+	const [costPrice, setCostPrice] = useState<number>(0);
+	const [retailPrice, setRetailPrice] = useState<number>(0);
+	const [wholesalePrice, setWholesalePrice] = useState<number>(0);
+
+	// Stock & Inventory
+	const [stockStatus, setStockStatus] = useState<"In Stock" | "Low Stock" | "Out of Stock">("In Stock");
+	const [totalStock, setTotalStock] = useState<number>(0);
+	const LOW_STOCK_THRESHOLD = 15;
+
+	const [saddarStock, setSaddarStock] = useState<number>(0);
+	const [gulshanStock, setGulshanStock] = useState<number>(0);
+	const [dhaStock, setDhaStock] = useState<number>(0);
+	const [hydratedId, setHydratedId] = useState<string | null>(null);
+
+	useEffect(() => {
+		if (!loadedProduct || hydratedId === loadedProduct.id) return;
+		const detectedBrand =
+			POPULAR_BRANDS.find((b) => loadedProduct.name.toLowerCase().includes(b.toLowerCase())) || "Crown";
+
+		setProductName(loadedProduct.name || "");
+		setListingType((loadedProduct.type as ProductType) || "Wholesale");
+		setBrandName(detectedBrand);
+		setCategory((loadedProduct.category as ProductCategory) || "Engine & Transmission");
+		setSku(loadedProduct.sku || "");
+		setProductImage(loadedProduct.imageUrl || "/logo.png");
+
+		const parsedModels = (loadedProduct.bikeModel || "")
+			.split(",")
+			.map((m) => m.trim())
+			.filter(Boolean);
+		setSelectedModels(parsedModels.length > 0 ? parsedModels : ["Universal"]);
+
+		const wp = Number(loadedProduct.price || 0);
+		const rp = Number((loadedProduct as any).retailPrice || wp);
+		setCostPrice(Number(loadedProduct.costPrice || 0));
+		setRetailPrice(rp);
+		setWholesalePrice(wp);
+
+		setStockStatus(loadedProduct.status || "In Stock");
+		setTotalStock(Number(loadedProduct.totalStock || 0));
+
+		const b1 = loadedProduct.branches?.find((b) => b.branchId === "main")?.stock ?? 0;
+		const b2 = loadedProduct.branches?.find((b) => b.branchId === "branch-2")?.stock ?? 0;
+		const b3 = loadedProduct.branches?.find((b) => b.branchId === "branch-3")?.stock ?? 0;
+		setSaddarStock(b1);
+		setGulshanStock(b2);
+		setDhaStock(b3);
+		setHydratedId(loadedProduct.id);
+	}, [loadedProduct, hydratedId]);
 
 	const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
 		const file = e.target.files?.[0];
@@ -145,11 +196,11 @@ export function EditProductForm({ productId }: EditProductFormProps) {
 				setProductImage(json.url);
 				toast.add({
 					title: "Photo Uploaded",
-					description: "Uploaded product image to Vercel Blob successfully!",
+					description: "Uploaded product image successfully!",
 					type: "success",
 				});
 			} else {
-				alert(json.error || "Failed to upload image to Vercel Blob");
+				alert(json.error || "Failed to upload image");
 			}
 		} catch (err: any) {
 			console.error("Upload error:", err);
@@ -158,36 +209,6 @@ export function EditProductForm({ productId }: EditProductFormProps) {
 			setIsUploadingImage(false);
 		}
 	};
-
-	// Multi-select bike models (70cc, 100cc, 110cc, etc.)
-	const [selectedModels, setSelectedModels] = useState<string[]>([
-		initialProduct.bikeModel,
-		initialProduct.bikeModel.includes("70") ? "70cc" : "125cc",
-	]);
-
-	// Multi-select colors
-	const [selectedColors, setSelectedColors] = useState<string[]>(["Silver / Chrome", "Black"]);
-
-	// Pricing
-	const [costPrice, setCostPrice] = useState<number>(initialProduct.costPrice);
-	const [retailPrice, setRetailPrice] = useState<number>(initialProduct.price);
-	const [wholesalePrice, setWholesalePrice] = useState<number>(Math.round(initialProduct.price * 0.92));
-
-	// Stock & Inventory
-	const [stockStatus, setStockStatus] = useState<"In Stock" | "Low Stock" | "Out of Stock">(
-		initialProduct.status
-	);
-	const [totalStock, setTotalStock] = useState<number>(initialProduct.totalStock);
-	const LOW_STOCK_THRESHOLD = 15;
-
-	// Branch stock distribution
-	const b1 = initialProduct.branches.find((b) => b.branchId === "main")?.stock ?? Math.round(initialProduct.totalStock / 3);
-	const b2 = initialProduct.branches.find((b) => b.branchId === "branch-2")?.stock ?? Math.round(initialProduct.totalStock / 3);
-	const b3 = initialProduct.branches.find((b) => b.branchId === "branch-3")?.stock ?? Math.max(0, initialProduct.totalStock - b1 - b2);
-
-	const [saddarStock, setSaddarStock] = useState<number>(b1);
-	const [gulshanStock, setGulshanStock] = useState<number>(b2);
-	const [dhaStock, setDhaStock] = useState<number>(b3);
 
 	// UI Loading & Submission state
 	const [isSubmitting, setIsSubmitting] = useState(false);
@@ -264,6 +285,7 @@ export function EditProductForm({ productId }: EditProductFormProps) {
 			} as any);
 
 			queryClient.invalidateQueries({ queryKey: queryKeys.products.all });
+			queryClient.invalidateQueries({ queryKey: queryKeys.products.detail(productId) });
 			setIsSubmitting(false);
 			setShowSuccessBanner(true);
 		} catch (err: any) {
@@ -279,6 +301,32 @@ export function EditProductForm({ productId }: EditProductFormProps) {
 	const retailMarginPercent = costPrice > 0 ? Math.round((retailProfit / costPrice) * 100) : 0;
 	const wholesaleMarginPercent = costPrice > 0 ? Math.round((wholesaleProfit / costPrice) * 100) : 0;
 
+	if (isLoading && !loadedProduct) {
+		return (
+			<div className="flex flex-col items-center justify-center py-28 text-muted-foreground gap-3">
+				<Loader2 className="size-8 animate-spin text-primary" />
+				<p className="text-xs font-semibold">Loading product details ({productId})...</p>
+			</div>
+		);
+	}
+
+	if ((isError || !loadedProduct) && !isLoading) {
+		return (
+			<div className="max-w-xl mx-auto py-20 text-center space-y-4">
+				<Package className="size-10 text-muted-foreground mx-auto opacity-50" />
+				<h2 className="text-base font-bold">Product Not Found</h2>
+				<p className="text-xs text-muted-foreground">
+					Could not load product <strong>{productId}</strong> from the database.
+				</p>
+				<Link href="/dashboard/products">
+					<Button variant="outline" size="sm" className="gap-1.5 cursor-pointer">
+						<ArrowLeft className="size-3.5" /> Back to All Products
+					</Button>
+				</Link>
+			</div>
+		);
+	}
+
 	return (
 		<div className="flex flex-col gap-6 max-w-7xl mx-auto w-full pb-16">
 			{/* Breadcrumb & Top Bar */}
@@ -293,7 +341,7 @@ export function EditProductForm({ productId }: EditProductFormProps) {
 					</Link>
 					<ChevronRight className="size-3 text-muted-foreground/50" />
 					<span className="text-foreground font-semibold">
-						Update Product ({initialProduct.sku})
+						Update Product ({sku || productId})
 					</span>
 				</div>
 
