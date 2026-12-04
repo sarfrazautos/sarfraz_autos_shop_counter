@@ -345,9 +345,9 @@ export function InvoiceSheet({ order, isOpen, onClose }: InvoiceSheetProps) {
       print-color-adjust: exact !important;
     }
     html, body {
-      width: 72mm;
-      max-width: 74mm;
-      margin: 0 auto;
+      width: 68mm;
+      max-width: 68mm;
+      margin: 0;
       padding: 0;
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Noto Sans Arabic", Tahoma, Arial, sans-serif;
       font-size: 12px;
@@ -356,10 +356,10 @@ export function InvoiceSheet({ order, isOpen, onClose }: InvoiceSheetProps) {
       background: #fff;
     }
     .receipt-page {
-      width: 72mm;
-      max-width: 74mm;
-      margin: 0 auto;
-      padding: 1.5mm 2mm 3.5mm 2mm;
+      width: 68mm;
+      max-width: 68mm;
+      margin: 0;
+      padding: 1.5mm 3mm 3.5mm 1.5mm;
       page-break-after: always;
       break-after: page;
       page-break-inside: avoid;
@@ -378,6 +378,8 @@ export function InvoiceSheet({ order, isOpen, onClose }: InvoiceSheetProps) {
     /* Boxed Grid Table exactly matching client legacy receipt */
     table.receipt-grid {
       width: 100%;
+      table-layout: fixed;
+      word-wrap: break-word;
       border-collapse: collapse;
       border: 1.5px solid #000;
       margin-top: 4px;
@@ -385,7 +387,7 @@ export function InvoiceSheet({ order, isOpen, onClose }: InvoiceSheetProps) {
     table.receipt-grid th {
       border: 1px solid #000;
       padding: 4px 2px;
-      font-size: 11.5px;
+      font-size: 11px;
       font-weight: 900;
       text-align: center;
       background: #f0f0f0;
@@ -393,8 +395,8 @@ export function InvoiceSheet({ order, isOpen, onClose }: InvoiceSheetProps) {
     }
     table.receipt-grid td {
       border: 1px solid #000;
-      padding: 4px 2.5px;
-      font-size: 12.5px;
+      padding: 4px 2px;
+      font-size: 12px;
       vertical-align: middle;
       color: #000;
     }
@@ -402,6 +404,8 @@ export function InvoiceSheet({ order, isOpen, onClose }: InvoiceSheetProps) {
     /* Summary Grid directly attached to bottom of table */
     table.summary-grid {
       width: 100%;
+      table-layout: fixed;
+      word-wrap: break-word;
       border-collapse: collapse;
       border: 1.5px solid #000;
       border-top: none;

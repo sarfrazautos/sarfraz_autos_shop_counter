@@ -161,9 +161,10 @@
     margin: 0mm;
   }
   html, body {
-    width: 80mm !important;
+    width: 68mm !important;
+    max-width: 68mm !important;
     margin: 0 !important;
-    padding: 0 !important;
+    padding: 0 2mm 0 1mm !important;
     background: #ffffff !important;
     color: #000000 !important;
     -webkit-print-color-adjust: exact !important;

@@ -233,8 +233,9 @@ export function StockTransfersView() {
 <head>
   <title>Transfer Slip ${trf.transferNumber}</title>
   <style>
-    @page { size: 80mm auto; margin: 2mm; }
-    body { font-family: Arial, sans-serif; width: 72mm; margin: 0 auto; font-size: 11px; color: #000; }
+    @page { size: 80mm auto; margin: 0mm; }
+    * { box-sizing: border-box; }
+    body { font-family: Arial, sans-serif; width: 68mm; max-width: 68mm; margin: 0; padding: 2mm 3mm 2mm 1.5mm; font-size: 11px; color: #000; }
     table { width: 100%; border-collapse: collapse; margin-top: 6px; }
     th { border: 1px solid #000; background: #eee; padding: 4px; font-size: 11px; }
   </style>

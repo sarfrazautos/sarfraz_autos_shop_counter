@@ -139,8 +139,9 @@ export function CashReceivingView() {
 <head>
   <title>Receipt ${rec.voucherNumber} - Sarfraz Autos</title>
   <style>
-    @page { size: 80mm auto; margin: 2mm; }
-    body { font-family: Arial, sans-serif; width: 72mm; margin: 0 auto; font-size: 11.5px; color: #111; }
+    @page { size: 80mm auto; margin: 0mm; }
+    * { box-sizing: border-box; }
+    body { font-family: Arial, sans-serif; width: 68mm; max-width: 68mm; margin: 0; padding: 2mm 3mm 2mm 1.5mm; font-size: 11.5px; color: #111; }
     .box { border: 1.5px solid #222; padding: 6px; margin-top: 6px; }
     .row { display: flex; justify-content: space-between; padding: 2px 0; }
   </style>
