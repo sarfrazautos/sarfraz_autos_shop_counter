@@ -28,6 +28,7 @@ export function CustomerSearchSelect({
 	const [hasNextPage, setHasNextPage] = useState(false);
 	const [totalCount, setTotalCount] = useState(0);
 	const [apiResults, setApiResults] = useState<CustomerProfile[]>([]);
+	const [hasLoadedFromDb, setHasLoadedFromDb] = useState(false);
 	const [activeCustomer, setActiveCustomer] = useState<CustomerProfile | null>(null);
 	const containerRef = useRef<HTMLDivElement>(null);
 	const inputRef = useRef<HTMLInputElement>(null);
@@ -70,6 +71,7 @@ export function CustomerSearchSelect({
 					setHasNextPage(Boolean(json.pagination?.hasNextPage));
 					setTotalCount(Number(json.pagination?.totalCount ?? mapped.length));
 					setActiveSearchTerm(query);
+					setHasLoadedFromDb(true);
 				}
 			}
 		} catch (err) {
@@ -79,10 +81,6 @@ export function CustomerSearchSelect({
 			setIsLoadingMore(false);
 		}
 	};
-
-	useEffect(() => {
-		fetchCustomersPage(1, "", false);
-	}, []);
 
 	// Keep activeCustomer in sync with selectedCustomerId prop from parent without wiping searchQuery
 	useEffect(() => {
@@ -115,9 +113,18 @@ export function CustomerSearchSelect({
 
 	const handleClearSearch = () => {
 		setSearchQuery("");
-		if (activeSearchTerm) {
-			fetchCustomersPage(1, "", false);
-		}
+		setActiveSearchTerm("");
+		setApiResults([]);
+		setHasLoadedFromDb(false);
+		setHasNextPage(false);
+		setTotalCount(0);
+		setCurrentPage(1);
+	};
+
+	const handleViewCustomers = (e: React.MouseEvent) => {
+		e.stopPropagation();
+		setSearchQuery("");
+		fetchCustomersPage(1, "", false);
 	};
 
 	// Display suggestions
@@ -322,7 +329,39 @@ export function CustomerSearchSelect({
 
 					{/* Suggestions List */}
 					<div className="max-h-56 overflow-y-auto divide-y divide-border/40 p-1">
-						{displaySuggestions.length > 0 ? (
+						{!hasLoadedFromDb && !isSearchingApi ? (
+							<div className="py-5 px-4 text-center text-xs text-muted-foreground space-y-2.5">
+								<p className="text-[11px] text-muted-foreground">
+									{searchQuery.trim()
+										? `Click Search or press Enter to find "${searchQuery.trim()}".`
+										: "Type a customer name and click Search, or click View Customers to browse."}
+								</p>
+								<div className="flex items-center justify-center gap-2">
+									{searchQuery.trim() ? (
+										<Button
+											type="button"
+											size="sm"
+											onClick={handleExplicitSearch}
+											className="h-7.5 px-3 text-xs gap-1.5 font-semibold"
+										>
+											<Search className="size-3.5" />
+											Search &quot;{searchQuery.trim()}&quot;
+										</Button>
+									) : (
+										<Button
+											type="button"
+											variant="outline"
+											size="sm"
+											onClick={handleViewCustomers}
+											className="h-7.5 px-3 text-xs gap-1.5 font-semibold border-primary/40 text-primary hover:bg-primary/10"
+										>
+											<User className="size-3.5" />
+											View Customers
+										</Button>
+									)}
+								</div>
+							</div>
+						) : displaySuggestions.length > 0 ? (
 							displaySuggestions.map((cust) => {
 								const isCurrent = cust.id === selectedCustomerId;
 								const hasBalance = (cust.currentBalance || 0) > 0;
