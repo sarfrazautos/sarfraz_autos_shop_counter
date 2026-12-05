@@ -71,7 +71,7 @@ export const navGroups: SidebarNavGroup[] = [
 					},
 					{
 						title: "Excel Product Upload",
-						path: "#/products/upload",
+						path: "/dashboard/products/upload",
 						icon: <FileSpreadsheet className="size-4" />,
 					},
 					{
