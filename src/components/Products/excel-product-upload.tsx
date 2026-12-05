@@ -164,7 +164,8 @@ export function ExcelProductUploadView() {
 	const [selectedSkus, setSelectedSkus] = useState<Set<string>>(new Set());
 
 	const [activeTab, setActiveTab] = useState<FilterTab>("all");
-	const [searchQuery, setSearchQuery] = useState("");
+	const [searchInput, setSearchInput] = useState("");
+	const [appliedSearchQuery, setAppliedSearchQuery] = useState("");
 	const [targetField, setTargetField] = useState<TargetField>("wholesale");
 	const [syncRetail, setSyncRetail] = useState(false);
 
@@ -311,7 +312,7 @@ export function ExcelProductUploadView() {
 	}, [comparedRows]);
 
 	const filteredRows = useMemo(() => {
-		const q = searchQuery.trim().toLowerCase();
+		const q = appliedSearchQuery.trim().toLowerCase();
 		return comparedRows.filter((row) => {
 			if (activeTab !== "all" && row.status !== activeTab) return false;
 			if (!q) return true;
@@ -322,7 +323,7 @@ export function ExcelProductUploadView() {
 				row.category.toLowerCase().includes(q)
 			);
 		});
-	}, [comparedRows, activeTab, searchQuery]);
+	}, [comparedRows, activeTab, appliedSearchQuery]);
 
 	const allFilteredSelected =
 		filteredRows.length > 0 && filteredRows.every((r) => selectedSkus.has(r.sku));
@@ -394,13 +395,24 @@ export function ExcelProductUploadView() {
 		}
 	};
 
+	const handleSearchSubmit = (e: React.FormEvent) => {
+		e.preventDefault();
+		setAppliedSearchQuery(searchInput.trim());
+	};
+
+	const handleClearSearch = () => {
+		setSearchInput("");
+		setAppliedSearchQuery("");
+	};
+
 	const handleReset = () => {
 		if (isBusy) return;
 		setFileName("");
 		setParsedRows([]);
 		setComparedRows([]);
 		setSelectedSkus(new Set());
-		setSearchQuery("");
+		setSearchInput("");
+		setAppliedSearchQuery("");
 		setActiveTab("all");
 		setNotice(null);
 		if (fileInputRef.current) fileInputRef.current.value = "";
@@ -624,23 +636,48 @@ export function ExcelProductUploadView() {
 			{(isComparing || comparedRows.length > 0) && (
 				<Card className="shadow-xs overflow-hidden">
 					<div className="p-4 border-b bg-muted/20 flex flex-col md:flex-row md:items-center justify-between gap-3">
-						<search className="relative w-full md:w-80">
-							<label htmlFor="excel-preview-search" className="sr-only">
-								Filter uploaded products
-							</label>
-							<Search className="size-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" />
-							<Input
-								id="excel-preview-search"
-								type="search"
-								value={searchQuery}
-								onChange={(e) => setSearchQuery(e.target.value)}
-								placeholder="Search SKU, product name, model..."
-								autoCorrect="off"
-								autoCapitalize="none"
-								spellCheck={false}
-								disabled={isBusy}
-								className="h-9 pl-8.5 text-xs bg-background"
-							/>
+						<search className="w-full md:w-auto">
+							<form onSubmit={handleSearchSubmit} className="flex items-center gap-2">
+								<div className="relative w-full md:w-72">
+									<label htmlFor="excel-preview-search" className="sr-only">
+										Filter uploaded products
+									</label>
+									<Search className="size-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" />
+									<Input
+										id="excel-preview-search"
+										type="search"
+										value={searchInput}
+										onChange={(e) => setSearchInput(e.target.value)}
+										placeholder="Search SKU, product name, model..."
+										autoCorrect="off"
+										autoCapitalize="none"
+										spellCheck={false}
+										disabled={isBusy}
+										className="h-9 pl-8.5 pr-8 text-xs bg-background"
+									/>
+									{(searchInput || appliedSearchQuery) && (
+										<button
+											type="button"
+											onClick={handleClearSearch}
+											disabled={isBusy}
+											className="absolute right-2.5 top-1/2 -translate-y-1/2 p-0.5 rounded text-muted-foreground hover:text-foreground cursor-pointer"
+											aria-label="Clear search"
+										>
+											<X className="size-3.5" />
+										</button>
+									)}
+								</div>
+								<Button
+									type="submit"
+									variant="outline"
+									size="sm"
+									disabled={isBusy}
+									className="h-9 px-3 text-xs font-semibold gap-1.5 shrink-0 cursor-pointer"
+								>
+									<Search className="size-3.5" />
+									Search
+								</Button>
+							</form>
 						</search>
 
 						<div className="flex flex-wrap items-center gap-2.5">
@@ -666,12 +703,12 @@ export function ExcelProductUploadView() {
 								{isApplying ? (
 									<>
 										<Loader2 className="size-3.5 animate-spin" />
-										Applying Changes...
+										Applying to {selectedSkus.size.toLocaleString()} Products...
 									</>
 								) : (
 									<>
 										<Sparkles className="size-3.5" />
-										Apply Selected Changes ({selectedSkus.size})
+										Apply Changes ({selectedSkus.size.toLocaleString()} Products)
 									</>
 								)}
 							</Button>
