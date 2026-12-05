@@ -525,13 +525,12 @@ ${pages
     `
 		}
 
-    <!-- Boxed Items Table for this page -->
+    <!-- Boxed Items Table for this page (3-Column Legacy Layout: Total | Rate + Item | Qty) -->
     <table class="receipt-grid">
       <thead>
         <tr>
           <th style="text-align: right;">${t.tableTotal}</th>
-          <th style="text-align: center;">${t.tableRate}</th>
-          <th style="width: 100%; text-align: ${isUrdu ? "right" : "left"};">${t.tableItem}</th>
+          <th style="width: 100%; text-align: ${isUrdu ? "right" : "left"};">${t.tableRate} / ${t.tableItem}</th>
           <th style="text-align: center;">${t.tableQty}</th>
         </tr>
       </thead>
@@ -543,10 +542,10 @@ ${pages
             <td class="num-cell" style="text-align: right; font-family: 'Courier New', Courier, monospace; font-weight: 900; font-size: 12px;">
               ${row.totalDisplay}
             </td>
-            <td class="num-cell" style="text-align: center; font-family: 'Courier New', Courier, monospace; font-size: 11px; font-weight: 800;">
-              ${row.rateDisplay}
-            </td>
             <td style="text-align: ${isUrdu ? "right" : "left"};">
+              <div class="num-cell" style="font-family: 'Courier New', Courier, monospace; font-size: 11px; font-weight: 800; color: #222; margin-bottom: 1.5px;">
+                ${row.rateDisplay}
+              </div>
               <div style="font-weight: 900; font-size: 12.5px; line-height: 1.2; color: #000;">${row.name}</div>
             </td>
             <td class="num-cell" style="text-align: center; font-family: 'Courier New', Courier, monospace; font-weight: 900; font-size: 12.5px;">
@@ -982,14 +981,15 @@ ${pages
 										</div>
 									)}
 
-									{/* Boxed Grid Table for Items */}
+									{/* Boxed Grid Table for Items (3-Column Legacy Layout) */}
 									<table className="w-full border-collapse border border-black mt-2 text-xs">
 										<thead>
 											<tr className="bg-neutral-100 font-bold border-b border-black text-[11.5px]">
-												<th className="border border-black p-1 text-right w-[22%]">{t.tableTotal}</th>
-												<th className="border border-black p-1 text-center w-[18%]">{t.tableRate}</th>
-												<th className={`border border-black p-1 ${language === "ur" ? "text-right" : "text-left"} w-[48%]`}>{t.tableItem}</th>
-												<th className="border border-black p-1 text-center w-[12%]">{t.tableQty}</th>
+												<th className="border border-black p-1 text-right w-[22%] whitespace-nowrap">{t.tableTotal}</th>
+												<th className={`border border-black p-1 ${language === "ur" ? "text-right" : "text-left"}`}>
+													{t.tableRate} / {t.tableItem}
+												</th>
+												<th className="border border-black p-1 text-center w-[14%] whitespace-nowrap">{t.tableQty}</th>
 											</tr>
 										</thead>
 										<tbody>
@@ -998,31 +998,27 @@ ${pages
 													key={idx}
 													className={row.isFree ? "bg-neutral-50 font-bold" : ""}
 												>
-													<td className="border border-black p-1 text-right font-mono font-bold text-[13px]">
+													<td className="border border-black p-1 text-right font-mono font-bold text-[12.5px] whitespace-nowrap">
 														{row.totalDisplay}
 													</td>
-													<td className="border border-black p-1 text-center font-mono text-[11.5px] font-bold">
-														{row.isFree ? (
-															row.rateDisplay
-														) : row.discountedRate && row.discountedRate < (row.originalRate || 0) ? (
-															<div className="flex flex-col items-center justify-center leading-tight">
-																<span className="text-[12.5px] font-black text-black">
-																	{row.originalRate}
-																</span>
-																<span className="text-[10px] font-extrabold text-emerald-800 bg-emerald-100/90 px-1 py-0.5 rounded border border-emerald-300">
-																	({row.discountedRate})
-																</span>
-															</div>
-														) : (
-															<span className="text-[12.5px] font-black text-black">
-																{row.rateDisplay}
-															</span>
-														)}
-													</td>
 													<td className={`border border-black p-1 ${language === "ur" ? "text-right" : "text-left"}`}>
-														<div className="font-black text-[13px] leading-tight text-black">{row.name}</div>
+														<div dir="ltr" className="font-mono text-[11px] font-bold text-neutral-700 mb-0.5 flex items-center gap-1.5 flex-wrap">
+															{row.isFree ? (
+																<span>{row.rateDisplay}</span>
+															) : row.discountedRate && row.discountedRate < (row.originalRate || 0) ? (
+																<>
+																	<span className="font-black text-black">{row.originalRate}</span>
+																	<span className="text-[10px] font-extrabold text-emerald-800 bg-emerald-100/90 px-1 rounded border border-emerald-300">
+																		({row.discountedRate})
+																	</span>
+																</>
+															) : (
+																<span className="font-black text-black">{row.rateDisplay}</span>
+															)}
+														</div>
+														<div className="font-black text-[12.5px] leading-tight text-black">{row.name}</div>
 													</td>
-													<td className="border border-black p-1 text-center font-mono font-black text-sm">
+													<td className="border border-black p-1 text-center font-mono font-black text-[13px] whitespace-nowrap">
 														{row.qty}
 													</td>
 												</tr>
