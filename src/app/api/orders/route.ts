@@ -21,7 +21,7 @@ export async function GET(req: NextRequest) {
     const pageSize = 12; // STRICT REQUIREMENT: 12 ITEMS PER PAGE
     const offset = (page - 1) * pageSize;
 
-    const search = searchParams.get('search')?.trim();
+    const search = searchParams.get('search')?.trim().replace(/^#/, '');
     const status = searchParams.get('status');
     const branchId = searchParams.get('branchId');
     const orderType = searchParams.get('type');

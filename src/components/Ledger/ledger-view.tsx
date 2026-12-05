@@ -31,7 +31,11 @@ import {
 	ExternalLink,
 	Landmark,
 	Edit2,
+	Receipt,
+	AlertTriangle,
 } from "lucide-react";
+import { InvoiceSheet } from "@/components/Orders/invoice-sheet";
+import type { OrderRecord } from "@/components/Orders/types";
 import { CustomerFormDialog } from "@/components/Customers/customer-form-dialog";
 import type { CustomerProfile } from "@/components/Counter/types";
 import { CustomerLedgerSkeleton } from "@/components/Skeletons";
@@ -81,6 +85,36 @@ export function LedgerView() {
 	const [isAddCustomerOpen, setIsAddCustomerOpen] = useState(false);
 	const [customerToEdit, setCustomerToEdit] = useState<CustomerProfile | null>(null);
 	const [selectedSlipUrl, setSelectedSlipUrl] = useState<string | null>(null);
+	const [invoiceOrder, setInvoiceOrder] = useState<OrderRecord | null>(null);
+	const [isInvoiceOpen, setIsInvoiceOpen] = useState(false);
+	const [loadingVoucherId, setLoadingVoucherId] = useState<string | null>(null);
+	const [invoiceLookupError, setInvoiceLookupError] = useState<string | null>(null);
+
+	const handleViewLedgerInvoice = async (tx: {
+		id: string;
+		voucherNo: string;
+		orderId?: string | null;
+	}) => {
+		setInvoiceLookupError(null);
+		setLoadingVoucherId(tx.id);
+		try {
+			const lookupKey = tx.orderId || tx.voucherNo;
+			const res = await fetch(`/api/orders/${encodeURIComponent(lookupKey)}`);
+			const json = await res.json();
+			if (!res.ok || !json.success || !json.data) {
+				setInvoiceLookupError(
+					`Invoice ${tx.voucherNo} was not found in Orders & Sales (it may have been deleted earlier, leaving only this ledger entry).`
+				);
+				return;
+			}
+			setInvoiceOrder(json.data);
+			setIsInvoiceOpen(true);
+		} catch {
+			setInvoiceLookupError(`Failed to load invoice ${tx.voucherNo}.`);
+		} finally {
+			setLoadingVoucherId(null);
+		}
+	};
 	const dropdownRef = useRef<HTMLDivElement>(null);
 
 	const openEditCustomer = (acc: CustomerLedgerAccount) => {
@@ -1084,6 +1118,22 @@ export function LedgerView() {
 						</div>
 
 						{/* Table Grid */}
+						{invoiceLookupError && (
+							<div className="mx-5 mt-3 p-2.5 rounded-xl border border-amber-500/40 bg-amber-500/10 text-amber-800 dark:text-amber-200 text-xs flex items-center justify-between gap-2 print:hidden">
+								<div className="flex items-center gap-2">
+									<AlertTriangle className="size-4 shrink-0 text-amber-600" />
+									<span>{invoiceLookupError}</span>
+								</div>
+								<button
+									type="button"
+									onClick={() => setInvoiceLookupError(null)}
+									className="p-0.5 rounded hover:bg-amber-500/20 cursor-pointer"
+								>
+									<X className="size-3.5" />
+								</button>
+							</div>
+						)}
+
 						<div className="overflow-x-auto">
 							<table className="w-full text-left text-xs">
 								<thead className="bg-muted/40 text-muted-foreground font-semibold border-b">
@@ -1114,6 +1164,22 @@ export function LedgerView() {
 												<td className="py-3 px-3.5 font-bold text-foreground whitespace-nowrap">
 													<div className="flex items-center gap-1.5">
 														<span>{tx.voucherNo}</span>
+														{tx.type === "Sale Invoice" && (
+															<button
+																type="button"
+																disabled={loadingVoucherId === tx.id}
+																onClick={() => handleViewLedgerInvoice(tx)}
+																className="inline-flex items-center gap-1 px-1.5 py-0.5 text-[10px] font-semibold rounded-md bg-primary/10 text-primary border border-primary/30 hover:bg-primary/20 cursor-pointer shadow-2xs disabled:opacity-50"
+																title={`View Invoice ${tx.voucherNo}`}
+															>
+																{loadingVoucherId === tx.id ? (
+																	<Loader2 className="size-2.5 animate-spin" />
+																) : (
+																	<Receipt className="size-2.5" />
+																)}
+																<span>Bill</span>
+															</button>
+														)}
 														{tx.proofUrl && (
 															<button
 																type="button"
@@ -1458,6 +1524,15 @@ export function LedgerView() {
 					</div>
 				</div>
 			)}
+
+			<InvoiceSheet
+				order={invoiceOrder}
+				isOpen={isInvoiceOpen}
+				onClose={() => {
+					setIsInvoiceOpen(false);
+					setInvoiceOrder(null);
+				}}
+			/>
 		</div>
 	);
 }

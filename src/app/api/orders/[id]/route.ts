@@ -1,7 +1,17 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { db } from '@/db';
-import { orders, orderItems, tradeSchemes, customers, customerLedgerTransactions } from '@/schema';
-import { eq } from 'drizzle-orm';
+import {
+  orders,
+  orderItems,
+  tradeSchemes,
+  customers,
+  customerLedgerTransactions,
+  products,
+  productBranchStock,
+  couriers,
+  courierLedgerTransactions,
+} from '@/schema';
+import { and, asc, eq, or } from 'drizzle-orm';
 import type { OrderRecord } from '@/components/Orders/types';
 
 export async function GET(
@@ -381,7 +391,118 @@ export async function DELETE(
       );
     }
 
-    // Delete order (cascade deletes order items)
+    // 1. Restore branch stock & totalStock if order was not already Cancelled
+    if (order.orderStatus !== 'Cancelled' && order.items.length > 0) {
+      const targetBranchId = order.branchId || 'main';
+      for (const item of order.items) {
+        if (!item.productId || item.productId === 'PRD-CUSTOM') continue;
+        const restoreQty = (Number(item.quantity) || 0) + (Number(item.freeQuantity) || 0);
+        if (restoreQty <= 0) continue;
+
+        const branchRow = await db.query.productBranchStock.findFirst({
+          where: and(
+            eq(productBranchStock.productId, item.productId),
+            eq(productBranchStock.branchId, targetBranchId)
+          ),
+        });
+        if (branchRow) {
+          await db
+            .update(productBranchStock)
+            .set({
+              stockQuantity: branchRow.stockQuantity + restoreQty,
+              updatedAt: new Date(),
+            })
+            .where(eq(productBranchStock.id, branchRow.id));
+        }
+
+        const prodRow = await db.query.products.findFirst({
+          where: eq(products.id, item.productId),
+        });
+        if (prodRow) {
+          const nextTotal = prodRow.totalStock + restoreQty;
+          await db
+            .update(products)
+            .set({
+              totalStock: nextTotal,
+              status:
+                nextTotal <= 0
+                  ? 'Out of Stock'
+                  : nextTotal <= prodRow.lowStockThreshold
+                  ? 'Low Stock'
+                  : 'In Stock',
+              updatedAt: new Date(),
+            })
+            .where(eq(products.id, prodRow.id));
+        }
+      }
+    }
+
+    // 2. Remove linked customer ledger transactions and recalculate customer balance
+    if (order.customerId && order.customerId !== 'walkin') {
+      await db
+        .delete(customerLedgerTransactions)
+        .where(
+          and(
+            eq(customerLedgerTransactions.customerId, order.customerId),
+            or(
+              eq(customerLedgerTransactions.orderId, order.id),
+              and(
+                eq(customerLedgerTransactions.voucherNumber, order.invoiceNumber),
+                eq(customerLedgerTransactions.transactionType, 'Sale Invoice')
+              )
+            )
+          )
+        );
+
+      const remainingTxs = await db.query.customerLedgerTransactions.findMany({
+        where: eq(customerLedgerTransactions.customerId, order.customerId),
+        orderBy: [asc(customerLedgerTransactions.transactionDate)],
+      });
+
+      let running = 0;
+      for (const tx of remainingTxs) {
+        running = running + Number(tx.debitAmount || 0) - Number(tx.creditAmount || 0);
+        await db
+          .update(customerLedgerTransactions)
+          .set({ runningBalance: running.toFixed(2) })
+          .where(eq(customerLedgerTransactions.id, tx.id));
+      }
+
+      await db
+        .update(customers)
+        .set({ currentBalance: running.toFixed(2) })
+        .where(eq(customers.id, order.customerId));
+    }
+
+    // 3. Remove linked courier ledger entries if COD
+    if (order.courierId) {
+      await db
+        .delete(courierLedgerTransactions)
+        .where(eq(courierLedgerTransactions.orderId, order.id));
+
+      const remainingCourierTxs = await db.query.courierLedgerTransactions.findMany({
+        where: eq(courierLedgerTransactions.courierId, order.courierId),
+        orderBy: [asc(courierLedgerTransactions.transactionDate)],
+      });
+      let courierBal = 0;
+      for (const ctx of remainingCourierTxs) {
+        if (ctx.transactionType === 'SETTLEMENT') {
+          courierBal = courierBal - Number(ctx.grossAmount || ctx.netAmount || 0);
+        } else {
+          courierBal = courierBal + Number(ctx.netAmount || 0);
+        }
+        await db
+          .update(courierLedgerTransactions)
+          .set({ runningBalance: courierBal.toFixed(2) })
+          .where(eq(courierLedgerTransactions.id, ctx.id));
+      }
+      await db
+        .update(couriers)
+        .set({ currentBalance: courierBal.toFixed(2), updatedAt: new Date() })
+        .where(eq(couriers.id, order.courierId));
+    }
+
+    // 4. Delete order (cascade deletes order items)
     await db.delete(orders).where(eq(orders.id, order.id));
 
     return NextResponse.json({
