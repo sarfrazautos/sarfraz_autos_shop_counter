@@ -172,6 +172,7 @@ export function ExcelProductUploadView() {
 	const [isParsing, setIsParsing] = useState(false);
 	const [isComparing, setIsComparing] = useState(false);
 	const [isApplying, setIsApplying] = useState(false);
+	const [brokenImages, setBrokenImages] = useState<Set<string>>(new Set());
 	const [notice, setNotice] = useState<{ type: "success" | "error"; text: string } | null>(null);
 
 	const isBusy = isParsing || isComparing || isApplying;
@@ -212,11 +213,12 @@ export function ExcelProductUploadView() {
 			});
 
 			setComparedRows(merged);
+			setBrokenImages(new Set());
 
-			// Auto-select New Products and Price Changed rows
+			// By default, auto-select only Price Changed rows (safe default); user can 1-click select New or All
 			const initialSelected = new Set<string>();
 			for (const r of merged) {
-				if (r.status === "new" || r.status === "price_changed") {
+				if (r.status === "price_changed") {
 					initialSelected.add(r.sku);
 				}
 			}
@@ -339,6 +341,33 @@ export function ExcelProductUploadView() {
 			}
 			return next;
 		});
+	};
+
+	const selectOnlyStatus = (status: MatchStatus) => {
+		if (isBusy) return;
+		const next = new Set<string>();
+		for (const r of comparedRows) {
+			if (r.status === status) next.add(r.sku);
+		}
+		setSelectedSkus(next);
+		setActiveTab(status);
+	};
+
+	const selectNewAndChanged = () => {
+		if (isBusy) return;
+		const next = new Set<string>();
+		for (const r of comparedRows) {
+			if (r.status === "new" || r.status === "price_changed") {
+				next.add(r.sku);
+			}
+		}
+		setSelectedSkus(next);
+		setActiveTab("all");
+	};
+
+	const clearSelection = () => {
+		if (isBusy) return;
+		setSelectedSkus(new Set());
 	};
 
 	const toggleRow = (sku: string) => {
@@ -635,10 +664,10 @@ export function ExcelProductUploadView() {
 			{/* Controls + Preview Table */}
 			{(isComparing || comparedRows.length > 0) && (
 				<Card className="shadow-xs overflow-hidden">
-					<div className="p-4 border-b bg-muted/20 flex flex-col md:flex-row md:items-center justify-between gap-3">
-						<search className="w-full md:w-auto">
-							<form onSubmit={handleSearchSubmit} className="flex items-center gap-2">
-								<div className="relative w-full md:w-72">
+					<div className="p-3 sm:p-4 border-b bg-muted/20 flex flex-wrap xl:flex-nowrap items-center justify-between gap-2.5">
+						<search className="w-full xl:w-auto shrink-0">
+							<form onSubmit={handleSearchSubmit} className="flex items-center gap-1.5">
+								<div className="relative w-full sm:w-60">
 									<label htmlFor="excel-preview-search" className="sr-only">
 										Filter uploaded products
 									</label>
@@ -648,19 +677,19 @@ export function ExcelProductUploadView() {
 										type="search"
 										value={searchInput}
 										onChange={(e) => setSearchInput(e.target.value)}
-										placeholder="Search SKU, product name, model..."
+										placeholder="Search SKU, name, model..."
 										autoCorrect="off"
 										autoCapitalize="none"
 										spellCheck={false}
 										disabled={isBusy}
-										className="h-9 pl-8.5 pr-8 text-xs bg-background"
+										className="h-8.5 pl-8.5 pr-7 text-xs bg-background"
 									/>
 									{(searchInput || appliedSearchQuery) && (
 										<button
 											type="button"
 											onClick={handleClearSearch}
 											disabled={isBusy}
-											className="absolute right-2.5 top-1/2 -translate-y-1/2 p-0.5 rounded text-muted-foreground hover:text-foreground cursor-pointer"
+											className="absolute right-2 top-1/2 -translate-y-1/2 p-0.5 rounded text-muted-foreground hover:text-foreground cursor-pointer"
 											aria-label="Clear search"
 										>
 											<X className="size-3.5" />
@@ -672,25 +701,77 @@ export function ExcelProductUploadView() {
 									variant="outline"
 									size="sm"
 									disabled={isBusy}
-									className="h-9 px-3 text-xs font-semibold gap-1.5 shrink-0 cursor-pointer"
+									className="h-8.5 px-2.5 text-xs font-semibold gap-1 shrink-0 cursor-pointer"
 								>
 									<Search className="size-3.5" />
-									Search
+									<span>Search</span>
 								</Button>
 							</form>
 						</search>
 
-						<div className="flex flex-wrap items-center gap-2.5">
+						<div className="flex flex-wrap items-center gap-1.5 shrink-0">
 							<Button
 								type="button"
 								variant="outline"
 								size="sm"
+								disabled={isBusy || counts.price_changed === 0}
+								onClick={() => selectOnlyStatus("price_changed")}
+								className="h-8.5 px-2.5 text-xs font-semibold border-amber-500/40 text-amber-700 dark:text-amber-300 hover:bg-amber-500/10 cursor-pointer whitespace-nowrap"
+								title="Select only products with changed prices"
+							>
+								Changed ({counts.price_changed})
+							</Button>
+
+							<Button
+								type="button"
+								variant="outline"
+								size="sm"
+								disabled={isBusy || counts.new === 0}
+								onClick={() => selectOnlyStatus("new")}
+								className="h-8.5 px-2.5 text-xs font-semibold border-emerald-500/40 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/10 cursor-pointer whitespace-nowrap"
+								title="Select only new products"
+							>
+								New ({counts.new})
+							</Button>
+
+							<Button
+								type="button"
+								variant="outline"
+								size="sm"
+								disabled={isBusy || counts.new + counts.price_changed === 0}
+								onClick={selectNewAndChanged}
+								className="h-8.5 px-2.5 text-xs font-semibold border-primary/40 text-primary hover:bg-primary/10 cursor-pointer whitespace-nowrap"
+								title="Select both new and price-changed products"
+							>
+								New + Changed ({counts.new + counts.price_changed})
+							</Button>
+
+							{selectedSkus.size > 0 && (
+								<Button
+									type="button"
+									variant="outline"
+									size="icon"
+									disabled={isBusy}
+									onClick={clearSelection}
+									className="size-8.5 text-muted-foreground hover:text-foreground cursor-pointer shrink-0"
+									title={`Clear selection (${selectedSkus.size})`}
+									aria-label="Clear selection"
+								>
+									<X className="size-3.5" />
+								</Button>
+							)}
+
+							<Button
+								type="button"
+								variant="outline"
+								size="icon"
 								disabled={isBusy || parsedRows.length === 0}
 								onClick={() => runDbComparison(parsedRows, targetField)}
-								className="h-9 text-xs gap-1.5 cursor-pointer"
+								className="size-8.5 cursor-pointer shrink-0"
+								title="Re-Check DB"
+								aria-label="Re-Check DB"
 							>
 								<RefreshCw className={`size-3.5 ${isComparing ? "animate-spin" : ""}`} />
-								Re-Check DB
 							</Button>
 
 							<Button
@@ -698,17 +779,17 @@ export function ExcelProductUploadView() {
 								size="sm"
 								disabled={isBusy || selectedSkus.size === 0}
 								onClick={handleApplySelected}
-								className="h-9 px-4 text-xs font-bold gap-1.5 cursor-pointer"
+								className="h-8.5 px-3.5 text-xs font-bold gap-1.5 cursor-pointer whitespace-nowrap"
 							>
 								{isApplying ? (
 									<>
 										<Loader2 className="size-3.5 animate-spin" />
-										Applying to {selectedSkus.size.toLocaleString()} Products...
+										Applying ({selectedSkus.size.toLocaleString()})...
 									</>
 								) : (
 									<>
 										<Sparkles className="size-3.5" />
-										Apply Changes ({selectedSkus.size.toLocaleString()} Products)
+										Apply Changes ({selectedSkus.size.toLocaleString()})
 									</>
 								)}
 							</Button>
@@ -784,10 +865,17 @@ export function ExcelProductUploadView() {
 													/>
 												</td>
 												<td className="py-2.5 px-2 text-center">
-													{row.imageUrl ? (
+													{row.imageUrl && !brokenImages.has(row.sku) ? (
 														<img
 															src={row.imageUrl}
 															alt={row.name}
+															onError={() =>
+																setBrokenImages((prev) => {
+																	const next = new Set(prev);
+																	next.add(row.sku);
+																	return next;
+																})
+															}
 															className="size-8 rounded-md object-cover border mx-auto"
 														/>
 													) : (
