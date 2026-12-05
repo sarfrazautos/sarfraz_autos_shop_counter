@@ -20,6 +20,7 @@ import {
 	ArrowDownLeft,
 	ArrowUpRight,
 	Calculator,
+	FileDown,
 } from "lucide-react";
 
 interface CashRegisterData {
@@ -116,6 +117,7 @@ export function CashRegisterView() {
 	const [closeNotes, setCloseNotes] = useState<string>("");
 
 	const [isSaving, setIsSaving] = useState(false);
+	const [downloadingPdfKey, setDownloadingPdfKey] = useState<string | null>(null);
 	const [notice, setNotice] = useState<{ type: "success" | "error"; text: string } | null>(null);
 
 	const loadRegister = async () => {
@@ -178,6 +180,174 @@ export function CashRegisterView() {
 	};
 
 	const isClosed = data?.session?.status === "Closed";
+
+	const generateCashRegisterPdf = async (reg: CashRegisterData, branchLabel: string) => {
+		const { default: jsPDF } = await import("jspdf");
+		const { default: autoTable } = await import("jspdf-autotable");
+
+		const doc = new jsPDF({ orientation: "portrait", unit: "mm", format: "a4" });
+		const pageWidth = doc.internal.pageSize.getWidth();
+
+		// Header
+		doc.setFontSize(16);
+		doc.setFont("helvetica", "bold");
+		doc.text("SARFRAZ AUTOS", 14, 16);
+
+		doc.setFontSize(11);
+		doc.setFont("helvetica", "normal");
+		doc.text("Day-End Cash Register Report", 14, 22);
+
+		doc.setFontSize(9.5);
+		doc.text(`Branch: ${branchLabel}`, 14, 29);
+		doc.text(`Date: ${reg.registerDate}`, 14, 34);
+		doc.text(`Status: ${reg.session?.status || "Open"}`, pageWidth - 14, 29, { align: "right" });
+		doc.text(
+			`Generated: ${new Date().toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric" })}`,
+			pageWidth - 14,
+			34,
+			{ align: "right" }
+		);
+
+		const actualCounted = reg.session?.actualCountedCash;
+		const diff =
+			actualCounted !== null && actualCounted !== undefined
+				? actualCounted - reg.summary.expectedClosingCash
+				: null;
+
+		const summaryRows: Array<[string, string]> = [
+			["Opening Cash (Morning Galla)", `Rs. ${reg.summary.openingCash.toLocaleString()}`],
+			[`(+) Counter Cash Sales (${reg.cashOrders.length} bills)`, `Rs. ${reg.summary.cashSales.toLocaleString()}`],
+			[`(+) Customer Cash Recoveries (${reg.cashRecoveries.length} receipts)`, `Rs. ${reg.summary.cashRecoveries.toLocaleString()}`],
+			["(+) Manual Cash Deposit", `Rs. ${reg.summary.manualCashIn.toLocaleString()}`],
+			["(-) Vendor Cash Paid", `Rs. ${reg.summary.vendorCashPaid.toLocaleString()}`],
+			["(-) Shop Expenses & Withdrawals", `Rs. ${reg.summary.manualExpensesOut.toLocaleString()}`],
+			["Expected Drawer Cash", `Rs. ${reg.summary.expectedClosingCash.toLocaleString()}`],
+			[
+				"Actual Counted Cash",
+				actualCounted !== null && actualCounted !== undefined
+					? `Rs. ${actualCounted.toLocaleString()}`
+					: "Not Closed Yet",
+			],
+		];
+
+		if (diff !== null) {
+			summaryRows.push([
+				"Difference (Over / Short)",
+				`${diff >= 0 ? "+" : ""}Rs. ${diff.toLocaleString()}`,
+			]);
+		}
+		if (reg.session?.notes) {
+			summaryRows.push(["Closing Notes", reg.session.notes]);
+		}
+
+		autoTable(doc, {
+			startY: 40,
+			head: [["Cash Register Summary", "Amount / Value"]],
+			body: summaryRows,
+			theme: "grid",
+			headStyles: { fillColor: [24, 24, 27], textColor: 255, fontSize: 9.5 },
+			styles: { fontSize: 9, cellPadding: 2.5 },
+			columnStyles: {
+				0: { fontStyle: "bold", cellWidth: 115 },
+				1: { halign: "right" },
+			},
+		});
+
+		let nextY = (doc as any).lastAutoTable?.finalY ? (doc as any).lastAutoTable.finalY + 8 : 110;
+
+		if (reg.entries.length > 0) {
+			autoTable(doc, {
+				startY: nextY,
+				head: [["Manual Entries / Expenses", "Type", "By", "Amount"]],
+				body: reg.entries.map((e) => [
+					e.description,
+					e.entryType,
+					e.recordedBy || "-",
+					`${e.entryType === "CASH_IN" ? "+" : "-"}Rs. ${e.amount.toLocaleString()}`,
+				]),
+				theme: "striped",
+				headStyles: { fillColor: [55, 65, 81], textColor: 255, fontSize: 8.5 },
+				styles: { fontSize: 8.5, cellPadding: 2 },
+				columnStyles: { 3: { halign: "right" } },
+			});
+			nextY = (doc as any).lastAutoTable.finalY + 7;
+		}
+
+		if (reg.cashOrders.length > 0) {
+			autoTable(doc, {
+				startY: nextY,
+				head: [["Invoice #", "Customer", "Mode", "Cash Received"]],
+				body: reg.cashOrders.map((o) => [
+					o.invoiceNumber,
+					o.customerName,
+					o.paymentMethod,
+					`Rs. ${o.netCash.toLocaleString()}`,
+				]),
+				theme: "striped",
+				headStyles: { fillColor: [55, 65, 81], textColor: 255, fontSize: 8.5 },
+				styles: { fontSize: 8.5, cellPadding: 2 },
+				columnStyles: { 3: { halign: "right" } },
+			});
+			nextY = (doc as any).lastAutoTable.finalY + 7;
+		}
+
+		if (reg.cashRecoveries.length > 0) {
+			autoTable(doc, {
+				startY: nextY,
+				head: [["Receipt #", "Details", "Collector", "Amount"]],
+				body: reg.cashRecoveries.map((r) => [
+					r.voucherNumber,
+					r.description,
+					r.collectorName || "-",
+					`Rs. ${r.amount.toLocaleString()}`,
+				]),
+				theme: "striped",
+				headStyles: { fillColor: [55, 65, 81], textColor: 255, fontSize: 8.5 },
+				styles: { fontSize: 8.5, cellPadding: 2 },
+				columnStyles: { 3: { halign: "right" } },
+			});
+		}
+
+		const safeBranch = branchLabel.replace(/[^a-zA-Z0-9_-]+/g, "-");
+		doc.save(`Day-End-Cash-Register-${safeBranch}-${reg.registerDate}.pdf`);
+	};
+
+	const handleDownloadCurrentPdf = async () => {
+		if (!data) return;
+		setDownloadingPdfKey("current");
+		try {
+			const branchName =
+				data.branches.find((b) => b.id === branchId)?.name || branchId;
+			await generateCashRegisterPdf(data, branchName);
+		} catch (err: any) {
+			setNotice({ type: "error", text: err?.message || "Failed to generate PDF" });
+		} finally {
+			setDownloadingPdfKey(null);
+		}
+	};
+
+	const handleDownloadHistoryPdf = async (
+		sessionBranchId: string,
+		sessionBranchName: string,
+		sessionDate: string,
+		sessionId: string
+	) => {
+		setDownloadingPdfKey(sessionId);
+		try {
+			const res = await fetch(
+				`/api/cash-register?branchId=${encodeURIComponent(sessionBranchId)}&date=${encodeURIComponent(sessionDate)}`
+			);
+			const json = await res.json();
+			if (!res.ok || !json.success) {
+				throw new Error(json.error || "Failed to load day record");
+			}
+			await generateCashRegisterPdf(json.data, sessionBranchName);
+		} catch (err: any) {
+			setNotice({ type: "error", text: err?.message || "Failed to download PDF" });
+		} finally {
+			setDownloadingPdfKey(null);
+		}
+	};
 	const summary = data?.summary || {
 		openingCash: 0,
 		cashSales: 0,
@@ -248,6 +418,22 @@ export function CashRegisterView() {
 					>
 						<RefreshCw className="size-3.5" />
 						Sync
+					</Button>
+
+					<Button
+						type="button"
+						variant="outline"
+						size="sm"
+						disabled={!data || downloadingPdfKey === "current"}
+						onClick={handleDownloadCurrentPdf}
+						className="h-8 text-xs gap-1.5 cursor-pointer print:hidden"
+					>
+						{downloadingPdfKey === "current" ? (
+							<Loader2 className="size-3.5 animate-spin" />
+						) : (
+							<FileDown className="size-3.5 text-primary" />
+						)}
+						Download PDF
 					</Button>
 
 					<Button
@@ -579,12 +765,13 @@ export function CashRegisterView() {
 										<th className="py-2.5 px-3 text-right">Expected</th>
 										<th className="py-2.5 px-3 text-right">Actual Counted</th>
 										<th className="py-2.5 px-3 text-center">Status</th>
+										<th className="py-2.5 px-3 text-right">PDF</th>
 									</tr>
 								</thead>
 								<tbody className="divide-y">
 									{(data?.recentSessions || []).length === 0 ? (
 										<tr>
-											<td colSpan={6} className="py-8 text-center text-muted-foreground">
+											<td colSpan={7} className="py-8 text-center text-muted-foreground">
 												No cash register sessions saved yet. Set Opening Cash above to start.
 											</td>
 										</tr>
@@ -606,6 +793,31 @@ export function CashRegisterView() {
 													<Badge variant={s.status === "Closed" ? "secondary" : "outline"} className="text-[10px]">
 														{s.status}
 													</Badge>
+												</td>
+												<td className="py-2.5 px-3 text-right">
+													<Button
+														type="button"
+														variant="outline"
+														size="xs"
+														disabled={downloadingPdfKey === s.id}
+														onClick={() =>
+															handleDownloadHistoryPdf(
+																s.branchId,
+																s.branchName,
+																s.registerDate,
+																s.id
+															)
+														}
+														className="h-7 px-2.5 text-[11px] gap-1 cursor-pointer"
+														title={`Download PDF for ${s.registerDate}`}
+													>
+														{downloadingPdfKey === s.id ? (
+															<Loader2 className="size-3 animate-spin" />
+														) : (
+															<FileDown className="size-3 text-primary" />
+														)}
+														PDF
+													</Button>
 												</td>
 											</tr>
 										))
