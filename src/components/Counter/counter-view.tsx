@@ -446,6 +446,19 @@ export function CounterView() {
 		return branchObj ? branchObj.stock : Math.floor((product.totalStock || 0) / 3);
 	};
 
+	// Keep cart item branchStock synced when switching active branch or refreshing catalog
+	useEffect(() => {
+		if (cart.length === 0 || searchResults.length === 0) return;
+		setCart((prev) =>
+			prev.map((item) => {
+				const prod = searchResults.find((p) => p.id === item.productId);
+				if (!prod) return item;
+				const nextStock = getBranchStock(prod);
+				return nextStock === item.branchStock ? item : { ...item, branchStock: nextStock };
+			})
+		);
+	}, [activeBranchId, searchResults]);
+
 	// Add item to cart
 	const handleAddCatalogItem = (product: ProductItem) => {
 		// Zero-Quantity check: Cannot add more items if any existing cart item has 0 or empty quantity
@@ -1678,9 +1691,13 @@ export function CounterView() {
 									) : (
 										cart.map((item, index) => {
 											const lineTotal = item.rate * item.quantity;
-											const isLowBranchStock =
-												item.branchStock > 0 && item.quantity > item.branchStock;
 											const schemeInfo = calculateItemScheme(item);
+											const matchedProduct = searchResults.find((p) => p.id === item.productId);
+											const liveBranchStock = matchedProduct
+												? getBranchStock(matchedProduct)
+												: item.branchStock;
+											const totalOut = item.quantity + (schemeInfo.freeUnits || 0);
+											const remainingStock = liveBranchStock - totalOut;
 
 											return (
 												<tr key={item.id} className="hover:bg-muted/30 transition-colors">
@@ -1708,8 +1725,8 @@ export function CounterView() {
 																	{item.name}
 																</div>
 
-																{/* Below Heading Line 1: Bike Model Dropdown */}
-																<div className="flex items-center gap-1.5 mt-1">
+																{/* Below Heading Line 1: Bike Model Dropdown + Live Branch Stock */}
+																<div className="flex items-center gap-1.5 mt-1 flex-wrap">
 																	<select
 																		value={item.bikeModel}
 																		onChange={(e) => updateItemModel(item.id, e.target.value)}
@@ -1722,16 +1739,22 @@ export function CounterView() {
 																		))}
 																	</select>
 
-																	{isLowBranchStock && (
-																		<Badge
-																			variant="destructive"
-																			className="text-[9px] py-0 px-1 font-normal flex items-center gap-0.5 shrink-0"
-																			title={`Branch has ${item.branchStock} in stock`}
-																		>
-																			<AlertTriangle className="size-2.5" />
-																			Low ({item.branchStock})
-																		</Badge>
-																	)}
+																	<Badge
+																		variant="outline"
+																		className={`text-[9.5px] py-0 px-1.5 font-mono font-semibold flex items-center gap-1 shrink-0 ${
+																			remainingStock < 0
+																				? "border-rose-500/40 bg-rose-500/10 text-rose-700 dark:text-rose-300"
+																				: remainingStock <= 10
+																				? "border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-300"
+																				: "border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
+																		}`}
+																		title={`${currentBranch.shortName}: ${liveBranchStock} available − ${totalOut} in bill = ${remainingStock} remaining`}
+																	>
+																		{remainingStock < 0 && <AlertTriangle className="size-2.5 shrink-0" />}
+																		<span>
+																			{currentBranch.shortName}: {liveBranchStock} → {remainingStock} left
+																		</span>
+																	</Badge>
 																</div>
 
 																{/* Below Heading Line 2: Scheme, Net & Fixed Rate Badges */}
