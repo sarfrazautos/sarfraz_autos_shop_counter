@@ -19,6 +19,7 @@ import {
 	Gift,
 	Paperclip,
 	ArrowLeft,
+	MessageCircle,
 } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -59,6 +60,16 @@ export function PurchaseEntryForm() {
 	const [isLoadingDeficit, setIsLoadingDeficit] = useState(false);
 	const [error, setError] = useState<string | null>(null);
 	const [successMsg, setSuccessMsg] = useState<string | null>(null);
+	const [savedBillSummary, setSavedBillSummary] = useState<{
+		invoiceNumber: string;
+		vendorName: string;
+		vendorPhone?: string;
+		purchaseDate: string;
+		netTotal: number;
+		paidAmount: number;
+		balanceDue: number;
+		totalUnits: number;
+	} | null>(null);
 
 	// Load Vendors & Products
 	useEffect(() => {
@@ -106,18 +117,20 @@ export function PurchaseEntryForm() {
 	const filteredProducts = allMatchingProducts.slice(0, searchLimit);
 
 	const handleAddProductToCart = (prod: ProductItem) => {
-		const cost = prod.costPrice ? Number(prod.costPrice) : Math.round(prod.price * 0.85);
+		const catalogCost = prod.costPrice ? Number(prod.costPrice) : Math.round(prod.price * 0.85);
 		const newItem: PurchaseItem = {
 			productId: prod.id,
 			productName: prod.name,
 			sku: prod.sku,
 			bikeModel: prod.bikeModel,
-			purchaseRate: cost,
-			quantity: 10,
-			freeQuantity: 1, // Default 10+1
+			listPrice: catalogCost,
+			discountPercent: 0,
+			catalogCost,
+			purchaseRate: catalogCost,
+			quantity: 1,
+			freeQuantity: 0,
 			isNetScheme: false,
-			schemeNote: "10+1 Free Scheme",
-			lineTotal: cost * 10,
+			lineTotal: catalogCost,
 		};
 		setItems((prev) => [newItem, ...prev]);
 		setProductSearch("");
@@ -127,9 +140,19 @@ export function PurchaseEntryForm() {
 		setItems((prev) => {
 			const updated = [...prev];
 			const current = { ...updated[index], [field]: val };
-			if (field === "purchaseRate" || field === "quantity") {
-				current.lineTotal = current.purchaseRate * current.quantity;
+
+			if (field === "listPrice" || field === "discountPercent") {
+				const lp = Number(current.listPrice ?? current.purchaseRate ?? 0);
+				const dp = Math.max(0, Math.min(100, Number(current.discountPercent ?? 0)));
+				current.purchaseRate = Number((lp * (1 - dp / 100)).toFixed(2));
+			} else if (field === "purchaseRate") {
+				// Direct net rate edit keeps listPrice if higher, or updates it if none
+				if (!current.listPrice) {
+					current.listPrice = Number(val) || 0;
+				}
 			}
+
+			current.lineTotal = Number((current.purchaseRate * current.quantity).toFixed(2));
 			updated[index] = current;
 			return updated;
 		});
@@ -278,10 +301,17 @@ export function PurchaseEntryForm() {
 			const okMsg = `Purchase bill #${data.purchase.invoiceNumber} recorded successfully! Stock added to inventory.`;
 			setSuccessMsg(okMsg);
 			toast.success(okMsg);
+			setSavedBillSummary({
+				invoiceNumber: data.purchase.invoiceNumber,
+				vendorName: vendor?.name || "Vendor",
+				vendorPhone: vendor?.phone,
+				purchaseDate: purchaseDate || new Date().toISOString().split("T")[0],
+				netTotal: totalBillPKR,
+				paidAmount: paidAmount || 0,
+				balanceDue: Math.max(0, totalBillPKR - (paidAmount || 0)),
+				totalUnits: totalDelivered,
+			});
 			setItems([]);
-			setTimeout(() => {
-				router.push("/dashboard/purchases");
-			}, 1200);
 		} catch (err: any) {
 			setError(err.message || "Failed to submit purchase");
 		} finally {
@@ -322,7 +352,7 @@ export function PurchaseEntryForm() {
 						}`}
 					>
 						<FileSpreadsheet className="size-3.5 text-emerald-600" />
-						Upload Excel Bill
+						Upload PDF / Excel Bill
 					</button>
 					<button
 						type="button"
@@ -339,14 +369,13 @@ export function PurchaseEntryForm() {
 				</div>
 			</div>
 
-			{/* TAB 1: EXCEL BILL UPLOAD */}
+			{/* TAB 1: PDF / EXCEL BILL UPLOAD */}
 			{activeTab === "excel" && (
 				<ExcelPurchaseImport
 					vendors={vendors}
+					productsList={productsList}
 					onSuccess={() => {
-						setTimeout(() => {
-							router.push("/dashboard/purchases");
-						}, 1200);
+						router.push("/dashboard/purchases");
 					}}
 				/>
 			)}
@@ -361,9 +390,46 @@ export function PurchaseEntryForm() {
 						</div>
 					)}
 					{successMsg && (
-						<div className="p-3.5 rounded-xl border border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 text-xs flex items-center gap-2">
-							<CheckCircle2 className="size-4 shrink-0 text-emerald-600" />
-							<span>{successMsg}</span>
+						<div className="p-3.5 rounded-xl border border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+							<div className="flex items-center gap-2">
+								<CheckCircle2 className="size-4 shrink-0 text-emerald-600" />
+								<span>{successMsg}</span>
+							</div>
+							{savedBillSummary && (
+								<div className="flex items-center gap-2 shrink-0">
+									<Button
+										type="button"
+										size="xs"
+										variant="outline"
+										onClick={() => {
+											const rawPhone = (savedBillSummary.vendorPhone || "").replace(/[^0-9]/g, "");
+											const waPhone = rawPhone.startsWith("0") ? `92${rawPhone.slice(1)}` : rawPhone;
+											const msg =
+												`Assalam-o-Alaikum ${savedBillSummary.vendorName},\n` +
+												`We have recorded Purchase Bill #${savedBillSummary.invoiceNumber} (${savedBillSummary.purchaseDate}).\n` +
+												`• Total Units: ${savedBillSummary.totalUnits}\n` +
+												`• Net Bill Amount: Rs. ${savedBillSummary.netTotal.toLocaleString()}\n` +
+												`• Paid: Rs. ${savedBillSummary.paidAmount.toLocaleString()}\n` +
+												`• Balance Payable: Rs. ${savedBillSummary.balanceDue.toLocaleString()}\n\n` +
+												`Thank you — Sarfraz Autos`;
+											window.open(`https://wa.me/${waPhone}?text=${encodeURIComponent(msg)}`, "_blank");
+										}}
+										className="h-7 text-[11px] font-bold gap-1.5 border-emerald-500/40 bg-emerald-600 text-white hover:bg-emerald-700 cursor-pointer"
+									>
+										<MessageCircle className="size-3.5" />
+										Send WhatsApp to Vendor
+									</Button>
+									<Button
+										type="button"
+										size="xs"
+										variant="outline"
+										onClick={() => router.push("/dashboard/purchases")}
+										className="h-7 text-[11px] font-semibold cursor-pointer"
+									>
+										View Purchases
+									</Button>
+								</div>
+							)}
 						</div>
 					)}
 
@@ -568,10 +634,12 @@ export function PurchaseEntryForm() {
 									<thead className="bg-muted/40 text-muted-foreground font-semibold border-b">
 										<tr>
 											<th className="py-2 px-3 w-8">#</th>
-											<th className="py-2 px-3 min-w-[220px]">Product & Past Price</th>
-											<th className="py-2 px-3 w-32 text-right">Cost Rate</th>
-											<th className="py-2 px-3 w-32 text-center">Billed Qty</th>
-											<th className="py-2 px-3 w-28 text-center">Free Bonus</th>
+											<th className="py-2 px-3 min-w-[200px]">Product & Past Price</th>
+											<th className="py-2 px-3 w-28 text-right">List Price</th>
+											<th className="py-2 px-3 w-20 text-center">Disc %</th>
+											<th className="py-2 px-3 w-28 text-right">Net Cost</th>
+											<th className="py-2 px-3 w-28 text-center">Billed Qty</th>
+											<th className="py-2 px-3 w-24 text-center">Free Bonus</th>
 											<th className="py-2 px-3 w-24 text-center">Net Scheme</th>
 											<th className="py-2 px-3 w-28 text-right">Total (PKR)</th>
 											<th className="py-2 px-2 w-8 text-center"></th>
@@ -583,21 +651,62 @@ export function PurchaseEntryForm() {
 												<td className="py-2.5 px-3 font-mono text-muted-foreground text-center">
 													{idx + 1}
 												</td>
-												{/* Product Name & Last Purchase Reminder (Client Voice Request) */}
+												{/* Product Name & Last Purchase Reminder */}
 												<td className="py-2.5 px-3">
 													<div className="font-semibold text-foreground text-xs">
 														{it.productName}
 													</div>
-													<div className="flex items-center gap-2 mt-0.5">
+													<div className="flex items-center gap-2 mt-0.5 flex-wrap">
 														<span className="text-[10px] font-mono text-muted-foreground">
 															{it.sku} • {it.bikeModel}
 														</span>
+														{it.catalogCost !== undefined && it.catalogCost > 0 && (
+															<span className="text-[10px] font-mono text-muted-foreground bg-muted px-1.5 py-0.2 rounded">
+																Catalog Cost: Rs. {it.catalogCost}
+															</span>
+														)}
 														{it.productId && (
 															<LastPurchaseBadge productId={it.productId} />
 														)}
 													</div>
 												</td>
-												{/* Rate Input */}
+												{/* List Price Input */}
+												<td className="py-2.5 px-3 text-right">
+													<Input
+														type="text"
+														inputMode="decimal"
+														placeholder="0"
+														value={(it.listPrice ?? it.purchaseRate) > 0 ? String(it.listPrice ?? it.purchaseRate) : ""}
+														onChange={(e) => {
+															const cleaned = e.target.value.replace(/[^0-9.]/g, "");
+															handleUpdateItem(
+																idx,
+																"listPrice",
+																cleaned === "" ? 0 : parseFloat(cleaned) || 0
+															);
+														}}
+														className="h-8 w-24 ml-auto text-xs font-mono text-right"
+													/>
+												</td>
+												{/* Per-item Discount % */}
+												<td className="py-2.5 px-3 text-center">
+													<Input
+														type="text"
+														inputMode="decimal"
+														placeholder="0"
+														value={(it.discountPercent ?? 0) > 0 ? String(it.discountPercent) : ""}
+														onChange={(e) => {
+															const cleaned = e.target.value.replace(/[^0-9.]/g, "");
+															handleUpdateItem(
+																idx,
+																"discountPercent",
+																cleaned === "" ? 0 : parseFloat(cleaned) || 0
+															);
+														}}
+														className="h-8 w-16 mx-auto text-xs font-mono text-center"
+													/>
+												</td>
+												{/* Net Cost Rate Input */}
 												<td className="py-2.5 px-3 text-right">
 													<Input
 														type="text"
@@ -612,7 +721,7 @@ export function PurchaseEntryForm() {
 																cleaned === "" ? 0 : parseFloat(cleaned) || 0
 															);
 														}}
-														className="h-8 w-28 ml-auto text-xs font-mono font-bold text-right"
+														className="h-8 w-24 ml-auto text-xs font-mono font-bold text-right"
 													/>
 												</td>
 												{/* Quantity */}

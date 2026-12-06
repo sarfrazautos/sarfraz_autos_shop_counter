@@ -1,36 +1,83 @@
 "use client";
 
-import React, { useState, useRef } from "react";
+import React, { useState, useRef, useEffect } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Badge } from "@/components/ui/badge";
 import {
 	FileSpreadsheet,
-	UploadCloud,
 	CheckCircle2,
 	AlertCircle,
 	Trash2,
-	Plus,
 	Zap,
-	Gift,
 	Loader2,
 	Building2,
 	Store,
 	FileText,
+	MessageCircle,
+	Calendar,
 } from "lucide-react";
 import * as XLSX from "xlsx";
+import { toast } from "sonner";
 import type { ExcelImportRow } from "./types";
 import type { VendorProfile } from "@/components/Vendors/types";
+import type { ProductItem } from "@/components/Products/types";
 import { BRANCHES, type BranchId } from "@/components/Counter/types";
+import { parseExcelMatrix, type ParsedBillResult } from "@/lib/purchases/bill-parser";
 
 interface ExcelPurchaseImportProps {
 	vendors: VendorProfile[];
+	productsList?: ProductItem[];
 	onSuccess: () => void;
 }
 
-export function ExcelPurchaseImport({ vendors, onSuccess }: ExcelPurchaseImportProps) {
+function matchCatalogProduct(
+	item: { productName: string; sku?: string; bikeModel?: string },
+	catalog: ProductItem[]
+): ProductItem | undefined {
+	if (!catalog || catalog.length === 0) return undefined;
+	const skuClean = (item.sku || "").trim().toLowerCase();
+	const nameClean = (item.productName || "").trim().toLowerCase();
+
+	if (skuClean) {
+		const bySku = catalog.find((p) => p.sku.toLowerCase() === skuClean);
+		if (bySku) return bySku;
+	}
+	if (nameClean) {
+		const exactName = catalog.find((p) => p.name.toLowerCase() === nameClean);
+		if (exactName) return exactName;
+
+		const partial = catalog.find(
+			(p) => p.name.toLowerCase().includes(nameClean) || nameClean.includes(p.name.toLowerCase())
+		);
+		if (partial) return partial;
+
+		// Token overlap match (helpful when PDF strips spaces or appends model)
+		const tokens = nameClean.split(/\s+/).filter((t) => t.length >= 3);
+		if (tokens.length > 0) {
+			let bestMatch: ProductItem | undefined;
+			let bestScore = 0;
+			for (const p of catalog) {
+				const pLower = `${p.name} ${p.bikeModel}`.toLowerCase();
+				const score = tokens.filter((t) => pLower.includes(t)).length;
+				if (score > bestScore && score >= Math.max(1, Math.floor(tokens.length * 0.6))) {
+					bestScore = score;
+					bestMatch = p;
+				}
+			}
+			return bestMatch;
+		}
+	}
+	return undefined;
+}
+
+export function ExcelPurchaseImport({
+	vendors,
+	productsList: propProducts,
+	onSuccess,
+}: ExcelPurchaseImportProps) {
 	const fileInputRef = useRef<HTMLInputElement | null>(null);
 
+	const [catalogProducts, setCatalogProducts] = useState<ProductItem[]>(propProducts || []);
 	const [isDragging, setIsDragging] = useState(false);
 	const [fileName, setFileName] = useState<string | null>(null);
 	const [rows, setRows] = useState<ExcelImportRow[]>([]);
@@ -38,77 +85,135 @@ export function ExcelPurchaseImport({ vendors, onSuccess }: ExcelPurchaseImportP
 	const [isSubmitting, setIsSubmitting] = useState(false);
 	const [errorMessage, setErrorMessage] = useState<string | null>(null);
 	const [successNotice, setSuccessNotice] = useState<string | null>(null);
+	const [savedSummary, setSavedSummary] = useState<{
+		invoiceNumber: string;
+		vendorName: string;
+		vendorPhone?: string;
+		purchaseDate: string;
+		netTotal: number;
+		paidAmount: number;
+		balanceDue: number;
+		totalUnits: number;
+	} | null>(null);
 
 	// Purchase metadata
 	const [selectedVendorId, setSelectedVendorId] = useState<string>(vendors[0]?.id || "");
 	const [invoiceNumber, setInvoiceNumber] = useState<string>("");
+	const [purchaseDate, setPurchaseDate] = useState<string>("");
 	const [targetBranchId, setTargetBranchId] = useState<BranchId>("main");
 	const [paidAmount, setPaidAmount] = useState<number>(0);
+	const [discountMode, setDiscountMode] = useState<"percent" | "fixed">("percent");
+	const [discountInput, setDiscountInput] = useState<string>("0");
 	const [remarks, setRemarks] = useState<string>("");
 
-	// Parse Excel File
+	useEffect(() => {
+		const todayPkt = new Date(Date.now() + 5 * 60 * 60 * 1000).toISOString().split("T")[0];
+		setPurchaseDate(todayPkt);
+	}, []);
+
+	useEffect(() => {
+		if (propProducts && propProducts.length > 0) {
+			setCatalogProducts(propProducts);
+			return;
+		}
+		fetch("/api/products?all=true")
+			.then((r) => r.json())
+			.then((d) => {
+				const list = d.data || d.products;
+				if (Array.isArray(list)) setCatalogProducts(list);
+			})
+			.catch((err) => console.error("Failed to fetch catalog products:", err));
+	}, [propProducts]);
+
+	useEffect(() => {
+		if (!selectedVendorId && vendors.length > 0) {
+			setSelectedVendorId(vendors[0].id);
+		}
+	}, [vendors, selectedVendorId]);
+
+	const applyParsedResult = (parsed: ParsedBillResult, uploadedName: string) => {
+		if (!parsed.items || parsed.items.length === 0) {
+			setErrorMessage(
+				"No line items could be detected in this file. Please ensure it has Product, Qty, and Rate columns."
+			);
+			return;
+		}
+
+		if (parsed.invoiceNumber) setInvoiceNumber(parsed.invoiceNumber);
+		if (parsed.purchaseDate) setPurchaseDate(parsed.purchaseDate);
+		if (parsed.remarks) setRemarks(parsed.remarks);
+
+		if (parsed.discountPercent && parsed.discountPercent > 0) {
+			setDiscountMode("percent");
+			setDiscountInput(String(parsed.discountPercent));
+		} else if (parsed.discountAmount && parsed.discountAmount > 0) {
+			setDiscountMode("fixed");
+			setDiscountInput(String(parsed.discountAmount));
+		} else {
+			setDiscountInput("0");
+		}
+
+		const mapped: ExcelImportRow[] = parsed.items.map((item, idx) => {
+			const matched = matchCatalogProduct(item, catalogProducts);
+			return {
+				id: `row-${idx}-${Date.now()}`,
+				productId: matched?.id,
+				productName: matched?.name || item.productName,
+				sku: matched?.sku || item.sku || `SKU-${idx + 101}`,
+				bikeModel: matched?.bikeModel || item.bikeModel || "Universal",
+				listPrice: item.listPrice,
+				discountPercent: item.discountPercent || 0,
+				purchaseRate: item.purchaseRate,
+				quantity: item.quantity,
+				freeQuantity: item.freeQuantity,
+				isNetScheme: false,
+				schemeNote: item.freeQuantity > 0 ? `+${item.freeQuantity} Free` : undefined,
+				lineTotal: item.lineTotal,
+				needsReview: item.needsReview || !matched,
+			};
+		});
+
+		setRows(mapped);
+		toast.success(`Parsed ${mapped.length} items from ${uploadedName}`);
+	};
+
 	const handleFile = async (file: File) => {
 		if (!file) return;
 		setIsParsing(true);
 		setErrorMessage(null);
 		setSuccessNotice(null);
+		setSavedSummary(null);
 		setFileName(file.name);
 
 		try {
-			const data = await file.arrayBuffer();
-			const workbook = XLSX.read(data, { type: "array" });
-			const sheetName = workbook.SheetNames[0];
-			const worksheet = workbook.Sheets[sheetName];
-			const jsonData = XLSX.utils.sheet_to_json<Record<string, any>>(worksheet, { defval: "" });
-
-			if (jsonData.length === 0) {
-				setErrorMessage("Excel sheet is empty. Please upload a file containing items.");
-				setIsParsing(false);
-				return;
+			if (file.name.toLowerCase().endsWith(".pdf") || file.type === "application/pdf") {
+				const formData = new FormData();
+				formData.append("file", file);
+				const res = await fetch("/api/purchases/parse-pdf", {
+					method: "POST",
+					body: formData,
+				});
+				const data = await res.json();
+				if (!res.ok || !data.parsed) {
+					throw new Error(data.error || "Failed to parse PDF bill");
+				}
+				applyParsedResult(data.parsed, file.name);
+			} else {
+				const data = await file.arrayBuffer();
+				const workbook = XLSX.read(data, { type: "array" });
+				const sheetName = workbook.SheetNames[0];
+				const worksheet = workbook.Sheets[sheetName];
+				const matrix = XLSX.utils.sheet_to_json<unknown[]>(worksheet, { header: 1, defval: "" });
+				const parsed = parseExcelMatrix(matrix);
+				applyParsedResult(parsed, file.name);
 			}
-
-			// Map columns flexibly
-			const parsedRows: ExcelImportRow[] = jsonData.map((row, idx) => {
-				// Search for column keys case-insensitively
-				const findVal = (keys: string[]) => {
-					for (const k of Object.keys(row)) {
-						const lowerK = k.toLowerCase().trim();
-						if (keys.some((target) => lowerK.includes(target))) {
-							return row[k];
-						}
-					}
-					return "";
-				};
-
-				const name =
-					findVal(["product", "name", "item", "description", "part"]) || `Item #${idx + 1}`;
-				const sku = findVal(["sku", "code", "part no", "number"]) || `SKU-${idx + 101}`;
-				const bikeModel = findVal(["model", "bike", "vehicle"]) || "Honda CD70";
-				const rawRate = findVal(["rate", "price", "cost", "unit price"]);
-				const rate = parseFloat(rawRate) || 100;
-				const rawQty = findVal(["qty", "quantity", "units", "count"]);
-				const qty = parseInt(rawQty, 10) || 10;
-				const rawFree = findVal(["free", "bonus", "scheme"]);
-				const freeQty = parseInt(rawFree, 10) || 0;
-
-				return {
-					id: `row-${idx}-${Date.now()}`,
-					productName: String(name).trim(),
-					sku: String(sku).trim(),
-					bikeModel: String(bikeModel).trim(),
-					purchaseRate: rate,
-					quantity: Math.max(1, qty),
-					freeQuantity: Math.max(0, freeQty),
-					isNetScheme: false,
-					schemeNote: freeQty > 0 ? `+${freeQty} Free` : undefined,
-					lineTotal: rate * Math.max(1, qty),
-				};
-			});
-
-			setRows(parsedRows);
 		} catch (err: any) {
-			console.error("Error reading Excel file:", err);
-			setErrorMessage("Failed to read Excel file. Please ensure it is a valid .xlsx or .csv file.");
+			console.error("Error reading purchase file:", err);
+			const msg =
+				err?.message ||
+				"Failed to read file. Please ensure it is a valid .pdf, .xlsx, .xls, or .csv file.";
+			setErrorMessage(msg);
+			toast.error(msg);
 		} finally {
 			setIsParsing(false);
 		}
@@ -117,40 +222,60 @@ export function ExcelPurchaseImport({ vendors, onSuccess }: ExcelPurchaseImportP
 	const handleRowChange = (id: string, field: keyof ExcelImportRow, value: any) => {
 		setRows((prev) =>
 			prev.map((r) => {
-				if (r.id === id) {
-					const updated = { ...r, [field]: value };
-					if (field === "purchaseRate" || field === "quantity") {
-						updated.lineTotal = updated.purchaseRate * updated.quantity;
-					}
-					return updated;
+				if (r.id !== id) return r;
+				const updated = { ...r, [field]: value };
+
+				if (field === "listPrice" || field === "discountPercent") {
+					const lp = Number(updated.listPrice ?? updated.purchaseRate ?? 0);
+					const dp = Math.max(0, Math.min(100, Number(updated.discountPercent ?? 0)));
+					updated.purchaseRate = Number((lp * (1 - dp / 100)).toFixed(2));
 				}
-				return r;
+
+				updated.lineTotal = Number((updated.purchaseRate * updated.quantity).toFixed(2));
+				updated.needsReview = updated.quantity <= 0 || updated.purchaseRate < 0 || !updated.productId;
+				return updated;
 			})
+		);
+	};
+
+	const handleAssignCatalogProduct = (rowId: string, productId: string) => {
+		const matched = catalogProducts.find((p) => p.id === productId);
+		if (!matched) return;
+		setRows((prev) =>
+			prev.map((r) =>
+				r.id === rowId
+					? {
+							...r,
+							productId: matched.id,
+							productName: matched.name,
+							sku: matched.sku,
+							bikeModel: matched.bikeModel,
+							needsReview: r.quantity <= 0 || r.purchaseRate < 0,
+						}
+					: r
+			)
 		);
 	};
 
 	const toggleNetScheme = (id: string) => {
 		setRows((prev) =>
 			prev.map((r) => {
-				if (r.id === id) {
-					const nextNet = !r.isNetScheme;
-					// Formula Rate * 10 / 11 if turning on
-					const buyQty = r.quantity || 10;
-					const freeQty = r.freeQuantity || 1;
-					let newRate = r.purchaseRate;
-					if (nextNet) {
-						newRate = Math.round((r.purchaseRate * buyQty) / (buyQty + freeQty));
-					}
-					return {
-						...r,
-						isNetScheme: nextNet,
-						purchaseRate: newRate,
-						freeQuantity: nextNet ? 0 : freeQty,
-						lineTotal: newRate * r.quantity,
-						schemeNote: nextNet ? "Net Scheme Rate" : freeQty > 0 ? `+${freeQty} Free` : undefined,
-					};
+				if (r.id !== id) return r;
+				const nextNet = !r.isNetScheme;
+				const buyQty = r.quantity || 10;
+				const freeQty = r.freeQuantity || 1;
+				let newRate = r.purchaseRate;
+				if (nextNet) {
+					newRate = Number(((r.purchaseRate * buyQty) / (buyQty + freeQty)).toFixed(2));
 				}
-				return r;
+				return {
+					...r,
+					isNetScheme: nextNet,
+					purchaseRate: newRate,
+					freeQuantity: nextNet ? 0 : freeQty,
+					lineTotal: Number((newRate * r.quantity).toFixed(2)),
+					schemeNote: nextNet ? "Net Scheme Rate" : freeQty > 0 ? `+${freeQty} Free` : undefined,
+				};
 			})
 		);
 	};
@@ -163,22 +288,39 @@ export function ExcelPurchaseImport({ vendors, onSuccess }: ExcelPurchaseImportP
 	const totalBilledQty = rows.reduce((sum, r) => sum + r.quantity, 0);
 	const totalFreeQty = rows.reduce((sum, r) => sum + r.freeQuantity, 0);
 	const totalDeliveredQty = totalBilledQty + totalFreeQty;
-	const totalBillAmount = rows.reduce((sum, r) => sum + r.lineTotal, 0);
+	const grossSubtotal = Number(rows.reduce((sum, r) => sum + r.lineTotal, 0).toFixed(2));
+	const rawDiscountVal = parseFloat(discountInput.replace(/[^0-9.]/g, "")) || 0;
+	const discountValue =
+		discountMode === "percent"
+			? Math.min(grossSubtotal, Number(((grossSubtotal * Math.max(0, rawDiscountVal)) / 100).toFixed(2)))
+			: Math.min(grossSubtotal, Math.max(0, rawDiscountVal));
+	const totalBillAmount = Math.max(0, Number((grossSubtotal - discountValue).toFixed(2)));
 
-	// Submit Import to Database
 	const handleImportToDatabase = async () => {
 		if (rows.length === 0) {
-			setErrorMessage("No items to import. Please upload an Excel file first.");
+			const msg = "No items to import. Please upload a PDF or Excel file first.";
+			setErrorMessage(msg);
+			toast.error(msg);
 			return;
 		}
 		if (!selectedVendorId) {
-			setErrorMessage("Please select a vendor / supplier.");
+			const msg = "Please select a vendor / supplier.";
+			setErrorMessage(msg);
+			toast.error(msg);
+			return;
+		}
+		const emptyQtyRow = rows.find((r) => !r.quantity || r.quantity <= 0);
+		if (emptyQtyRow) {
+			const msg = `Billed Qty is empty for "${emptyQtyRow.productName}". Please enter a quantity greater than 0.`;
+			setErrorMessage(msg);
+			toast.error(msg);
 			return;
 		}
 
 		setIsSubmitting(true);
 		setErrorMessage(null);
 		const vendor = vendors.find((v) => v.id === selectedVendorId);
+		const finalInv = invoiceNumber || `BILL-${Date.now().toString().slice(-5)}`;
 
 		try {
 			const res = await fetch("/api/purchases", {
@@ -187,14 +329,21 @@ export function ExcelPurchaseImport({ vendors, onSuccess }: ExcelPurchaseImportP
 				body: JSON.stringify({
 					vendorId: selectedVendorId,
 					vendorName: vendor?.name || "Vendor Supplier",
-					invoiceNumber: invoiceNumber || `BILL-${Date.now().toString().slice(-5)}`,
+					invoiceNumber: finalInv,
+					purchaseDate: purchaseDate || undefined,
 					branchId: targetBranchId,
 					paidAmount: paidAmount || 0,
-					remarks: remarks || `Imported via Excel: ${fileName || "vendor-bill.xlsx"}`,
+					discountMode,
+					discountInput: rawDiscountVal,
+					discountAmount: discountValue,
+					remarks: remarks || `Imported from ${fileName || "vendor bill"}`,
 					items: rows.map((r) => ({
+						productId: r.productId,
 						productName: r.productName,
 						sku: r.sku,
 						bikeModel: r.bikeModel,
+						listPrice: r.listPrice,
+						discountPercent: r.discountPercent,
 						purchaseRate: r.purchaseRate,
 						quantity: r.quantity,
 						freeQuantity: r.freeQuantity,
@@ -209,14 +358,25 @@ export function ExcelPurchaseImport({ vendors, onSuccess }: ExcelPurchaseImportP
 				throw new Error(data.error || "Failed to import purchase into inventory");
 			}
 
-			setSuccessNotice(
-				`Successfully imported ${rows.length} spare parts (${totalDeliveredQty} pieces) into ${targetBranchId} inventory! Bill recorded under ${vendor?.name}.`
-			);
+			const okMsg = `Imported ${rows.length} spare parts (${totalDeliveredQty} pieces) into ${targetBranchId} inventory!`;
+			setSuccessNotice(okMsg);
+			toast.success(okMsg);
+			setSavedSummary({
+				invoiceNumber: data.purchase?.invoiceNumber || finalInv,
+				vendorName: vendor?.name || "Vendor",
+				vendorPhone: vendor?.phone,
+				purchaseDate: purchaseDate || new Date().toISOString().split("T")[0],
+				netTotal: totalBillAmount,
+				paidAmount: paidAmount || 0,
+				balanceDue: Math.max(0, totalBillAmount - (paidAmount || 0)),
+				totalUnits: totalDeliveredQty,
+			});
 			setRows([]);
 			setFileName(null);
-			onSuccess();
 		} catch (err: any) {
-			setErrorMessage(err.message || "Failed to import Excel purchase bill");
+			const msg = err.message || "Failed to import purchase bill";
+			setErrorMessage(msg);
+			toast.error(msg);
 		} finally {
 			setIsSubmitting(false);
 		}
@@ -248,7 +408,7 @@ export function ExcelPurchaseImport({ vendors, onSuccess }: ExcelPurchaseImportP
 				<input
 					ref={fileInputRef}
 					type="file"
-					accept=".xlsx,.xls,.csv"
+					accept=".pdf,.xlsx,.xls,.csv"
 					className="hidden"
 					onChange={(e) => {
 						if (e.target.files && e.target.files[0]) {
@@ -262,28 +422,26 @@ export function ExcelPurchaseImport({ vendors, onSuccess }: ExcelPurchaseImportP
 						<FileSpreadsheet className="size-7" />
 					</div>
 					<h3 className="font-heading font-bold text-sm text-foreground">
-						{fileName ? fileName : "Upload Vendor Excel / CSV Bill"}
+						{fileName ? fileName : "Upload Vendor PDF or Excel / CSV Bill"}
 					</h3>
 					<p className="text-xs text-muted-foreground">
-						Drag & drop your factory purchase spreadsheet, or{" "}
-						<span className="text-primary font-semibold underline">browse file</span> (.xlsx, .xls,
-						.csv)
+						Drag & drop your supplier PDF or Excel bill, or{" "}
+						<span className="text-primary font-semibold underline">browse file</span> (.pdf, .xlsx,
+						.xls, .csv)
 					</p>
 					<span className="text-[11px] font-mono text-muted-foreground bg-muted px-2 py-0.5 rounded border mt-1">
-						Auto-detects: Item Name, SKU, Rate, Qty & Free Schemes
+						Auto-detects: SO/Bill #, Date, Item, Model, Buy Qty, FOC, Rate & Discount
 					</span>
 				</div>
 			</div>
 
-			{/* Parsing Indicator */}
 			{isParsing && (
 				<div className="p-4 rounded-xl border bg-card flex items-center justify-center gap-2 text-xs text-primary font-semibold">
 					<Loader2 className="size-4 animate-spin" />
-					<span>Parsing Excel rows and detecting columns...</span>
+					<span>Parsing bill rows, dates, and discounts...</span>
 				</div>
 			)}
 
-			{/* Error Alert */}
 			{errorMessage && (
 				<div className="p-3.5 rounded-xl border border-rose-500/30 bg-rose-500/10 text-rose-700 dark:text-rose-300 text-xs flex items-center gap-2">
 					<AlertCircle className="size-4 shrink-0 text-rose-600" />
@@ -291,20 +449,53 @@ export function ExcelPurchaseImport({ vendors, onSuccess }: ExcelPurchaseImportP
 				</div>
 			)}
 
-			{/* Success Notice */}
 			{successNotice && (
-				<div className="p-3.5 rounded-xl border border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 text-xs flex items-center gap-2">
-					<CheckCircle2 className="size-4 shrink-0 text-emerald-600" />
-					<span>{successNotice}</span>
+				<div className="p-3.5 rounded-xl border border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+					<div className="flex items-center gap-2">
+						<CheckCircle2 className="size-4 shrink-0 text-emerald-600" />
+						<span>{successNotice}</span>
+					</div>
+					{savedSummary && (
+						<div className="flex items-center gap-2 shrink-0">
+							<Button
+								type="button"
+								size="xs"
+								onClick={() => {
+									const rawPhone = (savedSummary.vendorPhone || "").replace(/[^0-9]/g, "");
+									const waPhone = rawPhone.startsWith("0") ? `92${rawPhone.slice(1)}` : rawPhone;
+									const msg =
+										`Assalam-o-Alaikum ${savedSummary.vendorName},\n` +
+										`We have recorded Purchase Bill #${savedSummary.invoiceNumber} (${savedSummary.purchaseDate}).\n` +
+										`• Total Units: ${savedSummary.totalUnits}\n` +
+										`• Net Bill Amount: Rs. ${savedSummary.netTotal.toLocaleString()}\n` +
+										`• Paid: Rs. ${savedSummary.paidAmount.toLocaleString()}\n` +
+										`• Balance Payable: Rs. ${savedSummary.balanceDue.toLocaleString()}\n\n` +
+										`Thank you — Sarfraz Autos`;
+									window.open(`https://wa.me/${waPhone}?text=${encodeURIComponent(msg)}`, "_blank");
+								}}
+								className="h-7 text-[11px] font-bold gap-1.5 bg-emerald-600 hover:bg-emerald-700 text-white cursor-pointer"
+							>
+								<MessageCircle className="size-3.5" />
+								Send WhatsApp to Vendor
+							</Button>
+							<Button
+								type="button"
+								size="xs"
+								variant="outline"
+								onClick={onSuccess}
+								className="h-7 text-[11px] font-semibold cursor-pointer"
+							>
+								View Purchases
+							</Button>
+						</div>
+					)}
 				</div>
 			)}
 
-			{/* Parsed Excel Items Table & Header Form */}
 			{rows.length > 0 && (
 				<div className="rounded-2xl border bg-card shadow-xs overflow-hidden space-y-4 p-5 animate-in fade-in">
 					{/* Header Purchase Settings */}
-					<div className="grid grid-cols-1 sm:grid-cols-4 gap-3.5 pb-4 border-b">
-						{/* Vendor Selector */}
+					<div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3.5 pb-4 border-b">
 						<div className="space-y-1.5">
 							<label className="text-xs font-semibold text-foreground flex items-center gap-1.5">
 								<Building2 className="size-3 text-muted-foreground" />
@@ -323,21 +514,32 @@ export function ExcelPurchaseImport({ vendors, onSuccess }: ExcelPurchaseImportP
 							</select>
 						</div>
 
-						{/* Bill Number */}
 						<div className="space-y-1.5">
 							<label className="text-xs font-semibold text-foreground flex items-center gap-1.5">
 								<FileText className="size-3 text-muted-foreground" />
-								Vendor Bill / Invoice #
+								Vendor Bill / SO #
 							</label>
 							<Input
-								placeholder="e.g. CRW-8941"
+								placeholder="e.g. 1697"
 								value={invoiceNumber}
 								onChange={(e) => setInvoiceNumber(e.target.value)}
 								className="h-9 text-xs font-mono"
 							/>
 						</div>
 
-						{/* Target Branch */}
+						<div className="space-y-1.5">
+							<label className="text-xs font-semibold text-foreground flex items-center gap-1.5">
+								<Calendar className="size-3 text-muted-foreground" />
+								Purchase / DC Date
+							</label>
+							<Input
+								type="date"
+								value={purchaseDate}
+								onChange={(e) => setPurchaseDate(e.target.value)}
+								className="h-9 text-xs font-mono font-semibold"
+							/>
+						</div>
+
 						<div className="space-y-1.5">
 							<label className="text-xs font-semibold text-foreground flex items-center gap-1.5">
 								<Store className="size-3 text-muted-foreground" />
@@ -356,16 +558,19 @@ export function ExcelPurchaseImport({ vendors, onSuccess }: ExcelPurchaseImportP
 							</select>
 						</div>
 
-						{/* Paid Amount */}
 						<div className="space-y-1.5">
 							<label className="text-xs font-semibold text-foreground">
 								Cash Paid to Vendor (PKR)
 							</label>
 							<Input
-								type="number"
+								type="text"
+								inputMode="decimal"
 								placeholder="0 (Unpaid on Credit)"
-								value={paidAmount || ""}
-								onChange={(e) => setPaidAmount(parseFloat(e.target.value) || 0)}
+								value={paidAmount > 0 ? String(paidAmount) : ""}
+								onChange={(e) => {
+									const cleaned = e.target.value.replace(/[^0-9.]/g, "");
+									setPaidAmount(cleaned === "" ? 0 : parseFloat(cleaned) || 0);
+								}}
 								className="h-9 text-xs font-mono font-bold"
 							/>
 						</div>
@@ -375,10 +580,10 @@ export function ExcelPurchaseImport({ vendors, onSuccess }: ExcelPurchaseImportP
 					<div>
 						<div className="flex items-center justify-between pb-2">
 							<h4 className="text-xs font-bold text-foreground">
-								Parsed Excel Items ({rows.length} lines)
+								Parsed Bill Items ({rows.length} lines)
 							</h4>
 							<span className="text-[11px] text-muted-foreground">
-								Review or adjust values before applying to inventory
+								Verify catalog match, rates, and quantities before saving
 							</span>
 						</div>
 
@@ -387,11 +592,12 @@ export function ExcelPurchaseImport({ vendors, onSuccess }: ExcelPurchaseImportP
 								<thead className="bg-muted/40 text-muted-foreground font-semibold border-b">
 									<tr>
 										<th className="py-2 px-3 w-8">#</th>
-										<th className="py-2 px-3 min-w-[200px]">Product Name & Model</th>
-										<th className="py-2 px-3 w-28">SKU</th>
-										<th className="py-2 px-3 w-24 text-right">Cost Rate</th>
-										<th className="py-2 px-3 w-20 text-center">Billed Qty</th>
-										<th className="py-2 px-3 w-20 text-center">Free Bonus</th>
+										<th className="py-2 px-3 min-w-[220px]">Product & Catalog Match</th>
+										<th className="py-2 px-3 w-28 text-right">List Rate</th>
+										<th className="py-2 px-3 w-20 text-center">Disc %</th>
+										<th className="py-2 px-3 w-28 text-right">Net Cost</th>
+										<th className="py-2 px-3 w-28 text-center">Buy Qty</th>
+										<th className="py-2 px-3 w-24 text-center">FOC / Free</th>
 										<th className="py-2 px-3 w-24 text-center">Net Scheme</th>
 										<th className="py-2 px-3 w-28 text-right">Total (PKR)</th>
 										<th className="py-2 px-2 w-8 text-center"></th>
@@ -399,11 +605,16 @@ export function ExcelPurchaseImport({ vendors, onSuccess }: ExcelPurchaseImportP
 								</thead>
 								<tbody className="divide-y divide-border">
 									{rows.map((row, index) => (
-										<tr key={row.id} className="hover:bg-muted/20">
+										<tr
+											key={row.id}
+											className={`hover:bg-muted/20 ${
+												!row.productId ? "bg-amber-500/5" : ""
+											}`}
+										>
 											<td className="py-2 px-3 font-mono text-muted-foreground text-center">
 												{index + 1}
 											</td>
-											<td className="py-2 px-3">
+											<td className="py-2 px-3 space-y-1">
 												<Input
 													value={row.productName}
 													onChange={(e) =>
@@ -411,55 +622,112 @@ export function ExcelPurchaseImport({ vendors, onSuccess }: ExcelPurchaseImportP
 													}
 													className="h-7 text-xs font-medium"
 												/>
+												<div className="flex items-center gap-1.5">
+													<span className="text-[10px] font-mono text-muted-foreground">
+														{row.sku} • {row.bikeModel}
+													</span>
+													{!row.productId && (
+														<select
+															value=""
+															onChange={(e) => handleAssignCatalogProduct(row.id, e.target.value)}
+															className="h-6 px-1.5 rounded border border-amber-500/50 bg-amber-500/10 text-[10px] font-semibold text-amber-800 dark:text-amber-300"
+														>
+															<option value="">Link catalog item...</option>
+															{catalogProducts.map((p) => (
+																<option key={p.id} value={p.id}>
+																	{p.name} ({p.sku})
+																</option>
+															))}
+														</select>
+													)}
+												</div>
 											</td>
-											<td className="py-2 px-3">
+											<td className="py-2 px-3 text-right">
 												<Input
-													value={row.sku}
-													onChange={(e) => handleRowChange(row.id, "sku", e.target.value)}
-													className="h-7 text-xs font-mono"
+													type="text"
+													inputMode="decimal"
+													placeholder="0"
+													value={(row.listPrice ?? row.purchaseRate) > 0 ? String(row.listPrice ?? row.purchaseRate) : ""}
+													onChange={(e) => {
+														const cleaned = e.target.value.replace(/[^0-9.]/g, "");
+														handleRowChange(
+															row.id,
+															"listPrice",
+															cleaned === "" ? 0 : parseFloat(cleaned) || 0
+														);
+													}}
+													className="h-8 w-24 ml-auto text-xs font-mono text-right"
+												/>
+											</td>
+											<td className="py-2 px-3 text-center">
+												<Input
+													type="text"
+													inputMode="decimal"
+													placeholder="0"
+													value={(row.discountPercent ?? 0) > 0 ? String(row.discountPercent) : ""}
+													onChange={(e) => {
+														const cleaned = e.target.value.replace(/[^0-9.]/g, "");
+														handleRowChange(
+															row.id,
+															"discountPercent",
+															cleaned === "" ? 0 : parseFloat(cleaned) || 0
+														);
+													}}
+													className="h-8 w-16 mx-auto text-xs font-mono text-center"
 												/>
 											</td>
 											<td className="py-2 px-3 text-right">
 												<Input
-													type="number"
-													value={row.purchaseRate}
-													onChange={(e) =>
+													type="text"
+													inputMode="decimal"
+													placeholder="0"
+													value={row.purchaseRate > 0 ? String(row.purchaseRate) : ""}
+													onChange={(e) => {
+														const cleaned = e.target.value.replace(/[^0-9.]/g, "");
 														handleRowChange(
 															row.id,
 															"purchaseRate",
-															parseFloat(e.target.value) || 0
-														)
-													}
-													className="h-7 text-xs font-mono font-bold text-right"
+															cleaned === "" ? 0 : parseFloat(cleaned) || 0
+														);
+													}}
+													className="h-8 w-24 ml-auto text-xs font-mono font-bold text-right"
 												/>
 											</td>
 											<td className="py-2 px-3 text-center">
 												<Input
-													type="number"
-													value={row.quantity}
-													onChange={(e) =>
+													type="text"
+													inputMode="numeric"
+													placeholder="0"
+													value={row.quantity > 0 ? String(row.quantity) : ""}
+													onChange={(e) => {
+														const cleaned = e.target.value.replace(/[^0-9]/g, "");
 														handleRowChange(
 															row.id,
 															"quantity",
-															parseInt(e.target.value, 10) || 1
-														)
-													}
-													className="h-7 text-xs font-mono text-center"
+															cleaned === "" ? 0 : parseInt(cleaned, 10) || 0
+														);
+													}}
+													className={`h-8 w-24 mx-auto text-xs font-mono text-center font-bold ${
+														row.quantity <= 0 ? "border-rose-500" : ""
+													}`}
 												/>
 											</td>
 											<td className="py-2 px-3 text-center">
 												<Input
-													type="number"
-													value={row.freeQuantity}
-													onChange={(e) =>
+													type="text"
+													inputMode="numeric"
+													placeholder="0"
+													value={row.freeQuantity > 0 ? String(row.freeQuantity) : ""}
+													onChange={(e) => {
+														const cleaned = e.target.value.replace(/[^0-9]/g, "");
 														handleRowChange(
 															row.id,
 															"freeQuantity",
-															parseInt(e.target.value, 10) || 0
-														)
-													}
+															cleaned === "" ? 0 : parseInt(cleaned, 10) || 0
+														);
+													}}
 													disabled={row.isNetScheme}
-													className="h-7 text-xs font-mono text-center disabled:opacity-50"
+													className="h-8 w-20 mx-auto text-xs font-mono text-center disabled:opacity-50"
 												/>
 											</td>
 											<td className="py-2 px-3 text-center">
@@ -510,21 +778,68 @@ export function ExcelPurchaseImport({ vendors, onSuccess }: ExcelPurchaseImportP
 								</strong>
 							</div>
 							<div>
-								<span className="text-muted-foreground block text-[11px]">Free Bonus Delivered:</span>
+								<span className="text-muted-foreground block text-[11px]">Free Bonus (FOC):</span>
 								<strong className="font-mono text-emerald-600 text-sm">
 									+{totalFreeQty} Free
 								</strong>
 							</div>
 							<div>
-								<span className="text-muted-foreground block text-[11px]">
-									Total Stock Inward:
-								</span>
+								<span className="text-muted-foreground block text-[11px]">Total Stock Inward:</span>
 								<strong className="font-mono text-foreground text-sm">
 									{totalDeliveredQty} pieces
 								</strong>
 							</div>
 							<div className="border-l pl-4">
-								<span className="text-muted-foreground block text-[11px]">Total Bill Value:</span>
+								<span className="text-muted-foreground block text-[11px]">Gross Total:</span>
+								<strong className="font-mono text-foreground text-sm">
+									Rs. {grossSubtotal.toLocaleString()}
+								</strong>
+							</div>
+							<div className="border-l pl-4 space-y-1">
+								<div className="flex items-center gap-1.5">
+									<span className="text-muted-foreground text-[11px]">Bill Discount:</span>
+									<div className="inline-flex items-center bg-muted p-0.5 rounded border">
+										<button
+											type="button"
+											onClick={() => setDiscountMode("percent")}
+											className={`px-1.5 py-0.5 text-[10px] font-bold rounded cursor-pointer ${
+												discountMode === "percent"
+													? "bg-primary text-primary-foreground"
+													: "text-muted-foreground"
+											}`}
+										>
+											%
+										</button>
+										<button
+											type="button"
+											onClick={() => setDiscountMode("fixed")}
+											className={`px-1.5 py-0.5 text-[10px] font-bold rounded cursor-pointer ${
+												discountMode === "fixed"
+													? "bg-background text-foreground shadow-2xs"
+													: "text-muted-foreground"
+											}`}
+										>
+											Rs.
+										</button>
+									</div>
+								</div>
+								<div className="flex items-center gap-1.5">
+									<Input
+										type="text"
+										value={discountInput}
+										onChange={(e) => setDiscountInput(e.target.value)}
+										placeholder="0"
+										className="h-7 w-20 text-xs font-mono font-bold text-right bg-background"
+									/>
+									{discountValue > 0 && (
+										<span className="text-[11px] font-mono font-bold text-emerald-600">
+											(-Rs. {discountValue.toLocaleString()})
+										</span>
+									)}
+								</div>
+							</div>
+							<div className="border-l pl-4">
+								<span className="text-muted-foreground block text-[11px]">Net Bill Value:</span>
 								<strong className="font-mono font-black text-rose-600 dark:text-rose-400 text-base">
 									Rs. {totalBillAmount.toLocaleString()}
 								</strong>

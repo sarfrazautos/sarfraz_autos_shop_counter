@@ -140,18 +140,44 @@ export async function POST(req: NextRequest) {
     const purchaseId = `PO-${Math.floor(10000 + Math.random() * 90000)}`;
     const billNumber = invoiceNumber?.trim() || `BILL-${Math.floor(1000 + Math.random() * 9000)}`;
 
+    // Resolve missing productIds from catalog by SKU or name
+    const allCatalogProducts = items.some((it: any) => !it.productId)
+      ? await db.select({ id: products.id, sku: products.sku, name: products.name }).from(products)
+      : [];
+
     let subtotal = 0;
     const cleanItems = items.map((it: any, index: number) => {
       const rate = parseFloat(it.purchaseRate || it.rate || '0');
       const qty = parseInt(it.quantity || '1', 10);
       const freeQty = parseInt(it.freeQuantity || '0', 10);
-      const lineTotal = rate * qty;
+      const lineTotal = Number((rate * qty).toFixed(2));
       subtotal += lineTotal;
+
+      let resolvedProductId = it.productId;
+      if (!resolvedProductId && allCatalogProducts.length > 0) {
+        const skuLower = String(it.sku || '').trim().toLowerCase();
+        const nameLower = String(it.productName || it.name || '').trim().toLowerCase();
+        const matched =
+          allCatalogProducts.find((p) => skuLower && p.sku.toLowerCase() === skuLower) ||
+          allCatalogProducts.find((p) => nameLower && p.name.toLowerCase() === nameLower) ||
+          allCatalogProducts.find(
+            (p) =>
+              nameLower &&
+              (p.name.toLowerCase().includes(nameLower) || nameLower.includes(p.name.toLowerCase()))
+          );
+        resolvedProductId = matched?.id;
+      }
+
+      const discPct = parseFloat(it.discountPercent || '0') || 0;
+      const schemeParts: string[] = [];
+      if (discPct > 0) schemeParts.push(`${discPct}% Disc`);
+      if (freeQty > 0) schemeParts.push(`+${freeQty} Free`);
+      if (it.isNetScheme) schemeParts.push('Net Scheme');
 
       return {
         id: `${purchaseId}-ITM-${index + 1}`,
         purchaseId,
-        productId: it.productId,
+        productId: resolvedProductId,
         productName: it.productName || it.name,
         sku: it.sku || 'SKU-GEN',
         bikeModel: it.bikeModel || 'Universal',
@@ -159,7 +185,7 @@ export async function POST(req: NextRequest) {
         quantity: qty,
         freeQuantity: freeQty,
         isNetScheme: Boolean(it.isNetScheme),
-        schemeNote: it.schemeNote || (freeQty > 0 ? `+${freeQty} Free Bonus` : it.isNetScheme ? 'Net Scheme' : null),
+        schemeNote: it.schemeNote || (schemeParts.length > 0 ? schemeParts.join(' • ') : null),
         lineTotal: lineTotal.toFixed(2),
         totalReceivedQty: qty + freeQty,
       };
@@ -168,13 +194,26 @@ export async function POST(req: NextRequest) {
     const rawDisc = parseFloat(String(discountInput || discountAmount || '0')) || 0;
     const computedDiscount =
       discountMode === 'percent'
-        ? Math.min(subtotal, Math.round((subtotal * Math.max(0, rawDisc)) / 100))
+        ? Math.min(subtotal, Number(((subtotal * Math.max(0, rawDisc)) / 100).toFixed(2)))
         : Math.min(subtotal, Math.max(0, parseFloat(String(discountAmount || rawDisc)) || 0));
-    const netTotal = Math.max(0, subtotal - computedDiscount);
+    const netTotal = Math.max(0, Number((subtotal - computedDiscount).toFixed(2)));
 
     const paid = parseFloat(paidAmount || '0') || 0;
     const balanceDue = Math.max(0, netTotal - paid);
     const paymentStatus = balanceDue <= 0 ? 'Paid' : paid > 0 ? 'Partial' : 'Unpaid';
+
+    const unmatchedItems = cleanItems.filter((it) => !it.productId);
+    if (unmatchedItems.length > 0) {
+      return NextResponse.json(
+        {
+          error: `Unmatched catalog product(s): ${unmatchedItems
+            .slice(0, 5)
+            .map((i) => i.productName)
+            .join(', ')}. Please link each item to a catalog product before saving.`,
+        },
+        { status: 400 }
+      );
+    }
 
     // 1. Insert Purchase
     const [newPurchase] = await db

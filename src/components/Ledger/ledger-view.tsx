@@ -33,7 +33,9 @@ import {
 	Edit2,
 	Receipt,
 	AlertTriangle,
+	Building2,
 } from "lucide-react";
+import { VendorLedgerView } from "@/components/Vendors/vendor-ledger-view";
 import { InvoiceSheet } from "@/components/Orders/invoice-sheet";
 import type { OrderRecord } from "@/components/Orders/types";
 import { CustomerFormDialog } from "@/components/Customers/customer-form-dialog";
@@ -78,6 +80,7 @@ const EMPTY_ACCOUNT: CustomerLedgerAccount = {
 export function LedgerView() {
 	const queryClient = useQueryClient();
 
+	const [ledgerMode, setLedgerMode] = useState<"customer" | "vendor">("customer");
 	const [selectedCustomerId, setSelectedCustomerId] = useState<string>("");
 	const [selectedSalesman, setSelectedSalesman] = useState<string>("all");
 	const [customerSearchTerm, setCustomerSearchTerm] = useState<string>("");
@@ -318,9 +321,38 @@ export function LedgerView() {
 
 	// Success toast/flash
 	const [notice, setNotice] = useState<string | null>(null);
+	const [lastRecovery, setLastRecovery] = useState<{
+		customerName: string;
+		phone: string;
+		amount: number;
+		date: string;
+		mode: string;
+		remainingBalance: number;
+	} | null>(null);
 	const showNotice = (msg: string) => {
 		setNotice(msg);
-		setTimeout(() => setNotice(null), 3500);
+		setTimeout(() => setNotice(null), 5000);
+	};
+
+	const sendWhatsAppReceipt = (r: {
+		customerName: string;
+		phone?: string;
+		amount: number;
+		date: string;
+		mode: string;
+		remainingBalance: number;
+	}) => {
+		const rawPhone = (r.phone || "").replace(/[^0-9]/g, "");
+		const waPhone = rawPhone.startsWith("0") ? `92${rawPhone.slice(1)}` : rawPhone;
+		const msg =
+			`Assalam-o-Alaikum ${r.customerName},\n` +
+			`Payment Received Confirmation — Sarfraz Autos:\n` +
+			`• Amount Received: Rs. ${r.amount.toLocaleString()}\n` +
+			`• Date: ${r.date}\n` +
+			`• Mode: ${r.mode}\n` +
+			`• Remaining Balance: Rs. ${r.remainingBalance.toLocaleString()}\n\n` +
+			`JazakAllah!`;
+		window.open(`https://wa.me/${waPhone}?text=${encodeURIComponent(msg)}`, "_blank");
 	};
 
 	// Filtered transactions
@@ -375,6 +407,15 @@ export function LedgerView() {
 			transactionDate: recoveryDate || undefined,
 		});
 
+		const remainingAfter = Math.max(0, currentAccount.currentBalance - recoveryAmount);
+		setLastRecovery({
+			customerName: currentAccount.name,
+			phone: currentAccount.phone,
+			amount: recoveryAmount,
+			date: recoveryDate || new Date().toISOString().split("T")[0],
+			mode: recoveryMode,
+			remainingBalance: remainingAfter,
+		});
 		setIsRecoveryOpen(false);
 		setRecoveryNotes("");
 		showNotice(`Recorded Rs. ${recoveryAmount.toLocaleString()} payment from ${currentAccount.name}`);
@@ -611,11 +652,59 @@ export function LedgerView() {
 		<div className="flex flex-col gap-6 w-full max-w-[1600px] mx-auto pb-16">
 			{/* NOTICE FLASH */}
 			{notice && (
-				<div className="rounded-xl border border-emerald-500/40 bg-emerald-500/10 text-emerald-800 dark:text-emerald-300 px-4 py-2.5 text-xs font-semibold flex items-center gap-2 shadow-xs animate-in fade-in">
-					<CheckCircle2 className="size-4 text-emerald-600" />
-					<span>{notice}</span>
+				<div className="rounded-xl border border-emerald-500/40 bg-emerald-500/10 text-emerald-800 dark:text-emerald-300 px-4 py-2.5 text-xs font-semibold flex flex-col sm:flex-row sm:items-center justify-between gap-2 shadow-xs animate-in fade-in">
+					<div className="flex items-center gap-2">
+						<CheckCircle2 className="size-4 text-emerald-600 shrink-0" />
+						<span>{notice}</span>
+					</div>
+					{lastRecovery && (
+						<Button
+							type="button"
+							size="xs"
+							onClick={() => sendWhatsAppReceipt(lastRecovery)}
+							className="h-7 text-[11px] font-bold gap-1.5 bg-emerald-600 hover:bg-emerald-700 text-white cursor-pointer shrink-0"
+						>
+							<MessageCircle className="size-3.5" />
+							Send WhatsApp Receipt
+						</Button>
+					)}
 				</div>
 			)}
+
+			{/* LEDGER MODE SWITCHER (CUSTOMER VS VENDOR) */}
+			<div className="flex items-center justify-between gap-3 flex-wrap">
+				<div className="inline-flex items-center p-1 bg-muted rounded-xl border">
+					<button
+						type="button"
+						onClick={() => setLedgerMode("customer")}
+						className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
+							ledgerMode === "customer"
+								? "bg-background text-foreground shadow-2xs"
+								: "text-muted-foreground hover:text-foreground"
+						}`}
+					>
+						<Users className="size-3.5 text-primary" />
+						Customer Ledger
+					</button>
+					<button
+						type="button"
+						onClick={() => setLedgerMode("vendor")}
+						className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
+							ledgerMode === "vendor"
+								? "bg-background text-foreground shadow-2xs"
+								: "text-muted-foreground hover:text-foreground"
+						}`}
+					>
+						<Building2 className="size-3.5 text-emerald-600" />
+						Vendor Ledger
+					</button>
+				</div>
+			</div>
+
+			{ledgerMode === "vendor" ? (
+				<VendorLedgerView />
+			) : (
+				<>
 
 			{/* HEADER & SELECTOR BAR */}
 			<div className="rounded-2xl border bg-card p-4 sm:p-5 shadow-xs flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
@@ -1185,6 +1274,26 @@ export function LedgerView() {
 																<span>Bill</span>
 															</button>
 														)}
+														{tx.credit > 0 && tx.type !== "Opening Balance" && (
+															<button
+																type="button"
+																onClick={() =>
+																	sendWhatsAppReceipt({
+																		customerName: currentAccount.name,
+																		phone: currentAccount.phone,
+																		amount: tx.credit,
+																		date: tx.date,
+																		mode: tx.type,
+																		remainingBalance: tx.balance,
+																	})
+																}
+																className="inline-flex items-center gap-1 px-1.5 py-0.5 text-[10px] font-semibold rounded-md bg-emerald-500/10 text-emerald-700 border border-emerald-500/30 hover:bg-emerald-500/20 cursor-pointer shadow-2xs"
+																title="Send WhatsApp receiving confirmation"
+															>
+																<MessageCircle className="size-2.5" />
+																<span>WA</span>
+															</button>
+														)}
 														{tx.proofUrl && (
 															<button
 																type="button"
@@ -1552,6 +1661,8 @@ export function LedgerView() {
 					setInvoiceOrder(null);
 				}}
 			/>
+				</>
+			)}
 		</div>
 	);
 }

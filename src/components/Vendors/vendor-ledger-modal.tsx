@@ -12,9 +12,13 @@ import {
 	Loader2,
 	Building2,
 	Receipt,
-	Calendar,
+	Download,
+	MessageCircle,
 } from "lucide-react";
+import { toast } from "sonner";
 import type { VendorProfile, VendorTransaction } from "./types";
+import type { PurchaseRecord } from "@/components/Purchases/types";
+import { PurchaseBillSheet } from "@/components/Purchases/purchase-bill-sheet";
 
 interface VendorLedgerModalProps {
 	vendor: VendorProfile | null;
@@ -35,6 +39,78 @@ export function VendorLedgerModal({ vendor, isOpen, onClose }: VendorLedgerModal
 	const [refNumber, setRefNumber] = useState<string>("");
 	const [description, setDescription] = useState<string>("");
 	const [currentBalance, setCurrentBalance] = useState<number>(vendor?.currentBalance || 0);
+	const [activeBill, setActiveBill] = useState<PurchaseRecord | null>(null);
+	const [loadingBillTxId, setLoadingBillTxId] = useState<string | null>(null);
+
+	const handleViewBill = async (tx: VendorTransaction) => {
+		if (!tx.purchaseId) return;
+		setLoadingBillTxId(tx.id);
+		try {
+			const res = await fetch(`/api/purchases/${encodeURIComponent(tx.purchaseId)}`);
+			const json = await res.json();
+			if (!res.ok || !json.success || !json.data) {
+				toast.error(json.error || "Purchase bill not found.");
+				return;
+			}
+			setActiveBill(json.data);
+		} catch {
+			toast.error("Failed to load purchase bill.");
+		} finally {
+			setLoadingBillTxId(null);
+		}
+	};
+
+	const handleDownloadPdf = async () => {
+		if (!vendor) return;
+		const { jsPDF } = await import("jspdf");
+		const autoTable = (await import("jspdf-autotable")).default;
+		const doc = new jsPDF({ orientation: "portrait", unit: "mm", format: "a4" });
+		doc.setFontSize(14);
+		doc.setFont("helvetica", "bold");
+		doc.text("SARFRAZ AUTOS - VENDOR KHATA STATEMENT", 14, 16);
+		doc.setFontSize(10);
+		doc.setFont("helvetica", "normal");
+		doc.text(`Vendor: ${vendor.name}  |  Phone: ${vendor.phone || "--"}  |  City: ${vendor.city || "--"}`, 14, 24);
+		doc.text(`Current Payable: Rs. ${currentBalance.toLocaleString()}`, 14, 30);
+		autoTable(doc, {
+			startY: 36,
+			head: [["Date", "Type", "Description", "Bill (+)", "Paid (-)", "Balance"]],
+			body: transactions.map((tx) => {
+				const isBill = tx.transactionType === "BILL";
+				const dateStr = new Date(tx.transactionDate).toLocaleDateString("en-GB", {
+					day: "2-digit",
+					month: "short",
+					year: "numeric",
+				});
+				return [
+					dateStr,
+					isBill ? "PURCHASE BILL" : "PAYMENT",
+					tx.description,
+					isBill ? `Rs. ${tx.amount.toLocaleString()}` : "-",
+					!isBill ? `Rs. ${tx.amount.toLocaleString()}` : "-",
+					`Rs. ${tx.balanceAfter.toLocaleString()}`,
+				];
+			}),
+			styles: { fontSize: 8, cellPadding: 2.5 },
+			headStyles: { fillColor: [30, 41, 59] },
+		});
+		doc.save(`Vendor_Ledger_${vendor.name.replace(/[^a-zA-Z0-9_-]/g, "_")}.pdf`);
+	};
+
+	const sendWhatsAppPay = (amount: number, dateStr: string, mode: string, balAfter: number, ref?: string | null) => {
+		if (!vendor) return;
+		const raw = (vendor.phone || "").replace(/[^0-9]/g, "");
+		const waPhone = raw.startsWith("0") ? `92${raw.slice(1)}` : raw;
+		const msg =
+			`Assalam-o-Alaikum ${vendor.name},\n` +
+			`Payment Confirmation from Sarfraz Autos:\n` +
+			`• Paid: Rs. ${amount.toLocaleString()}\n` +
+			`• Date: ${dateStr}\n` +
+			`• Mode: ${mode}${ref ? ` (Ref: ${ref})` : ""}\n` +
+			`• Remaining Payable: Rs. ${balAfter.toLocaleString()}\n\n` +
+			`JazakAllah!`;
+		window.open(`https://wa.me/${waPhone}?text=${encodeURIComponent(msg)}`, "_blank");
+	};
 
 	const fetchLedger = async () => {
 		if (!vendor) return;
@@ -155,15 +231,27 @@ export function VendorLedgerModal({ vendor, isOpen, onClose }: VendorLedgerModal
 						</span>
 					</div>
 
-					<Button
-						type="button"
-						size="sm"
-						onClick={() => setShowPaymentForm(!showPaymentForm)}
-						className="gap-1.5 text-xs font-bold cursor-pointer"
-					>
-						<CreditCard className="size-3.5" />
-						{showPaymentForm ? "Cancel Payment" : "+ Record Payment to Vendor"}
-					</Button>
+					<div className="flex items-center gap-2 flex-wrap">
+						<Button
+							type="button"
+							size="sm"
+							variant="outline"
+							onClick={handleDownloadPdf}
+							className="gap-1.5 text-xs font-semibold cursor-pointer"
+						>
+							<Download className="size-3.5" />
+							PDF
+						</Button>
+						<Button
+							type="button"
+							size="sm"
+							onClick={() => setShowPaymentForm(!showPaymentForm)}
+							className="gap-1.5 text-xs font-bold cursor-pointer"
+						>
+							<CreditCard className="size-3.5" />
+							{showPaymentForm ? "Cancel Payment" : "+ Record Payment to Vendor"}
+						</Button>
+					</div>
 				</div>
 
 				{/* Optional Payment Form */}
@@ -273,19 +361,21 @@ export function VendorLedgerModal({ vendor, isOpen, onClose }: VendorLedgerModal
 										<th className="py-2 px-3">Description</th>
 										<th className="py-2 px-3 text-right">Amount (PKR)</th>
 										<th className="py-2 px-3 text-right">Balance After</th>
+										<th className="py-2 px-3 text-right">Actions</th>
 									</tr>
 								</thead>
 								<tbody className="divide-y divide-border">
 									{transactions.map((tx) => {
 										const isBill = tx.transactionType === "BILL";
+										const dateStr = new Date(tx.transactionDate).toLocaleDateString("en-GB", {
+											day: "2-digit",
+											month: "short",
+											year: "numeric",
+										});
 										return (
 											<tr key={tx.id} className="hover:bg-muted/20">
 												<td className="py-2 px-3 font-mono text-[11px] whitespace-nowrap text-muted-foreground">
-													{new Date(tx.transactionDate).toLocaleDateString("en-GB", {
-														day: "2-digit",
-														month: "short",
-														year: "numeric",
-													})}
+													{dateStr}
 												</td>
 												<td className="py-2 px-3 whitespace-nowrap">
 													<span
@@ -328,6 +418,42 @@ export function VendorLedgerModal({ vendor, isOpen, onClose }: VendorLedgerModal
 												<td className="py-2 px-3 text-right font-mono font-bold whitespace-nowrap text-foreground">
 													Rs. {tx.balanceAfter.toLocaleString()}
 												</td>
+												<td className="py-2 px-3 text-right whitespace-nowrap">
+													{isBill && tx.purchaseId ? (
+														<button
+															type="button"
+															disabled={loadingBillTxId === tx.id}
+															onClick={() => handleViewBill(tx)}
+															className="inline-flex items-center gap-1 px-1.5 py-0.5 text-[10px] font-semibold rounded border bg-primary/10 text-primary border-primary/30 hover:bg-primary/20 cursor-pointer"
+														>
+															{loadingBillTxId === tx.id ? (
+																<Loader2 className="size-2.5 animate-spin" />
+															) : (
+																<Receipt className="size-2.5" />
+															)}
+															Bill
+														</button>
+													) : !isBill ? (
+														<button
+															type="button"
+															onClick={() =>
+																sendWhatsAppPay(
+																	tx.amount,
+																	dateStr,
+																	tx.paymentMode,
+																	tx.balanceAfter,
+																	tx.referenceNumber
+																)
+															}
+															className="inline-flex items-center gap-1 px-1.5 py-0.5 text-[10px] font-semibold rounded border bg-emerald-500/10 text-emerald-700 border-emerald-500/30 hover:bg-emerald-500/20 cursor-pointer"
+														>
+															<MessageCircle className="size-2.5" />
+															WA
+														</button>
+													) : (
+														"—"
+													)}
+												</td>
 											</tr>
 										);
 									})}
@@ -353,6 +479,7 @@ export function VendorLedgerModal({ vendor, isOpen, onClose }: VendorLedgerModal
 					</Button>
 				</div>
 			</div>
+			<PurchaseBillSheet purchase={activeBill} onClose={() => setActiveBill(null)} />
 		</div>
 	);
 }

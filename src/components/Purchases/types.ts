@@ -4,6 +4,9 @@ export interface PurchaseItem {
 	productName: string;
 	sku: string;
 	bikeModel: string;
+	listPrice?: number;
+	discountPercent?: number;
+	catalogCost?: number;
 	purchaseRate: number;
 	quantity: number;
 	freeQuantity: number;
@@ -52,10 +55,13 @@ export interface ExcelImportRow {
 	productName: string;
 	sku: string;
 	bikeModel: string;
+	listPrice?: number;
+	discountPercent?: number;
 	purchaseRate: number;
 	quantity: number;
 	freeQuantity: number;
 	isNetScheme: boolean;
 	schemeNote?: string;
 	lineTotal: number;
+	needsReview?: boolean;
 }
