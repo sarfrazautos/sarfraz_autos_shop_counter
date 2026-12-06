@@ -84,6 +84,7 @@ export async function addLedgerTransaction(
     paymentMethod?: string;
     bankAccountId?: string;
     proofUrl?: string;
+    transactionDate?: string;
   }
 ): Promise<{ success: boolean; data: any; message?: string }> {
   const res = await fetch(`/api/customers/${encodeURIComponent(customerId)}/ledger`, {

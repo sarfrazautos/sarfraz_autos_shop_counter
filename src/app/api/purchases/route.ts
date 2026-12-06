@@ -9,6 +9,7 @@ import {
   vendorLedgerTransactions,
 } from '@/schema';
 import { sql, and, eq, ilike, desc } from 'drizzle-orm';
+import { parseBackDateInput } from '@/lib/date-utils';
 
 export async function GET(req: NextRequest) {
   try {
@@ -127,7 +128,10 @@ export async function POST(req: NextRequest) {
       discountAmount = 0,
       billAttachmentUrl,
       remarks,
+      purchaseDate,
     } = body;
+
+    const effectivePurchaseDate = parseBackDateInput(purchaseDate);
 
     if (!vendorId || !items || !Array.isArray(items) || items.length === 0) {
       return NextResponse.json({ error: 'Vendor and at least 1 item are required' }, { status: 400 });
@@ -190,7 +194,7 @@ export async function POST(req: NextRequest) {
         paymentStatus,
         billAttachmentUrl: billAttachmentUrl || null,
         remarks: remarks?.trim() || null,
-        purchaseDate: new Date(),
+        purchaseDate: effectivePurchaseDate,
       })
       .returning();
 
@@ -270,6 +274,7 @@ export async function POST(req: NextRequest) {
         referenceNumber: billNumber,
         proofAttachmentUrl: billAttachmentUrl || null,
         description: `Purchase Bill #${billNumber} (${cleanItems.length} items received in ${branchId})${discNote}`,
+        transactionDate: effectivePurchaseDate,
       });
 
       // If paid amount > 0, insert payment transaction
@@ -285,6 +290,7 @@ export async function POST(req: NextRequest) {
           referenceNumber: `PAY-${billNumber}`,
           proofAttachmentUrl: null,
           description: `Advance / Immediate Payment against Bill #${billNumber}`,
+          transactionDate: effectivePurchaseDate,
         });
       }
 

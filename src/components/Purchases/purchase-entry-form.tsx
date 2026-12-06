@@ -43,6 +43,7 @@ export function PurchaseEntryForm() {
 	// Manual Entry State
 	const [selectedVendorId, setSelectedVendorId] = useState<string>("");
 	const [billNumber, setBillNumber] = useState<string>("");
+	const [purchaseDate, setPurchaseDate] = useState<string>("");
 	const [branchId, setBranchId] = useState<BranchId>("main");
 	const [paidAmount, setPaidAmount] = useState<number>(0);
 	const [discountMode, setDiscountMode] = useState<"percent" | "fixed">("percent");
@@ -60,6 +61,8 @@ export function PurchaseEntryForm() {
 
 	// Load Vendors & Products
 	useEffect(() => {
+		const todayPkt = new Date(Date.now() + 5 * 60 * 60 * 1000).toISOString().split("T")[0];
+		setPurchaseDate(todayPkt);
 		const loadData = async () => {
 			setIsLoadingMeta(true);
 			try {
@@ -236,6 +239,7 @@ export function PurchaseEntryForm() {
 					vendorId: selectedVendorId,
 					vendorName: vendor?.name || "Vendor",
 					invoiceNumber: billNumber || `BILL-${Date.now().toString().slice(-5)}`,
+					purchaseDate: purchaseDate || undefined,
 					branchId,
 					paidAmount: paidAmount || 0,
 					discountMode,
@@ -347,7 +351,7 @@ export function PurchaseEntryForm() {
 						<h3 className="font-heading font-bold text-sm text-foreground">
 							Vendor & Invoice Information
 						</h3>
-						<div className="grid grid-cols-1 sm:grid-cols-4 gap-3.5">
+						<div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3.5">
 							{/* Supplier */}
 							<div className="space-y-1.5">
 								<label className="text-xs font-semibold text-foreground flex items-center gap-1.5">
@@ -378,6 +382,20 @@ export function PurchaseEntryForm() {
 									value={billNumber}
 									onChange={(e) => setBillNumber(e.target.value)}
 									className="h-9 text-xs font-mono"
+								/>
+							</div>
+
+							{/* Purchase / DC Date */}
+							<div className="space-y-1.5">
+								<label htmlFor="purchase-dc-date" className="text-xs font-semibold text-foreground block">
+									Purchase / DC Date
+								</label>
+								<Input
+									id="purchase-dc-date"
+									type="date"
+									value={purchaseDate}
+									onChange={(e) => setPurchaseDate(e.target.value)}
+									className="h-9 text-xs font-mono font-semibold"
 								/>
 							</div>
 

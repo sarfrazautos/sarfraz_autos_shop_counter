@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { db } from '@/db';
 import { vendors, vendorLedgerTransactions } from '@/schema';
 import { eq, desc } from 'drizzle-orm';
+import { parseBackDateInput } from '@/lib/date-utils';
 
 export async function GET(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   try {
@@ -51,7 +52,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
   try {
     const { id } = await params;
     const body = await req.json();
-    const { amount, transactionType, paymentMode, referenceNumber, description, proofAttachmentUrl } = body;
+    const { amount, transactionType, paymentMode, referenceNumber, description, proofAttachmentUrl, transactionDate } = body;
 
     const payAmount = parseFloat(amount || '0');
     if (!payAmount || payAmount <= 0) {
@@ -72,6 +73,8 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
 
     const txId = `VTX-${Date.now()}-${Math.floor(100 + Math.random() * 900)}`;
 
+    const effectiveTxDate = parseBackDateInput(transactionDate);
+
     const [newTx] = await db
       .insert(vendorLedgerTransactions)
       .values({
@@ -84,6 +87,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
         referenceNumber: referenceNumber?.trim() || null,
         proofAttachmentUrl: proofAttachmentUrl || null,
         description: description?.trim() || `Payment made to vendor via ${paymentMode || 'Cash'}`,
+        transactionDate: effectiveTxDate,
       })
       .returning();
 

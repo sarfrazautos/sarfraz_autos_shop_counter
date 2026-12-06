@@ -270,10 +270,13 @@ export function CounterView() {
 
 	// Branch selection with localStorage persistence
 	const [activeBranchId, setActiveBranchId] = useState<BranchId>("main");
+	const [orderDate, setOrderDate] = useState<string>("");
 	const [isHydrated, setIsHydrated] = useState(false);
 
 	// Load stored branch from localStorage on mount
 	useEffect(() => {
+		const todayPkt = new Date(Date.now() + 5 * 60 * 60 * 1000).toISOString().split("T")[0];
+		setOrderDate(todayPkt);
 		try {
 			const saved = localStorage.getItem(LOCAL_STORAGE_BRANCH_KEY);
 			if (saved && (saved === "main" || saved === "branch-2" || saved === "branch-3")) {
@@ -1140,6 +1143,7 @@ export function CounterView() {
 				customerPhone: customer.phone || "0300-0000000",
 				customerCity: customer.city || "Karachi",
 				branchId: activeBranchId,
+				orderDate: orderDate || undefined,
 				orderType: customer.type.includes("Wholesale") ? "Wholesale" : "Retail",
 				paymentMethod:
 					registerPaymentMode === "online"
@@ -1260,8 +1264,20 @@ export function CounterView() {
 					</div>
 				</div>
 
-				{/* Center: Branch Details snippet */}
-				<div className="hidden lg:flex items-center gap-6 text-xs text-muted-foreground border-x px-6">
+				{/* Center: Branch Details & Order Date */}
+				<div className="hidden lg:flex items-center gap-5 text-xs text-muted-foreground border-x px-5">
+					<div>
+						<span className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground block">
+							Order / DC Date
+						</span>
+						<Input
+							type="date"
+							value={orderDate}
+							onChange={(e) => setOrderDate(e.target.value)}
+							className="h-8 w-36 text-xs font-mono font-semibold mt-0.5 bg-background text-foreground"
+							title="Order / Delivery Challan Date (back-date allowed)"
+						/>
+					</div>
 					<div>
 						<span className="block text-[10px] uppercase font-semibold text-muted-foreground/80">
 							Branch Location

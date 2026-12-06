@@ -1,7 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { db } from '@/db';
 import { customers, customerLedgerTransactions } from '@/schema';
-import { sql, and, eq, desc } from 'drizzle-orm';
+import { sql, and, asc, eq, desc } from 'drizzle-orm';
+import { parseBackDateInput } from '@/lib/date-utils';
 
 export async function GET(
   req: NextRequest,
@@ -125,6 +126,7 @@ export async function POST(
       collectorName = 'Counter Cashier',
       paymentMethod = 'Cash',
       proofUrl = null,
+      transactionDate,
     } = body;
 
     const parsedAmount = Math.abs(parseFloat(amount) || 0);
@@ -170,6 +172,7 @@ export async function POST(
 
     const voucherNumber = `VCH-${Date.now().toString().slice(-6)}-${Math.floor(100 + Math.random() * 900)}`;
     const txId = `CLT-${Date.now()}`;
+    const effectiveTxDate = parseBackDateInput(transactionDate);
 
     await db.insert(customerLedgerTransactions).values({
       id: txId,
@@ -182,15 +185,38 @@ export async function POST(
       runningBalance: newBalance.toFixed(2),
       collectorName,
       proofUrl: proofUrl || null,
-      transactionDate: new Date(),
+      transactionDate: effectiveTxDate,
     });
 
+    // Recalculate chronological runningBalance if back-dated so ledger order stays accurate
+    if (transactionDate) {
+      const allTxs = await db.query.customerLedgerTransactions.findMany({
+        where: eq(customerLedgerTransactions.customerId, customerId),
+        orderBy: [asc(customerLedgerTransactions.transactionDate), asc(customerLedgerTransactions.id)],
+      });
+      let running = 0;
+      for (const tx of allTxs) {
+        running = running + Number(tx.debitAmount || 0) - Number(tx.creditAmount || 0);
+        await db
+          .update(customerLedgerTransactions)
+          .set({ runningBalance: running.toFixed(2) })
+          .where(eq(customerLedgerTransactions.id, tx.id));
+      }
+      newBalance = running;
+    }
+
     // Update customer current balance & last payment date
+    const nextLastPayDate = isCredit
+      ? !customer.lastPaymentDate || effectiveTxDate > customer.lastPaymentDate
+        ? effectiveTxDate
+        : customer.lastPaymentDate
+      : customer.lastPaymentDate;
+
     await db
       .update(customers)
       .set({
         currentBalance: newBalance.toFixed(2),
-        lastPaymentDate: isCredit ? new Date() : customer.lastPaymentDate,
+        lastPaymentDate: nextLastPayDate,
       })
       .where(eq(customers.id, customerId));
 

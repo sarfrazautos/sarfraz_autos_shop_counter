@@ -13,6 +13,7 @@ import {
   courierLedgerTransactions,
 } from '@/schema';
 import { sql, and, eq, ilike, desc, inArray } from 'drizzle-orm';
+import { parseBackDateInput } from '@/lib/date-utils';
 
 export async function GET(req: NextRequest) {
   try {
@@ -271,7 +272,10 @@ export async function POST(req: NextRequest) {
       remarks = '',
       collectorName = 'Counter Cashier',
       createdByUserId = 'admin@sarfrazautos-counter.com',
+      orderDate,
     } = body;
+
+    const effectiveOrderDate = parseBackDateInput(orderDate);
 
     if (!Array.isArray(items) || items.length === 0) {
       return NextResponse.json(
@@ -338,7 +342,7 @@ export async function POST(req: NextRequest) {
       netBalanceAdded: parseFloat(netBalanceAdded).toFixed(2),
       remarks,
       createdByUserId,
-      createdAt: new Date(),
+      createdAt: effectiveOrderDate,
     });
 
     // 2. Insert order items & adjust branch stock
@@ -424,7 +428,7 @@ export async function POST(req: NextRequest) {
         runningBalance: updatedBal.toFixed(2),
         collectorName: collectorName || 'Counter Cashier',
         proofUrl: paymentProofUrl || null,
-        transactionDate: new Date(),
+        transactionDate: effectiveOrderDate,
       });
 
       await db
@@ -460,7 +464,7 @@ export async function POST(req: NextRequest) {
           runningBalance: nextCourierBal.toFixed(2),
           bankAccountName: null,
           description: `COD Invoice #${invoiceNumber} (${customerName}) — ${dedPct}% Tax/Fee Deducted`,
-          transactionDate: new Date(),
+          transactionDate: effectiveOrderDate,
         });
 
         await db

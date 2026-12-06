@@ -247,12 +247,13 @@ export function LedgerView() {
 
 	// Mutation for recording payment recovery
 	const recoveryMutation = useMutation({
-		mutationFn: (payload: { customerId: string; amount: number; type: string; notes?: string; collector?: string }) =>
+		mutationFn: (payload: { customerId: string; amount: number; type: string; notes?: string; collector?: string; transactionDate?: string }) =>
 			addLedgerTransaction(payload.customerId, {
 				transactionType: payload.type,
 				amount: payload.amount,
 				description: payload.notes,
 				collectorName: payload.collector,
+				transactionDate: payload.transactionDate,
 			}),
 		onSuccess: () => {
 			queryClient.invalidateQueries({ queryKey: queryKeys.ledger.all });
@@ -276,6 +277,7 @@ export function LedgerView() {
 	const { data: session } = useSession();
 	const [isRecoveryOpen, setIsRecoveryOpen] = useState(false);
 	const [recoveryAmount, setRecoveryAmount] = useState<number>(10000);
+	const [recoveryDate, setRecoveryDate] = useState<string>("");
 	const [teamStaff, setTeamStaff] = useState<{ id: string; name: string; role: string }[]>([]);
 	const [recoveryCollector, setRecoveryCollector] = useState("");
 	const [isCustomCollector, setIsCustomCollector] = useState(false);
@@ -285,6 +287,8 @@ export function LedgerView() {
 	const [selectedBankId, setSelectedBankId] = useState<string>("");
 
 	useEffect(() => {
+		const todayPkt = new Date(Date.now() + 5 * 60 * 60 * 1000).toISOString().split("T")[0];
+		setRecoveryDate(todayPkt);
 		fetchBankAccounts(true)
 			.then((res) => {
 				if (res.success && Array.isArray(res.data)) {
@@ -368,6 +372,7 @@ export function LedgerView() {
 			type: recoveryMode,
 			notes: `${baseNotes}${bankTag}`,
 			collector: recoveryCollector,
+			transactionDate: recoveryDate || undefined,
 		});
 
 		setIsRecoveryOpen(false);
@@ -1355,17 +1360,31 @@ export function LedgerView() {
 							)}
 						</div>
 
-						<div className="space-y-1">
-							<label className="text-xs font-semibold text-muted-foreground">
-								Amount Received (PKR):
-							</label>
-							<Input
-								type="number"
-								min={1}
-								value={recoveryAmount}
-								onChange={(e) => setRecoveryAmount(Math.max(0, parseInt(e.target.value) || 0))}
-								className="font-mono font-bold text-sm h-9"
-							/>
+						<div className="grid grid-cols-2 gap-3">
+							<div className="space-y-1">
+								<label className="text-xs font-semibold text-muted-foreground">
+									Amount Received (PKR):
+								</label>
+								<Input
+									type="number"
+									min={1}
+									value={recoveryAmount}
+									onChange={(e) => setRecoveryAmount(Math.max(0, parseInt(e.target.value) || 0))}
+									className="font-mono font-bold text-sm h-9"
+								/>
+							</div>
+							<div className="space-y-1">
+								<label htmlFor="ledger-recovery-date" className="text-xs font-semibold text-muted-foreground">
+									Receiving Date:
+								</label>
+								<Input
+									id="ledger-recovery-date"
+									type="date"
+									value={recoveryDate}
+									onChange={(e) => setRecoveryDate(e.target.value)}
+									className="font-mono text-xs font-semibold h-9"
+								/>
+							</div>
 						</div>
 
 						<div className="space-y-1">

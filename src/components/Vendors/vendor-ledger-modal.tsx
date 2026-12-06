@@ -30,6 +30,7 @@ export function VendorLedgerModal({ vendor, isOpen, onClose }: VendorLedgerModal
 
 	// New payment inputs
 	const [payAmount, setPayAmount] = useState<number>(0);
+	const [paymentDate, setPaymentDate] = useState<string>("");
 	const [paymentMode, setPaymentMode] = useState<string>("Cash");
 	const [refNumber, setRefNumber] = useState<string>("");
 	const [description, setDescription] = useState<string>("");
@@ -55,6 +56,8 @@ export function VendorLedgerModal({ vendor, isOpen, onClose }: VendorLedgerModal
 	};
 
 	useEffect(() => {
+		const todayPkt = new Date(Date.now() + 5 * 60 * 60 * 1000).toISOString().split("T")[0];
+		setPaymentDate(todayPkt);
 		if (isOpen && vendor) {
 			setCurrentBalance(vendor.currentBalance || 0);
 			setShowPaymentForm(false);
@@ -79,6 +82,7 @@ export function VendorLedgerModal({ vendor, isOpen, onClose }: VendorLedgerModal
 					paymentMode,
 					referenceNumber: refNumber,
 					description: description || `Payment to ${vendor.name} via ${paymentMode}`,
+					transactionDate: paymentDate || undefined,
 				}),
 			});
 
@@ -172,7 +176,7 @@ export function VendorLedgerModal({ vendor, isOpen, onClose }: VendorLedgerModal
 							<CreditCard className="size-3.5 text-primary" />
 							Record Payment Made to Supplier
 						</h4>
-						<div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+						<div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
 							<div>
 								<label className="text-[11px] font-semibold text-muted-foreground block mb-1">
 									Payment Amount (Rs.) *
@@ -184,6 +188,18 @@ export function VendorLedgerModal({ vendor, isOpen, onClose }: VendorLedgerModal
 									onChange={(e) => setPayAmount(parseFloat(e.target.value) || 0)}
 									className="h-8 text-xs font-mono font-bold"
 									required
+								/>
+							</div>
+							<div>
+								<label htmlFor="vendor-pay-date" className="text-[11px] font-semibold text-muted-foreground block mb-1">
+									Payment Date
+								</label>
+								<Input
+									id="vendor-pay-date"
+									type="date"
+									value={paymentDate}
+									onChange={(e) => setPaymentDate(e.target.value)}
+									className="h-8 text-xs font-mono font-semibold"
 								/>
 							</div>
 							<div>

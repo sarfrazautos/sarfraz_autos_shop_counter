@@ -47,6 +47,7 @@ export function CashReceivingView() {
 	const [selectedCustomer, setSelectedCustomer] = useState<CustomerProfile | null>(null);
 	const [paymentMode, setPaymentMode] = useState<"Cash Recovery" | "Bank Transfer">("Cash Recovery");
 	const [amount, setAmount] = useState<string>("");
+	const [receivingDate, setReceivingDate] = useState<string>("");
 	const [notes, setNotes] = useState<string>("");
 	const [bankAccounts, setBankAccounts] = useState<BankAccountItem[]>([]);
 	const [selectedBankId, setSelectedBankId] = useState<string>("");
@@ -78,6 +79,8 @@ export function CashReceivingView() {
 	};
 
 	useEffect(() => {
+		const todayPkt = new Date(Date.now() + 5 * 60 * 60 * 1000).toISOString().split("T")[0];
+		setReceivingDate(todayPkt);
 		loadReceipts();
 
 		fetchBankAccounts(true)
@@ -211,6 +214,7 @@ export function CashReceivingView() {
 				collectorName: finalCollector,
 				bankAccountId: paymentMode === "Bank Transfer" ? selectedBankId || undefined : undefined,
 				proofUrl: slipUrl || undefined,
+				transactionDate: receivingDate || undefined,
 			});
 
 			const newBal = Number((res as any)?.data?.newBalance ?? Math.max(0, (selectedCustomer.currentBalance || 0) - amtNum));
@@ -231,6 +235,7 @@ export function CashReceivingView() {
 
 			await loadReceipts();
 
+			const slipDateObj = receivingDate ? new Date(`${receivingDate}T12:00:00+05:00`) : new Date();
 			printReceiptSlip({
 				voucherNumber: voucherNo,
 				customerName: selectedCustomer.name,
@@ -240,7 +245,7 @@ export function CashReceivingView() {
 				runningBalance: newBal,
 				collectorName: finalCollector,
 				description: desc,
-				dateStr: new Date().toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric" }),
+				dateStr: slipDateObj.toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric" }),
 			});
 		} catch (err: any) {
 			setNotice({ type: "error", text: err.message || "Failed to record receiving" });
@@ -377,24 +382,41 @@ export function CashReceivingView() {
 
 					{/* Amount */}
 					<div className="space-y-1.5">
-						<div className="flex items-center justify-between">
-							<label className="text-xs font-semibold text-foreground">Amount Received (Rs.) *</label>
-							{selectedCustomer && amtPreview > 0 && (
-								<span className="text-[11px] font-mono text-muted-foreground">
-									New Bal: <strong>Rs. {remainingPreview.toLocaleString()}</strong>
-								</span>
-							)}
+						<div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+							<div className="space-y-1.5">
+								<div className="flex items-center justify-between">
+									<label className="text-xs font-semibold text-foreground">Amount Received (Rs.) *</label>
+									{selectedCustomer && amtPreview > 0 && (
+										<span className="text-[11px] font-mono text-muted-foreground">
+											New Bal: <strong>Rs. {remainingPreview.toLocaleString()}</strong>
+										</span>
+									)}
+								</div>
+								<Input
+									type="number"
+									step="any"
+									min="1"
+									placeholder="e.g. 15000"
+									value={amount}
+									onChange={(e) => setAmount(e.target.value)}
+									className="h-9 font-mono font-bold text-sm"
+									required
+								/>
+							</div>
+
+							<div className="space-y-1.5">
+								<label htmlFor="cash-receiving-date" className="text-xs font-semibold text-foreground block">
+									Receiving Date (Back-Date Allowed)
+								</label>
+								<Input
+									id="cash-receiving-date"
+									type="date"
+									value={receivingDate}
+									onChange={(e) => setReceivingDate(e.target.value)}
+									className="h-9 font-mono text-xs font-semibold"
+								/>
+							</div>
 						</div>
-						<Input
-							type="number"
-							step="any"
-							min="1"
-							placeholder="e.g. 15000"
-							value={amount}
-							onChange={(e) => setAmount(e.target.value)}
-							className="h-9 font-mono font-bold text-sm"
-							required
-						/>
 					</div>
 
 					{/* Collector / Officer */}
