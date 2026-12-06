@@ -1,12 +1,24 @@
+import crypto from 'node:crypto';
+import { requireAdmin } from '@/lib/session';
 import { NextRequest, NextResponse } from 'next/server';
 import { db } from '@/db';
 import { vendors, vendorLedgerTransactions } from '@/schema';
-import { eq, desc } from 'drizzle-orm';
+import { eq, desc, sql } from 'drizzle-orm';
 import { parseBackDateInput } from '@/lib/date-utils';
+import { vendorLedgerPostSchema } from '@/lib/purchases/purchase-validation';
+
+const vendorLedgerIdempotencyCache = new Map<string, { payload: any; expiresAt: number }>();
 
 export async function GET(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   try {
+    const authCheck = await requireAdmin(req);
+    if (authCheck.errorResponse) return authCheck.errorResponse;
+
     const { id } = await params;
+    const { searchParams } = new URL(req.url);
+    const page = Math.max(1, parseInt(searchParams.get('page') || '1', 10) || 1);
+    const limit = Math.min(500, Math.max(1, parseInt(searchParams.get('limit') || '100', 10) || 100));
+    const offset = (page - 1) * limit;
 
     const vendor = await db.query.vendors.findFirst({
       where: eq(vendors.id, id),
@@ -16,11 +28,20 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
       return NextResponse.json({ error: 'Vendor not found' }, { status: 404 });
     }
 
-    const transactions = await db.query.vendorLedgerTransactions.findMany({
-      where: eq(vendorLedgerTransactions.vendorId, id),
-      orderBy: desc(vendorLedgerTransactions.transactionDate),
-      limit: 100,
-    });
+    const [countRows, transactions] = await Promise.all([
+      db
+        .select({ count: sql<number>`count(*)` })
+        .from(vendorLedgerTransactions)
+        .where(eq(vendorLedgerTransactions.vendorId, id)),
+      db.query.vendorLedgerTransactions.findMany({
+        where: eq(vendorLedgerTransactions.vendorId, id),
+        orderBy: desc(vendorLedgerTransactions.transactionDate),
+        limit,
+        offset,
+      }),
+    ]);
+
+    const totalCount = Number(countRows[0]?.count || 0);
 
     return NextResponse.json({
       vendor: {
@@ -41,6 +62,12 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
         transactionDate: t.transactionDate,
         createdAt: t.createdAt,
       })),
+      pagination: {
+        page,
+        limit,
+        totalCount,
+        totalPages: Math.max(1, Math.ceil(totalCount / limit)),
+      },
     });
   } catch (error: any) {
     console.error('Error fetching vendor ledger:', error);
@@ -50,14 +77,37 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
 
 export async function POST(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   try {
+    const authCheck = await requireAdmin(req);
+    if (authCheck.errorResponse) return authCheck.errorResponse;
+
+    const idempotencyKey = req.headers.get('idempotency-key')?.trim();
+    if (idempotencyKey) {
+      const cached = vendorLedgerIdempotencyCache.get(idempotencyKey);
+      if (cached && cached.expiresAt > Date.now()) {
+        return NextResponse.json(cached.payload);
+      }
+    }
+
     const { id } = await params;
     const body = await req.json();
-    const { amount, transactionType, paymentMode, referenceNumber, description, proofAttachmentUrl, transactionDate } = body;
-
-    const payAmount = parseFloat(amount || '0');
-    if (!payAmount || payAmount <= 0) {
-      return NextResponse.json({ error: 'Valid amount is required' }, { status: 400 });
+    const parsed = vendorLedgerPostSchema.safeParse(body);
+    if (!parsed.success) {
+      const firstIssue = parsed.error.issues[0];
+      return NextResponse.json(
+        { error: firstIssue?.message || 'Invalid vendor ledger payload', issues: parsed.error.issues },
+        { status: 400 }
+      );
     }
+
+    const {
+      amount,
+      transactionType,
+      paymentMode,
+      referenceNumber,
+      description,
+      proofAttachmentUrl,
+      transactionDate,
+    } = parsed.data;
 
     const vendor = await db.query.vendors.findFirst({
       where: eq(vendors.id, id),
@@ -67,46 +117,74 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
       return NextResponse.json({ error: 'Vendor not found' }, { status: 404 });
     }
 
+    const cleanAmount = Number(amount.toFixed(2));
     const currentBal = parseFloat(vendor.currentBalance || '0');
-    // If PAYMENT to vendor, balance decreases. If BILL/DEBIT, balance increases.
-    const newBal = transactionType === 'PAYMENT' ? currentBal - payAmount : currentBal + payAmount;
+    const isReduction = transactionType === 'PAYMENT' || transactionType === 'CREDIT_NOTE';
 
-    const txId = `VTX-${Date.now()}-${Math.floor(100 + Math.random() * 900)}`;
+    if (isReduction && cleanAmount > currentBal) {
+      return NextResponse.json(
+        {
+          error: `Amount (Rs. ${cleanAmount.toLocaleString()}) exceeds current vendor payable balance (Rs. ${currentBal.toLocaleString()}).`,
+        },
+        { status: 400 }
+      );
+    }
 
+    const delta = isReduction ? -cleanAmount : cleanAmount;
+    const txId = `VTX-${crypto.randomUUID().slice(0, 12)}`;
     const effectiveTxDate = parseBackDateInput(transactionDate);
+    const defaultDesc = isReduction
+      ? `Payment made to vendor via ${paymentMode}`
+      : `Debit adjustment (${transactionType})`;
+    const finalDescription = `${description?.trim() || defaultDesc} [by ${authCheck.user.email}]`;
 
-    const [newTx] = await db
-      .insert(vendorLedgerTransactions)
-      .values({
-        id: txId,
-        vendorId: id,
-        transactionType: transactionType || 'PAYMENT',
-        amount: payAmount.toFixed(2),
-        balanceAfter: newBal.toFixed(2),
-        paymentMode: paymentMode || 'Cash',
-        referenceNumber: referenceNumber?.trim() || null,
-        proofAttachmentUrl: proofAttachmentUrl || null,
-        description: description?.trim() || `Payment made to vendor via ${paymentMode || 'Cash'}`,
-        transactionDate: effectiveTxDate,
-      })
-      .returning();
+    // Atomic batch: update vendor balance first, then insert ledger row reading post-update balance
+    const batchResults = await db.batch([
+      db
+        .update(vendors)
+        .set({
+          currentBalance: sql`${vendors.currentBalance} + ${delta.toFixed(2)}::numeric`,
+        })
+        .where(eq(vendors.id, id))
+        .returning({ currentBalance: vendors.currentBalance }),
+      db
+        .insert(vendorLedgerTransactions)
+        .values({
+          id: txId,
+          vendorId: id,
+          transactionType,
+          amount: cleanAmount.toFixed(2),
+          balanceAfter: sql`(SELECT current_balance FROM vendors WHERE id = ${id})`,
+          paymentMode,
+          referenceNumber: referenceNumber?.trim() || null,
+          proofAttachmentUrl: proofAttachmentUrl || null,
+          description: finalDescription,
+          transactionDate: effectiveTxDate,
+        })
+        .returning(),
+    ]);
 
-    await db
-      .update(vendors)
-      .set({
-        currentBalance: newBal.toFixed(2),
-      })
-      .where(eq(vendors.id, id));
+    const updatedBal = parseFloat(batchResults[0]?.[0]?.currentBalance || String(currentBal + delta));
+    const insertedTx = batchResults[1]?.[0];
 
-    return NextResponse.json({
+    const responsePayload = {
       transaction: {
-        ...newTx,
-        amount: parseFloat(newTx.amount),
-        balanceAfter: parseFloat(newTx.balanceAfter),
+        ...insertedTx,
+        amount: parseFloat(insertedTx?.amount || cleanAmount.toFixed(2)),
+        balanceAfter: parseFloat(insertedTx?.balanceAfter || updatedBal.toFixed(2)),
       },
-      updatedBalance: newBal,
+      updatedBalance: updatedBal,
       message: 'Transaction recorded successfully',
-    });
+    };
+
+    if (idempotencyKey) {
+      vendorLedgerIdempotencyCache.set(idempotencyKey, {
+        payload: responsePayload,
+        expiresAt: Date.now() + 10 * 60 * 1000,
+      });
+    }
+
+    return NextResponse.json(responsePayload);
   } catch (error: any) {
     console.error('Error creating vendor ledger transaction:', error);
     return NextResponse.json({ error: error.message || 'Failed to record transaction' }, { status: 500 });

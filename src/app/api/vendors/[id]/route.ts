@@ -1,3 +1,4 @@
+import { requireAdmin } from '@/lib/session';
 import { NextRequest, NextResponse } from 'next/server';
 import { db } from '@/db';
 import { vendors } from '@/schema';
@@ -5,6 +6,9 @@ import { eq } from 'drizzle-orm';
 
 export async function GET(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   try {
+    const authCheck = await requireAdmin(req);
+    if (authCheck.errorResponse) return authCheck.errorResponse;
+
     const { id } = await params;
     const vendor = await db.query.vendors.findFirst({
       where: eq(vendors.id, id),
@@ -29,6 +33,9 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
 
 export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   try {
+    const authCheck = await requireAdmin(req);
+    if (authCheck.errorResponse) return authCheck.errorResponse;
+
     const { id } = await params;
     const body = await req.json();
     const { name, contactPerson, phone, email, city, address, status } = body;
@@ -67,6 +74,9 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: 
 
 export async function DELETE(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   try {
+    const authCheck = await requireAdmin(req);
+    if (authCheck.errorResponse) return authCheck.errorResponse;
+
     const { id } = await params;
 
     const existing = await db.query.vendors.findFirst({

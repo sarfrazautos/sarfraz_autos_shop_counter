@@ -1,3 +1,4 @@
+import { requireAdmin } from '@/lib/session';
 import { NextRequest, NextResponse } from 'next/server';
 import { db } from '@/db';
 import { notifications } from '@/schema';
@@ -5,6 +6,9 @@ import { sql, and, eq, desc } from 'drizzle-orm';
 
 export async function GET(req: NextRequest) {
   try {
+    const authCheck = await requireAdmin(req);
+    if (authCheck.errorResponse) return authCheck.errorResponse;
+
     const { searchParams } = new URL(req.url);
     const page = Math.max(1, parseInt(searchParams.get('page') || '1', 10));
     const pageSize = 12; // STRICT REQUIREMENT: 12 ITEMS PER PAGE
@@ -90,6 +94,9 @@ export async function GET(req: NextRequest) {
 
 export async function PATCH(req: NextRequest) {
   try {
+    const authCheck = await requireAdmin(req);
+    if (authCheck.errorResponse) return authCheck.errorResponse;
+
     const body = await req.json();
     const { id, markAllRead } = body;
 
@@ -128,6 +135,9 @@ export async function PATCH(req: NextRequest) {
 
 export async function POST(req: NextRequest) {
   try {
+    const authCheck = await requireAdmin(req);
+    if (authCheck.errorResponse) return authCheck.errorResponse;
+
     const body = await req.json();
     const {
       title,

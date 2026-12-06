@@ -151,7 +151,10 @@ export function VendorLedgerModal({ vendor, isOpen, onClose }: VendorLedgerModal
 		try {
 			const res = await fetch(`/api/vendors/${vendor.id}/ledger`, {
 				method: "POST",
-				headers: { "Content-Type": "application/json" },
+				headers: {
+					"Content-Type": "application/json",
+					"Idempotency-Key": crypto.randomUUID(),
+				},
 				body: JSON.stringify({
 					amount: payAmount,
 					transactionType: "PAYMENT",

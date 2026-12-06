@@ -1,3 +1,4 @@
+import { requireAdmin } from '@/lib/session';
 import { NextRequest, NextResponse } from 'next/server';
 import { db } from '@/db';
 import { branchNodes, products, orders, customers } from '@/schema';
@@ -6,6 +7,9 @@ import { list } from '@vercel/blob';
 
 export async function GET(req: NextRequest) {
   try {
+    const authCheck = await requireAdmin(req);
+    if (authCheck.errorResponse) return authCheck.errorResponse;
+
     const startTime = Date.now();
 
     // 1. Query real Postgres database size from Neon
@@ -66,7 +70,7 @@ export async function GET(req: NextRequest) {
       media: {
         status: 'healthy',
         provider: 'Vercel Blob Storage',
-        storeId: process.env.BLOB_STORE_ID || 'store_CVoYBcgMAEYUDsSs',
+        storeId: process.env.BLOB_STORE_ID ? 'Configured' : 'Not Configured',
         bytes: blobBytes,
         usedMb: blobUsedMb,
         limitMb: blobLimitMb,

@@ -1,3 +1,4 @@
+import { requireAdmin } from '@/lib/session';
 import { NextRequest, NextResponse } from 'next/server';
 import { db } from '@/db';
 import { branches, productBranchStock, productPriceHistory, products } from '@/schema';
@@ -13,6 +14,9 @@ interface ApplyItem {
 
 export async function POST(req: NextRequest) {
   try {
+    const authCheck = await requireAdmin(req);
+    if (authCheck.errorResponse) return authCheck.errorResponse;
+
     const body = await req.json();
     const items: ApplyItem[] = Array.isArray(body.items) ? body.items : [];
     const targetField: 'wholesale' | 'retail' | 'cost' =

@@ -1,3 +1,4 @@
+import { requireAdmin } from '@/lib/session';
 import { NextResponse } from 'next/server';
 import { db } from '@/db';
 import { branches } from '@/schema';
@@ -5,6 +6,9 @@ import { eq } from 'drizzle-orm';
 
 export async function GET() {
   try {
+    const authCheck = await requireAdmin();
+    if (authCheck.errorResponse) return authCheck.errorResponse;
+
     const branchList = await db.query.branches.findMany({
       where: eq(branches.isActive, true),
     });

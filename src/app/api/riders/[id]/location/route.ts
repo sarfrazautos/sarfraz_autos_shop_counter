@@ -2,12 +2,16 @@ import { NextRequest, NextResponse } from 'next/server';
 import { db } from '@/db';
 import { deliveryRiders, riderLocationLogs } from '@/schema';
 import { eq, desc } from 'drizzle-orm';
+import { requireAdmin, verifyRiderDeviceToken } from '@/lib/session';
 
 export async function GET(
-  _req: NextRequest,
+  req: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
   try {
+    const authCheck = await requireAdmin(req);
+    if (authCheck.errorResponse) return authCheck.errorResponse;
+
     const { id } = await params;
 
     const logs = await db
@@ -42,6 +46,13 @@ export async function POST(
 ) {
   try {
     const { id: riderId } = await params;
+    const deviceToken = req.headers.get('x-rider-token');
+    const isDeviceValid = await verifyRiderDeviceToken(riderId, deviceToken);
+    if (!isDeviceValid) {
+      const authCheck = await requireAdmin(req);
+      if (authCheck.errorResponse) return authCheck.errorResponse;
+    }
+
     const body = await req.json();
     const { latitude, longitude, speedKmh = 0, status } = body;
 

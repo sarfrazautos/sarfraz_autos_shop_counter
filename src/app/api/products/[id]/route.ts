@@ -1,3 +1,4 @@
+import { requireAdmin } from '@/lib/session';
 import { NextRequest, NextResponse } from 'next/server';
 import { db } from '@/db';
 import {
@@ -16,6 +17,9 @@ export async function GET(
   { params }: { params: Promise<{ id: string }> }
 ) {
   try {
+    const authCheck = await requireAdmin();
+    if (authCheck.errorResponse) return authCheck.errorResponse;
+
     const { id } = await params;
     const prod = await db.query.products.findFirst({
       where: eq(products.id, id),
@@ -162,6 +166,9 @@ export async function PUT(
   { params }: { params: Promise<{ id: string }> }
 ) {
   try {
+    const authCheck = await requireAdmin(req);
+    if (authCheck.errorResponse) return authCheck.errorResponse;
+
     const { id } = await params;
     const body = await req.json();
 
@@ -294,6 +301,9 @@ export async function DELETE(
   { params }: { params: Promise<{ id: string }> }
 ) {
   try {
+    const authCheck = await requireAdmin();
+    if (authCheck.errorResponse) return authCheck.errorResponse;
+
     const { id } = await params;
     await db.delete(products).where(eq(products.id, id));
     return NextResponse.json({

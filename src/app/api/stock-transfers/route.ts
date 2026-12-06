@@ -1,3 +1,5 @@
+import crypto from 'node:crypto';
+import { requireAdmin } from '@/lib/session';
 import { NextRequest, NextResponse } from 'next/server';
 import { db } from '@/db';
 import {
@@ -7,10 +9,13 @@ import {
   products,
   branches,
 } from '@/schema';
-import { and, desc, eq } from 'drizzle-orm';
+import { and, desc, eq, inArray, sql } from 'drizzle-orm';
 
 export async function GET(req: NextRequest) {
   try {
+    const authCheck = await requireAdmin(req);
+    if (authCheck.errorResponse) return authCheck.errorResponse;
+
     const { searchParams } = new URL(req.url);
     const branchId = searchParams.get('branchId');
 
@@ -63,6 +68,9 @@ export async function GET(req: NextRequest) {
 
 export async function POST(req: NextRequest) {
   try {
+    const authCheck = await requireAdmin(req);
+    if (authCheck.errorResponse) return authCheck.errorResponse;
+
     const body = await req.json();
     const {
       fromBranchId,
@@ -107,114 +115,125 @@ export async function POST(req: NextRequest) {
 
     const validItems = items
       .map((it: any) => ({
-        productId: String(it.productId || ''),
-        productName: String(it.productName || 'Spare Part'),
-        sku: String(it.sku || 'SKU'),
-        bikeModel: String(it.bikeModel || 'Universal'),
-        quantity: Math.max(1, parseInt(String(it.quantity || 1), 10) || 1),
+        productId: String(it.productId || '').trim(),
+        quantity: Number(it.quantity),
       }))
-      .filter((it) => it.productId);
+      .filter((it) => it.productId && Number.isInteger(it.quantity) && it.quantity >= 1 && it.quantity <= 100_000);
 
-    if (validItems.length === 0) {
+    if (validItems.length === 0 || validItems.length !== items.length) {
       return NextResponse.json(
-        { success: false, error: 'Valid product items are required' },
+        { success: false, error: 'All transfer items must have a valid productId and positive whole-number quantity' },
         { status: 400 }
       );
     }
 
-    const transferId = `TRF-${Date.now()}`;
-    const transferNumber = `TRF-${Math.floor(10000 + Math.random() * 90000)}`;
+    const prodIds = Array.from(new Set(validItems.map((it) => it.productId)));
+    const [catalogProducts, fromStocks, toStocks] = await Promise.all([
+      db.select().from(products).where(inArray(products.id, prodIds)),
+      db.select().from(productBranchStock).where(and(inArray(productBranchStock.productId, prodIds), eq(productBranchStock.branchId, fromBranchId))),
+      db.select().from(productBranchStock).where(and(inArray(productBranchStock.productId, prodIds), eq(productBranchStock.branchId, toBranchId))),
+    ]);
+
+    const prodMap = new Map(catalogProducts.map((p) => [p.id, p]));
+    const fromStockMap = new Map(fromStocks.map((s) => [s.productId, s]));
+    const toStockMap = new Map(toStocks.map((s) => [s.productId, s]));
+
+    const qtyByProd = new Map<string, number>();
+    for (const it of validItems) {
+      if (!prodMap.has(it.productId)) {
+        return NextResponse.json({ success: false, error: `Unknown product ID: ${it.productId}` }, { status: 400 });
+      }
+      qtyByProd.set(it.productId, (qtyByProd.get(it.productId) || 0) + it.quantity);
+    }
+
+    for (const [prodId, needed] of qtyByProd.entries()) {
+      const fromStock = fromStockMap.get(prodId);
+      const prod = prodMap.get(prodId)!;
+      if (!fromStock || fromStock.stockQuantity < needed) {
+        return NextResponse.json(
+          {
+            success: false,
+            error: `Insufficient stock for "${prod.name}" in "${fromBranch.name}". Available: ${fromStock?.stockQuantity ?? 0}, Requested: ${needed}.`,
+          },
+          { status: 409 }
+        );
+      }
+    }
+
+    const transferId = `TRF-${crypto.randomUUID().slice(0, 8).toUpperCase()}`;
+    const transferNumber = `TRF-${crypto.randomUUID().slice(0, 6).toUpperCase()}`;
     const totalQuantity = validItems.reduce((sum, it) => sum + it.quantity, 0);
 
-    await db.insert(stockTransfers).values({
-      id: transferId,
-      transferNumber,
-      fromBranchId,
-      toBranchId,
-      totalItems: validItems.length,
-      totalQuantity,
-      remarks: remarks?.trim() || null,
-      transferredBy: transferredBy?.trim() || 'Admin',
-      transferDate: new Date(),
-      createdAt: new Date(),
-    });
-
-    for (let idx = 0; idx < validItems.length; idx++) {
-      const it = validItems[idx];
-
-      await db.insert(stockTransferItems).values({
+    const transferItemRows = validItems.map((it, idx) => {
+      const prod = prodMap.get(it.productId)!;
+      return {
         id: `TRFI-${transferId}-${idx + 1}`,
         transferId,
-        productId: it.productId,
-        productName: it.productName,
-        sku: it.sku,
-        bikeModel: it.bikeModel,
+        productId: prod.id,
+        productName: prod.name,
+        sku: prod.sku,
+        bikeModel: prod.bikeModel,
         quantity: it.quantity,
-      });
+      };
+    });
 
-      // 1. Deduct from source branch
-      const fromStock = await db.query.productBranchStock.findFirst({
-        where: and(
-          eq(productBranchStock.productId, it.productId),
-          eq(productBranchStock.branchId, fromBranchId)
-        ),
-      });
+    const batchStatements: any[] = [
+      db.insert(stockTransfers).values({
+        id: transferId,
+        transferNumber,
+        fromBranchId,
+        toBranchId,
+        totalItems: validItems.length,
+        totalQuantity,
+        remarks: remarks?.trim() || null,
+        transferredBy: authCheck.user.email,
+        transferDate: new Date(),
+        createdAt: new Date(),
+      }),
+      db.insert(stockTransferItems).values(transferItemRows),
+    ];
 
-      if (fromStock) {
-        await db
+    for (const [prodId, qty] of qtyByProd.entries()) {
+      batchStatements.push(
+        db
           .update(productBranchStock)
           .set({
-            stockQuantity: fromStock.stockQuantity - it.quantity,
+            stockQuantity: sql`${productBranchStock.stockQuantity} - ${qty}`,
             updatedAt: new Date(),
           })
-          .where(eq(productBranchStock.id, fromStock.id));
+          .where(
+            and(
+              eq(productBranchStock.productId, prodId),
+              eq(productBranchStock.branchId, fromBranchId),
+              sql`${productBranchStock.stockQuantity} >= ${qty}`
+            )
+          )
+      );
+
+      if (toStockMap.has(prodId)) {
+        batchStatements.push(
+          db
+            .update(productBranchStock)
+            .set({
+              stockQuantity: sql`${productBranchStock.stockQuantity} + ${qty}`,
+              updatedAt: new Date(),
+            })
+            .where(and(eq(productBranchStock.productId, prodId), eq(productBranchStock.branchId, toBranchId)))
+        );
       } else {
-        await db.insert(productBranchStock).values({
-          id: `PBS-${it.productId}-${fromBranchId}`,
-          productId: it.productId,
-          branchId: fromBranchId,
-          stockQuantity: -it.quantity,
-          updatedAt: new Date(),
-        });
-      }
-
-      // 2. Add to destination branch
-      const toStock = await db.query.productBranchStock.findFirst({
-        where: and(
-          eq(productBranchStock.productId, it.productId),
-          eq(productBranchStock.branchId, toBranchId)
-        ),
-      });
-
-      if (toStock) {
-        await db
-          .update(productBranchStock)
-          .set({
-            stockQuantity: toStock.stockQuantity + it.quantity,
+        batchStatements.push(
+          db.insert(productBranchStock).values({
+            id: `PBS-${crypto.randomUUID().slice(0, 12)}`,
+            productId: prodId,
+            branchId: toBranchId,
+            stockQuantity: qty,
             updatedAt: new Date(),
           })
-          .where(eq(productBranchStock.id, toStock.id));
-      } else {
-        await db.insert(productBranchStock).values({
-          id: `PBS-${it.productId}-${toBranchId}`,
-          productId: it.productId,
-          branchId: toBranchId,
-          stockQuantity: it.quantity,
-          updatedAt: new Date(),
-        });
+        );
       }
-
-      // 3. Recalculate total stock cleanly
-      const allBranchStocks = await db.query.productBranchStock.findMany({
-        where: eq(productBranchStock.productId, it.productId),
-      });
-      const newTotal = allBranchStocks.reduce((s, r) => s + r.stockQuantity, 0);
-
-      await db
-        .update(products)
-        .set({ totalStock: newTotal, updatedAt: new Date() })
-        .where(eq(products.id, it.productId));
     }
+
+    await db.batch(batchStatements as [any, ...any[]]);
 
     return NextResponse.json({
       success: true,
@@ -231,7 +250,7 @@ export async function POST(req: NextRequest) {
   } catch (error: any) {
     console.error('POST /api/stock-transfers error:', error);
     return NextResponse.json(
-      { success: false, error: error.message || 'Failed to complete stock transfer' },
+      { success: false, error: 'Failed to complete stock transfer' },
       { status: 500 }
     );
   }

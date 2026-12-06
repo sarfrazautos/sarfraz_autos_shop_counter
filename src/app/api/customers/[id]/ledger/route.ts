@@ -1,14 +1,31 @@
+import crypto from 'node:crypto';
+import { requireAdmin } from '@/lib/session';
 import { NextRequest, NextResponse } from 'next/server';
+import { z } from 'zod';
 import { db } from '@/db';
 import { customers, customerLedgerTransactions } from '@/schema';
 import { sql, and, asc, eq, desc } from 'drizzle-orm';
 import { parseBackDateInput } from '@/lib/date-utils';
+import { isAllowedBlobUrl } from '@/lib/purchases/purchase-validation';
+
+const customerLedgerPostSchema = z.object({
+  transactionType: z.enum(['Cash Recovery', 'Bank Transfer', 'Return Adjustment', 'Manual Debit']).default('Cash Recovery'),
+  amount: z.coerce.number().finite().positive('A valid transaction amount greater than zero is required').max(100_000_000),
+  description: z.string().trim().max(500).optional(),
+  collectorName: z.string().trim().max(100).default('Counter Cashier'),
+  paymentMethod: z.string().trim().max(50).default('Cash'),
+  proofUrl: z.string().trim().max(1000).nullable().optional().refine((v) => isAllowedBlobUrl(v), 'Invalid proof URL host'),
+  transactionDate: z.string().trim().max(30).nullable().optional(),
+});
 
 export async function GET(
   req: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
   try {
+    const authCheck = await requireAdmin(req);
+    if (authCheck.errorResponse) return authCheck.errorResponse;
+
     const { id: customerId } = await params;
     const { searchParams } = new URL(req.url);
     const page = Math.max(1, parseInt(searchParams.get('page') || '1', 10));
@@ -116,26 +133,31 @@ export async function POST(
   { params }: { params: Promise<{ id: string }> }
 ) {
   try {
+    const authCheck = await requireAdmin(req);
+    if (authCheck.errorResponse) return authCheck.errorResponse;
+
     const { id: customerId } = await params;
     const body = await req.json();
-
-    const {
-      transactionType = 'Cash Recovery', // 'Cash Recovery' | 'Bank Transfer' | 'Return Adjustment' | 'Manual Debit'
-      amount,
-      description,
-      collectorName = 'Counter Cashier',
-      paymentMethod = 'Cash',
-      proofUrl = null,
-      transactionDate,
-    } = body;
-
-    const parsedAmount = Math.abs(parseFloat(amount) || 0);
-    if (!parsedAmount || parsedAmount <= 0) {
+    const parsed = customerLedgerPostSchema.safeParse(body);
+    if (!parsed.success) {
+      const firstIssue = parsed.error.issues[0];
       return NextResponse.json(
-        { success: false, error: 'A valid transaction amount greater than zero is required' },
+        { success: false, error: firstIssue?.message || 'Invalid ledger payload' },
         { status: 400 }
       );
     }
+
+    const {
+      transactionType,
+      amount,
+      description,
+      collectorName,
+      paymentMethod,
+      proofUrl,
+      transactionDate,
+    } = parsed.data;
+
+    const parsedAmount = Number(amount.toFixed(2));
 
     const customer = await db.query.customers.findFirst({
       where: eq(customers.id, customerId),
@@ -170,25 +192,38 @@ export async function POST(
       isCredit = false;
     }
 
-    const voucherNumber = `VCH-${Date.now().toString().slice(-6)}-${Math.floor(100 + Math.random() * 900)}`;
-    const txId = `CLT-${Date.now()}`;
+    const voucherNumber = `VCH-${crypto.randomUUID().slice(0, 8).toUpperCase()}`;
+    const txId = `CLT-${crypto.randomUUID().slice(0, 12)}`;
     const effectiveTxDate = parseBackDateInput(transactionDate);
+    const delta = isCredit ? -parsedAmount : parsedAmount;
 
-    await db.insert(customerLedgerTransactions).values({
-      id: txId,
-      customerId,
-      voucherNumber,
-      transactionType,
-      description: description || `${transactionType} via ${paymentMethod}`,
-      debitAmount: debitAmount.toFixed(2),
-      creditAmount: creditAmount.toFixed(2),
-      runningBalance: newBalance.toFixed(2),
-      collectorName,
-      proofUrl: proofUrl || null,
-      transactionDate: effectiveTxDate,
-    });
+    await db.batch([
+      db
+        .update(customers)
+        .set({
+          currentBalance: sql`${customers.currentBalance} + ${delta.toFixed(2)}::numeric`,
+          lastPaymentDate: isCredit
+            ? !customer.lastPaymentDate || effectiveTxDate > customer.lastPaymentDate
+              ? effectiveTxDate
+              : customer.lastPaymentDate
+            : customer.lastPaymentDate,
+        })
+        .where(eq(customers.id, customerId)),
+      db.insert(customerLedgerTransactions).values({
+        id: txId,
+        customerId,
+        voucherNumber,
+        transactionType,
+        description: `${description || `${transactionType} via ${paymentMethod}`} [by ${authCheck.user.email}]`,
+        debitAmount: debitAmount.toFixed(2),
+        creditAmount: creditAmount.toFixed(2),
+        runningBalance: sql`(SELECT current_balance FROM customers WHERE id = ${customerId})`,
+        collectorName,
+        proofUrl: proofUrl || null,
+        transactionDate: effectiveTxDate,
+      }),
+    ]);
 
-    // Recalculate chronological runningBalance if back-dated so ledger order stays accurate
     if (transactionDate) {
       const allTxs = await db.query.customerLedgerTransactions.findMany({
         where: eq(customerLedgerTransactions.customerId, customerId),
@@ -203,22 +238,8 @@ export async function POST(
           .where(eq(customerLedgerTransactions.id, tx.id));
       }
       newBalance = running;
+      await db.update(customers).set({ currentBalance: newBalance.toFixed(2) }).where(eq(customers.id, customerId));
     }
-
-    // Update customer current balance & last payment date
-    const nextLastPayDate = isCredit
-      ? !customer.lastPaymentDate || effectiveTxDate > customer.lastPaymentDate
-        ? effectiveTxDate
-        : customer.lastPaymentDate
-      : customer.lastPaymentDate;
-
-    await db
-      .update(customers)
-      .set({
-        currentBalance: newBalance.toFixed(2),
-        lastPaymentDate: nextLastPayDate,
-      })
-      .where(eq(customers.id, customerId));
 
     return NextResponse.json({
       success: true,

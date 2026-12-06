@@ -154,7 +154,10 @@ export function VendorLedgerView() {
 		try {
 			const res = await fetch(`/api/vendors/${selectedVendor.id}/ledger`, {
 				method: "POST",
-				headers: { "Content-Type": "application/json" },
+				headers: {
+					"Content-Type": "application/json",
+					"Idempotency-Key": crypto.randomUUID(),
+				},
 				body: JSON.stringify({
 					amount: payAmount,
 					transactionType: "PAYMENT",

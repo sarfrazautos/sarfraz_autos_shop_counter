@@ -61,6 +61,7 @@ import {
 } from "@/components/ui/dialog";
 import { cn } from "@/lib/utils";
 import { useSession } from "@/lib/auth-client";
+import { escapeHtml } from "@/lib/security/html-escape";
 import type { CustomerLedgerAccount, LedgerTransaction } from "./types";
 
 const EMPTY_ACCOUNT: CustomerLedgerAccount = {
@@ -565,8 +566,8 @@ export function LedgerView() {
 				(acc, idx) => `
         <tr>
           <td style="text-align:center;">${idx + 1}</td>
-          <td><strong>${acc.name}</strong><br/><span style="font-size:10px;color:#555;">${acc.id} • ${acc.phone}</span></td>
-          <td>${acc.route} (${acc.city})</td>
+          <td><strong>${escapeHtml(acc.name)}</strong><br/><span style="font-size:10px;color:#555;">${escapeHtml(acc.id)} • ${escapeHtml(acc.phone)}</span></td>
+          <td>${escapeHtml(acc.route)} (${escapeHtml(acc.city)})</td>
           <td style="text-align:right;font-family:monospace;">Rs. ${acc.openingBalance.toLocaleString()}</td>
           <td style="text-align:right;font-family:monospace;font-weight:bold;">Rs. ${acc.currentBalance.toLocaleString()}</td>
           <td style="width:90px;"></td>
@@ -580,7 +581,7 @@ export function LedgerView() {
 <html>
 <head>
   <meta charset="utf-8" />
-  <title>Salesman Recovery Sheet - ${selectedSalesman}</title>
+  <title>Salesman Recovery Sheet - ${escapeHtml(selectedSalesman)}</title>
   <style>
     body { font-family: Arial, sans-serif; padding: 16px; color: #000; font-size: 12px; }
     h1 { font-size: 18px; margin: 0 0 4px 0; text-transform: uppercase; }
@@ -594,7 +595,7 @@ export function LedgerView() {
 <body>
   <h1>SARFRAZ AUTOS — SALESMAN RECOVERY LEDGER</h1>
   <div class="meta">
-    <div><strong>Salesman / Recovery Officer:</strong> ${selectedSalesman}</div>
+    <div><strong>Salesman / Recovery Officer:</strong> ${escapeHtml(selectedSalesman)}</div>
     <div><strong>Date:</strong> ${new Date().toLocaleDateString("en-GB")} • <strong>Customers:</strong> ${salesmanFilteredAccounts.length}</div>
   </div>
   <table>

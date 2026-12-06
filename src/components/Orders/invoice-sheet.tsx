@@ -17,6 +17,7 @@ import {
 	Scissors,
 } from "lucide-react";
 import type { OrderRecord, OrderItem } from "./types";
+import { escapeHtml } from "@/lib/security/html-escape";
 
 interface InvoiceSheetProps {
 	order: OrderRecord | null;
@@ -331,7 +332,7 @@ export function InvoiceSheet({ order, isOpen, onClose }: InvoiceSheetProps) {
 <html lang="${isUrdu ? "ur" : "en"}" dir="${isUrdu ? "rtl" : "ltr"}">
 <head>
   <meta charset="utf-8">
-  <title>Invoice #${order.invoiceNumber} - Sarfraz Autos</title>
+  <title>Invoice #${escapeHtml(order.invoiceNumber)} - Sarfraz Autos</title>
   <style>
     @page {
       size: 80mm auto;
@@ -490,22 +491,22 @@ ${pages
 
     <!-- Customer Party Name (Centered & Underlined) -->
     <div class="customer-line">
-      ${order.customerName}
+      ${escapeHtml(order.customerName)}
     </div>
 
     <!-- Meta Info -->
     <div class="meta-box">
       <div class="row">
-        <span><strong>${t.invNo}</strong> ${order.invoiceNumber}</span>
-        <span><strong>${t.date}</strong> ${order.date}</span>
+        <span><strong>${t.invNo}</strong> ${escapeHtml(order.invoiceNumber)}</span>
+        <span><strong>${t.date}</strong> ${escapeHtml(order.date)}</span>
       </div>
-      ${order.remarks ? `<div class="row" style="font-size: 9.5px; font-weight: 600;"><span><strong>${t.remarks}</strong> ${order.remarks}</span></div>` : ""}
+      ${order.remarks ? `<div class="row" style="font-size: 9.5px; font-weight: 600;"><span><strong>${t.remarks}</strong> ${escapeHtml(order.remarks)}</span></div>` : ""}
       <div class="row">
-        <span><strong>${t.godown}</strong> <u>${translateGodown(order.godown)}</u></span>
+        <span><strong>${t.godown}</strong> <u>${escapeHtml(translateGodown(order.godown))}</u></span>
       </div>
       <div class="row" style="border-bottom: 1.5px solid #000; padding-bottom: 2px; margin-top: 1px;">
-        <span style="font-size: 10px; font-weight: bold;">${order.dateTimeFull} ${t.ownerLabel}</span>
-        <span style="font-size: 10.5px; font-weight: 900;">${translatePayment(order.paymentMethod)}${order.paymentProofUrl ? (isUrdu ? " (سلپ)" : " (Slip)") : ""}</span>
+        <span style="font-size: 10px; font-weight: bold;">${escapeHtml(order.dateTimeFull)} ${t.ownerLabel}</span>
+        <span style="font-size: 10.5px; font-weight: 900;">${escapeHtml(translatePayment(order.paymentMethod))}${order.paymentProofUrl ? (isUrdu ? " (سلپ)" : " (Slip)") : ""}</span>
       </div>
     </div>
     `
@@ -514,8 +515,8 @@ ${pages
     <div class="text-center" style="border-bottom: 1.5px solid #000; padding-bottom: 3px; margin-bottom: 3px;">
       <div class="header-title" style="font-size: 14px;">${t.shopName}</div>
       <div class="row" style="font-size: 10.5px; font-weight: bold;">
-        <span><strong>${t.invNo}</strong> ${order.invoiceNumber}</span>
-        <span style="font-size: 11.5px; text-decoration: underline;">${order.customerName}</span>
+        <span><strong>${t.invNo}</strong> ${escapeHtml(order.invoiceNumber)}</span>
+        <span style="font-size: 11.5px; text-decoration: underline;">${escapeHtml(order.customerName)}</span>
         <span>${getPageLabel(pIdx)}</span>
       </div>
       <div style="font-size: 9.5px; color: #333; font-weight: bold; text-align: center; margin-top: 1px;">
@@ -544,9 +545,9 @@ ${pages
             </td>
             <td style="text-align: ${isUrdu ? "right" : "left"};">
               <div class="num-cell" style="font-family: 'Courier New', Courier, monospace; font-size: 11px; font-weight: 800; color: #222; margin-bottom: 1.5px;">
-                ${row.rateDisplay}
+                ${escapeHtml(row.rateDisplay)}
               </div>
-              <div style="font-weight: 900; font-size: 12.5px; line-height: 1.2; color: #000;">${row.name}</div>
+              <div style="font-weight: 900; font-size: 12.5px; line-height: 1.2; color: #000;">${escapeHtml(row.name)}</div>
             </td>
             <td class="num-cell" style="text-align: center; font-family: 'Courier New', Courier, monospace; font-weight: 900; font-size: 12.5px;">
               ${row.qty}

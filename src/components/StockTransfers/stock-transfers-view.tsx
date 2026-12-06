@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { useSession } from "@/lib/auth-client";
+import { escapeHtml } from "@/lib/security/html-escape";
 import {
 	ArrowLeftRight,
 	ArrowRight,
@@ -219,8 +220,8 @@ export function StockTransfersView() {
       <tr>
         <td style="border:1px solid #000;padding:4px;text-align:center;">${idx + 1}</td>
         <td style="border:1px solid #000;padding:4px;">
-          <strong>${it.productName}</strong><br/>
-          <span style="font-size:10px;color:#444;">${it.sku} | ${it.bikeModel}</span>
+          <strong>${escapeHtml(it.productName)}</strong><br/>
+          <span style="font-size:10px;color:#444;">${escapeHtml(it.sku)} | ${escapeHtml(it.bikeModel)}</span>
         </td>
         <td style="border:1px solid #000;padding:4px;text-align:center;font-weight:900;font-size:13px;">${it.quantity}</td>
       </tr>
@@ -231,7 +232,7 @@ export function StockTransfersView() {
 		win.document.write(`<!DOCTYPE html>
 <html>
 <head>
-  <title>Transfer Slip ${trf.transferNumber}</title>
+  <title>Transfer Slip ${escapeHtml(trf.transferNumber)}</title>
   <style>
     @page { size: 80mm auto; margin: 0mm; }
     * { box-sizing: border-box; }
@@ -247,11 +248,11 @@ export function StockTransfersView() {
     <div style="font-size:10px;">(Internal Stock Movement — No Payment)</div>
   </div>
   <div style="margin-top:6px;font-size:11px;line-height:1.4;">
-    <div><strong>Transfer #:</strong> ${trf.transferNumber}</div>
-    <div><strong>Date:</strong> ${dateStr}</div>
-    <div><strong>From:</strong> ${trf.fromBranchName} &rarr; <strong>To:</strong> ${trf.toBranchName}</div>
-    <div><strong>By:</strong> ${trf.transferredBy}</div>
-    ${trf.remarks ? `<div><strong>Remarks:</strong> ${trf.remarks}</div>` : ""}
+    <div><strong>Transfer #:</strong> ${escapeHtml(trf.transferNumber)}</div>
+    <div><strong>Date:</strong> ${escapeHtml(dateStr)}</div>
+    <div><strong>From:</strong> ${escapeHtml(trf.fromBranchName)} &rarr; <strong>To:</strong> ${escapeHtml(trf.toBranchName)}</div>
+    <div><strong>By:</strong> ${escapeHtml(trf.transferredBy)}</div>
+    ${trf.remarks ? `<div><strong>Remarks:</strong> ${escapeHtml(trf.remarks)}</div>` : ""}
   </div>
   <table>
     <thead>

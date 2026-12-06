@@ -1,3 +1,4 @@
+import { requireAdmin } from '@/lib/session';
 import { NextRequest, NextResponse } from 'next/server';
 import { db } from '@/db';
 import { orders, orderItems, products, branches } from '@/schema';
@@ -5,6 +6,9 @@ import { sql, eq, and, desc, ne, ilike } from 'drizzle-orm';
 
 export async function GET(req: NextRequest) {
   try {
+    const authCheck = await requireAdmin(req);
+    if (authCheck.errorResponse) return authCheck.errorResponse;
+
     const { searchParams } = new URL(req.url);
     const timeRange = searchParams.get('timeRange') || 'this_month';
     const sortBy = searchParams.get('sortBy') || 'quantity'; // 'quantity' | 'revenue' | 'orders'

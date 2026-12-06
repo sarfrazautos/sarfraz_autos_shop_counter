@@ -1,3 +1,4 @@
+import { requireAdmin } from '@/lib/session';
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/db";
 import { purchases } from "@/schema";
@@ -8,8 +9,11 @@ export async function GET(
 	{ params }: { params: Promise<{ id: string }> }
 ) {
 	try {
+    const authCheck = await requireAdmin();
+    if (authCheck.errorResponse) return authCheck.errorResponse;
+
 		const { id } = await params;
-		const key = decodeURIComponent(id).trim();
+		const key = String(id || "").trim();
 		if (!key) {
 			return NextResponse.json({ success: false, error: "Purchase ID is required" }, { status: 400 });
 		}

@@ -8,6 +8,7 @@ import { fetchBankAccounts, type BankAccountItem } from "@/lib/api/bank-accounts
 import { CustomerSearchSelect } from "@/components/Counter/customer-search-select";
 import type { CustomerProfile } from "@/components/Counter/types";
 import { useSession } from "@/lib/auth-client";
+import { escapeHtml } from "@/lib/security/html-escape";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
@@ -140,7 +141,7 @@ export function CashReceivingView() {
 		win.document.write(`<!DOCTYPE html>
 <html>
 <head>
-  <title>Receipt ${rec.voucherNumber} - Sarfraz Autos</title>
+  <title>Receipt ${escapeHtml(rec.voucherNumber)} - Sarfraz Autos</title>
   <style>
     @page { size: 80mm auto; margin: 0mm; }
     * { box-sizing: border-box; }
@@ -155,11 +156,11 @@ export function CashReceivingView() {
     <div style="font-size:11px;font-weight:600;">PAYMENT RECEIPT SLIP</div>
   </div>
   <div style="margin-top:6px;line-height:1.45;">
-    <div class="row"><span><strong>Receipt #:</strong> ${rec.voucherNumber}</span><span>${rec.dateStr}</span></div>
-    <div><strong>Party:</strong> ${rec.customerName}</div>
-    ${rec.customerPhone ? `<div><strong>Phone:</strong> ${rec.customerPhone}</div>` : ""}
-    <div><strong>Mode:</strong> ${rec.transactionType}</div>
-    <div><strong>Received By:</strong> ${rec.collectorName}</div>
+    <div class="row"><span><strong>Receipt #:</strong> ${escapeHtml(rec.voucherNumber)}</span><span>${escapeHtml(rec.dateStr)}</span></div>
+    <div><strong>Party:</strong> ${escapeHtml(rec.customerName)}</div>
+    ${rec.customerPhone ? `<div><strong>Phone:</strong> ${escapeHtml(rec.customerPhone)}</div>` : ""}
+    <div><strong>Mode:</strong> ${escapeHtml(rec.transactionType)}</div>
+    <div><strong>Received By:</strong> ${escapeHtml(rec.collectorName)}</div>
   </div>
   <div class="box">
     <div class="row" style="font-size:14px;font-weight:700;">
@@ -171,7 +172,7 @@ export function CashReceivingView() {
       <span>Rs. ${rec.runningBalance.toLocaleString()}</span>
     </div>
   </div>
-  ${rec.description ? `<div style="margin-top:5px;font-size:10.5px;"><strong>Note:</strong> ${rec.description}</div>` : ""}
+  ${rec.description ? `<div style="margin-top:5px;font-size:10.5px;"><strong>Note:</strong> ${escapeHtml(rec.description)}</div>` : ""}
   <div style="text-align:center;margin-top:8px;font-size:10px;border-top:1px solid #222;padding-top:4px;">
     Thank you for your payment!
   </div>

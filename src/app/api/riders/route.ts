@@ -1,3 +1,4 @@
+import { requireAdmin } from '@/lib/session';
 import { NextRequest, NextResponse } from 'next/server';
 import { db } from '@/db';
 import { deliveryRiders, orders } from '@/schema';
@@ -5,6 +6,9 @@ import { eq } from 'drizzle-orm';
 
 export async function GET() {
   try {
+    const authCheck = await requireAdmin();
+    if (authCheck.errorResponse) return authCheck.errorResponse;
+
     const riders = await db.query.deliveryRiders.findMany({
       with: {
         activeOrder: true,
@@ -44,6 +48,9 @@ export async function GET() {
 
 export async function POST(req: NextRequest) {
   try {
+    const authCheck = await requireAdmin(req);
+    if (authCheck.errorResponse) return authCheck.errorResponse;
+
     const body = await req.json();
     const {
       name,

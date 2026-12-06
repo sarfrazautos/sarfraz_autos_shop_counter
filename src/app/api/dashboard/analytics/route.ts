@@ -1,3 +1,4 @@
+import { requireAdmin } from '@/lib/session';
 import { NextRequest, NextResponse } from 'next/server';
 import { db } from '@/db';
 import { orders, orderItems, branches } from '@/schema';
@@ -5,6 +6,9 @@ import { sql, eq, gte, desc, and, ne } from 'drizzle-orm';
 
 export async function GET(req: NextRequest) {
   try {
+    const authCheck = await requireAdmin(req);
+    if (authCheck.errorResponse) return authCheck.errorResponse;
+
     const { searchParams } = new URL(req.url);
     const daysParam = parseInt(searchParams.get('days') || '30', 10);
     const days = [7, 30, 60].includes(daysParam) ? daysParam : 30;

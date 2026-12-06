@@ -1,3 +1,4 @@
+import { requireAdmin } from '@/lib/session';
 import { NextRequest, NextResponse } from 'next/server';
 import { db } from '@/db';
 import { customers, customerLedgerTransactions, orders } from '@/schema';
@@ -8,6 +9,9 @@ export async function GET(
   { params }: { params: Promise<{ id: string }> }
 ) {
   try {
+    const authCheck = await requireAdmin();
+    if (authCheck.errorResponse) return authCheck.errorResponse;
+
     const { id } = await params;
     const customer = await db.query.customers.findFirst({
       where: eq(customers.id, id),
@@ -71,6 +75,9 @@ export async function PUT(
   { params }: { params: Promise<{ id: string }> }
 ) {
   try {
+    const authCheck = await requireAdmin(req);
+    if (authCheck.errorResponse) return authCheck.errorResponse;
+
     const { id } = await params;
     const body = await req.json();
 
@@ -193,6 +200,9 @@ export async function DELETE(
   { params }: { params: Promise<{ id: string }> }
 ) {
   try {
+    const authCheck = await requireAdmin();
+    if (authCheck.errorResponse) return authCheck.errorResponse;
+
     const { id } = await params;
 
     const existing = await db.query.customers.findFirst({

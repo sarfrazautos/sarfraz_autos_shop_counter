@@ -1,3 +1,5 @@
+import crypto from 'node:crypto';
+import { requireAdmin } from '@/lib/session';
 import { NextRequest, NextResponse } from 'next/server';
 import { db } from '@/db';
 import {
@@ -5,6 +7,7 @@ import {
   orderItems,
   products,
   productBranchStock,
+  branches,
   customers,
   customerLedgerTransactions,
   notifications,
@@ -14,9 +17,15 @@ import {
 } from '@/schema';
 import { sql, and, eq, ilike, desc, inArray } from 'drizzle-orm';
 import { parseBackDateInput } from '@/lib/date-utils';
+import { createOrderSchema } from '@/lib/orders/order-validation';
+
+const orderIdempotencyCache = new Map<string, { payload: any; expiresAt: number }>();
 
 export async function GET(req: NextRequest) {
   try {
+    const authCheck = await requireAdmin(req);
+    if (authCheck.errorResponse) return authCheck.errorResponse;
+
     const { searchParams } = new URL(req.url);
     const page = Math.max(1, parseInt(searchParams.get('page') || '1', 10));
     const pageSize = 12; // STRICT REQUIREMENT: 12 ITEMS PER PAGE
@@ -243,263 +252,380 @@ export async function GET(req: NextRequest) {
 
 export async function POST(req: NextRequest) {
   try {
+    const authCheck = await requireAdmin(req);
+    if (authCheck.errorResponse) return authCheck.errorResponse;
+
+    const idempotencyKey = req.headers.get('idempotency-key')?.trim();
+    if (idempotencyKey) {
+      const cached = orderIdempotencyCache.get(idempotencyKey);
+      if (cached && cached.expiresAt > Date.now()) {
+        return NextResponse.json(cached.payload);
+      }
+    }
+
     const body = await req.json();
-    const {
-      customerId = 'CUST-001',
-      customerName = 'Walk-in Retail Rider',
-      customerPhone = '0300-0000000',
-      customerCity = 'Karachi',
-      branchId = 'main',
-      orderType = 'Wholesale',
-      paymentMethod = 'Cash on Counter',
-      items = [],
-      subtotalAmount = 0,
-      discountAmount = 0,
-      shippingCharges = 0,
-      totalAmount = 0,
-      cashReceived = 0,
-      onlineReceived = 0,
-      bankAccountId = null,
-      bankAccountName = null,
-      courierId = null,
-      courierName = null,
-      courierDeductionPercent = 0,
-      courierDeductionAmount = 0,
-      courierNetReceivable = 0,
-      paymentProofUrl = null,
-      changeReturned = 0,
-      netBalanceAdded = 0,
-      remarks = '',
-      collectorName = 'Counter Cashier',
-      createdByUserId = 'admin@sarfrazautos-counter.com',
-      orderDate,
-    } = body;
-
-    const effectiveOrderDate = parseBackDateInput(orderDate);
-
-    if (!Array.isArray(items) || items.length === 0) {
+    const parsed = createOrderSchema.safeParse(body);
+    if (!parsed.success) {
+      const firstIssue = parsed.error.issues[0];
       return NextResponse.json(
-        { success: false, error: 'Order must contain at least one item' },
+        { success: false, error: firstIssue?.message || 'Invalid order payload', issues: parsed.error.issues },
         { status: 400 }
       );
     }
 
-    // Generate unique invoice number
-    let invoiceNumber = `SA-${Math.floor(10000 + Math.random() * 90000)}`;
-    let isUnique = false;
-    while (!isUnique) {
-      const existing = await db.query.orders.findFirst({
-        where: eq(orders.invoiceNumber, invoiceNumber),
-      });
-      if (!existing) {
-        isUnique = true;
-      } else {
-        invoiceNumber = `SA-${Math.floor(10000 + Math.random() * 90000)}`;
-      }
-    }
-
-    const orderId = `ORD-${Date.now()}`;
-
-    // Check if registered customer exists
-    let targetCustomerId = customerId || 'walkin';
-    const existingCust = customerId && customerId !== 'walkin'
-      ? await db.query.customers.findFirst({
-          where: eq(customers.id, customerId),
-        })
-      : null;
-
-    if (existingCust) {
-      targetCustomerId = existingCust.id;
-    }
-
-    // 1. Insert order
-    await db.insert(orders).values({
-      id: orderId,
-      invoiceNumber,
-      customerId: targetCustomerId,
-      customerName,
-      customerPhone,
-      customerCity,
+    const {
+      customerId,
       branchId,
       orderType,
-      orderStatus: 'Completed',
       paymentMethod,
-      subtotalAmount: parseFloat(subtotalAmount).toFixed(2),
-      discountAmount: parseFloat(discountAmount).toFixed(2),
-      shippingCharges: parseFloat(shippingCharges).toFixed(2),
-      totalAmount: parseFloat(totalAmount).toFixed(2),
-      cashReceived: parseFloat(cashReceived).toFixed(2),
-      onlineReceived: parseFloat(onlineReceived || 0).toFixed(2),
-      bankAccountId: bankAccountId || null,
-      bankAccountName: bankAccountName || null,
-      courierId: courierId || null,
-      courierName: courierName || null,
-      courierDeductionPercent: parseFloat(String(courierDeductionPercent || 0)).toFixed(2),
-      courierDeductionAmount: parseFloat(String(courierDeductionAmount || 0)).toFixed(2),
-      courierNetReceivable: parseFloat(String(courierNetReceivable || 0)).toFixed(2),
-      paymentProofUrl: paymentProofUrl || null,
-      changeReturned: parseFloat(changeReturned).toFixed(2),
-      netBalanceAdded: parseFloat(netBalanceAdded).toFixed(2),
+      items,
+      discountAmount,
+      shippingCharges,
+      cashReceived,
+      onlineReceived,
+      bankAccountId,
+      bankAccountName,
+      courierId,
+      courierDeductionPercent,
+      paymentProofUrl,
       remarks,
-      createdByUserId,
-      createdAt: effectiveOrderDate,
-    });
+      collectorName,
+      orderDate,
+    } = parsed.data;
 
-    // 2. Insert order items & adjust branch stock
-    const itemRecords = [];
-    for (let idx = 0; idx < items.length; idx++) {
-      const it = items[idx];
-      const itemId = `OI-${orderId}-${idx + 1}`;
-      const qty = parseInt(it.quantity, 10) || 1;
-      const unitRate = parseFloat(it.rate || it.unitRate || 0);
-      const lineTotal = parseFloat(it.total || it.lineTotal || unitRate * qty);
+    const createdByUserId = authCheck.user.email;
+    const effectiveOrderDate = parseBackDateInput(orderDate);
 
-      itemRecords.push({
-        id: itemId,
-        orderId,
-        productId: it.productId || it.id || 'PRD-101',
-        productName: it.name || it.productName || 'Auto Spare Part',
-        sku: it.sku || 'SKU-GEN',
-        bikeModel: it.bikeModel || 'Universal',
-        category: it.category || 'Spare Parts',
-        unitRate: unitRate.toFixed(2),
-        pricingTier: it.pricingTier || orderType,
-        isSchemeApplied: Boolean(it.isSchemeActive || it.isSchemeApplied),
-        schemeRate: it.schemeRate ? parseFloat(it.schemeRate).toFixed(2) : null,
-        quantity: qty,
-        freeQuantity: parseInt(String(it.freeQuantity || 0), 10) || 0,
-        lineTotal: lineTotal.toFixed(2),
-      });
+    // 1. Pre-flight verify Branch & Customer
+    const [branchRecord, existingCust] = await Promise.all([
+      db.query.branches.findFirst({ where: eq(branches.id, branchId) }),
+      customerId !== 'walkin'
+        ? db.query.customers.findFirst({ where: eq(customers.id, customerId) })
+        : Promise.resolve(null),
+    ]);
 
-      // Stock adjustment if product ID exists
-      if (it.productId || it.id) {
-        const prodId = it.productId || it.id;
-        const branchStockRecord = await db.query.productBranchStock.findFirst({
-          where: and(
-            eq(productBranchStock.productId, prodId),
-            eq(productBranchStock.branchId, branchId)
-          ),
-        });
+    if (!branchRecord) {
+      return NextResponse.json({ success: false, error: 'Selected branch does not exist' }, { status: 400 });
+    }
+    if (customerId !== 'walkin' && !existingCust) {
+      return NextResponse.json({ success: false, error: 'Selected customer does not exist' }, { status: 404 });
+    }
 
-        if (branchStockRecord) {
-          const newQty = branchStockRecord.stockQuantity - qty;
-          await db
-            .update(productBranchStock)
-            .set({ stockQuantity: newQty, updatedAt: new Date() })
-            .where(eq(productBranchStock.id, branchStockRecord.id));
+    const targetCustomerId = existingCust ? existingCust.id : 'walkin';
+    const customerName = existingCust ? existingCust.name : 'Walk-in Retail Rider';
+    const customerPhone = existingCust ? existingCust.phone : '0300-0000000';
+    const customerCity = existingCust ? existingCust.city : 'Karachi';
 
-          // Also reduce total stock on product
-          const allBS = await db.query.productBranchStock.findMany({
-            where: eq(productBranchStock.productId, prodId),
-          });
-          const newTotalStock = allBS.reduce((sum, b) => sum + b.stockQuantity, 0);
+    // 2. Load DB Products, Active Trade Schemes, and Branch Stock
+    const productIds = Array.from(
+      new Set(items.map((it) => (it.productId || it.id) as string).filter(Boolean))
+    );
 
-          await db
-            .update(products)
-            .set({
-              totalStock: newTotalStock,
-              status: newTotalStock <= 0 ? 'Out of Stock' : newTotalStock <= 15 ? 'Low Stock' : 'In Stock',
-              updatedAt: new Date(),
-            })
-            .where(eq(products.id, prodId));
-        }
+    const [dbProducts, activeSchemes, branchStocks] = await Promise.all([
+      db.select().from(products).where(inArray(products.id, productIds)),
+      db.select().from(tradeSchemes).where(and(inArray(tradeSchemes.productId, productIds), eq(tradeSchemes.status, 'Active'))),
+      db
+        .select()
+        .from(productBranchStock)
+        .where(and(inArray(productBranchStock.productId, productIds), eq(productBranchStock.branchId, branchId))),
+    ]);
+
+    const productMap = new Map(dbProducts.map((p) => [p.id, p]));
+    const schemeMap = new Map(activeSchemes.map((s) => [s.productId, s]));
+    const stockMap = new Map(branchStocks.map((s) => [s.productId, s]));
+
+    // Validate all products exist
+    for (const prodId of productIds) {
+      if (!productMap.has(prodId)) {
+        return NextResponse.json(
+          { success: false, error: `Unknown product ID: ${prodId}` },
+          { status: 400 }
+        );
       }
     }
 
-    if (itemRecords.length > 0) {
-      await db.insert(orderItems).values(itemRecords);
-    }
+    // 3. Recompute line items & subtotal server-side from catalog + trade schemes
+    const orderId = `ORD-${crypto.randomUUID().slice(0, 8).toUpperCase()}`;
+    const invoiceNumber = `SA-${crypto.randomUUID().slice(0, 6).toUpperCase()}`;
 
-    // 3. Customer Ledger Khata Update if credit balance added
-    const netBalNum = parseFloat(netBalanceAdded) || 0;
-    if (netBalNum > 0 && existingCust) {
-      const currentBal = Number(existingCust.currentBalance || 0);
-      const updatedBal = currentBal + netBalNum;
+    let computedSubtotal = 0;
+    const stockNeededByProduct = new Map<string, number>();
 
-      await db.insert(customerLedgerTransactions).values({
-        id: `CLT-ORD-${orderId}`,
-        customerId: existingCust.id,
+    const itemRecords = items.map((it, idx) => {
+      const prodId = (it.productId || it.id) as string;
+      const dbProd = productMap.get(prodId)!;
+      const scheme = schemeMap.get(prodId);
+
+      const useRetail = orderType === 'Retail' || it.pricingTier === 'Retail';
+      const baseRate = useRetail
+        ? Number(dbProd.retailPrice)
+        : Number(dbProd.wholesalePrice || dbProd.retailPrice);
+
+      const wantsScheme = Boolean(it.isSchemeApplied || it.isSchemeActive) && Boolean(scheme);
+      let effectiveUnitRate = baseRate;
+      let freeQty = 0;
+      let schemeRateStr: string | null = null;
+      let pricingTierLabel = useRetail ? 'Retail' : 'Wholesale';
+
+      if (wantsScheme && scheme) {
+        if (scheme.schemeType === 'net_rate' && scheme.netSchemeRate) {
+          effectiveUnitRate = Number(scheme.netSchemeRate);
+          schemeRateStr = effectiveUnitRate.toFixed(2);
+          pricingTierLabel = 'Net Scheme';
+        } else if (scheme.schemeType === 'buy_x_get_y') {
+          const buyQty = Math.max(1, Number(scheme.buyQuantity) || 10);
+          const bonusPerSet = Math.max(0, Number(scheme.freeQuantity) || 0);
+          if (it.pricingTier === 'Net Scheme') {
+            effectiveUnitRate = Number(((baseRate * buyQty) / (buyQty + bonusPerSet)).toFixed(2));
+            schemeRateStr = effectiveUnitRate.toFixed(2);
+            pricingTierLabel = 'Net Scheme';
+          } else {
+            freeQty = Math.floor(it.quantity / buyQty) * bonusPerSet;
+            schemeRateStr = effectiveUnitRate.toFixed(2);
+          }
+        } else if (scheme.schemeType === 'flat_discount' && scheme.netSchemeRate) {
+          effectiveUnitRate = Number(scheme.netSchemeRate);
+          schemeRateStr = effectiveUnitRate.toFixed(2);
+        }
+      }
+
+      const lineTotal = Number((effectiveUnitRate * it.quantity).toFixed(2));
+      computedSubtotal = Number((computedSubtotal + lineTotal).toFixed(2));
+
+      const totalDeductForLine = it.quantity + freeQty;
+      stockNeededByProduct.set(prodId, (stockNeededByProduct.get(prodId) || 0) + totalDeductForLine);
+
+      return {
+        id: `OI-${orderId}-${idx + 1}`,
         orderId,
-        voucherNumber: invoiceNumber,
-        transactionType: 'Sale Invoice',
-        description: `Sale Invoice #${invoiceNumber} (${items.length} items)`,
-        debitAmount: netBalNum.toFixed(2),
-        creditAmount: '0.00',
-        runningBalance: updatedBal.toFixed(2),
-        collectorName: collectorName || 'Counter Cashier',
-        proofUrl: paymentProofUrl || null,
-        transactionDate: effectiveOrderDate,
-      });
+        productId: dbProd.id,
+        productName: dbProd.name,
+        sku: dbProd.sku,
+        bikeModel: dbProd.bikeModel,
+        category: dbProd.category,
+        unitRate: effectiveUnitRate.toFixed(2),
+        pricingTier: pricingTierLabel,
+        isSchemeApplied: wantsScheme,
+        schemeRate: schemeRateStr,
+        quantity: it.quantity,
+        freeQuantity: freeQty,
+        lineTotal: lineTotal.toFixed(2),
+      };
+    });
 
-      await db
-        .update(customers)
-        .set({
-          currentBalance: updatedBal.toFixed(2),
-        })
-        .where(eq(customers.id, existingCust.id));
+    // 4. Verify sufficient branch stock for every product before any write
+    for (const [prodId, needed] of stockNeededByProduct.entries()) {
+      const bs = stockMap.get(prodId);
+      const dbProd = productMap.get(prodId)!;
+      if (!bs || bs.stockQuantity < needed) {
+        return NextResponse.json(
+          {
+            success: false,
+            error: `Insufficient stock for "${dbProd.name}" in branch "${branchId}". Available: ${bs?.stockQuantity ?? 0}, Requested: ${needed}.`,
+          },
+          { status: 409 }
+        );
+      }
     }
 
-    // 4. Courier COD Ledger Update if dispatched via Courier (e.g. PostEx)
-    const netCourierRec = parseFloat(String(courierNetReceivable || 0)) || 0;
-    if (paymentMethod === 'COD / Courier' && courierId && netCourierRec > 0) {
-      const courierRec = await db.query.couriers.findFirst({
-        where: eq(couriers.id, courierId),
-      });
-      if (courierRec) {
-        const curCourierBal = Number(courierRec.currentBalance || 0);
-        const nextCourierBal = curCourierBal + netCourierRec;
-        const dedPct = parseFloat(String(courierDeductionPercent || 0)) || 0;
-        const dedAmt = parseFloat(String(courierDeductionAmount || 0)) || 0;
+    // 5. Server-side totals, payment, and balance math
+    const cleanDiscount = Number(discountAmount.toFixed(2));
+    if (cleanDiscount > computedSubtotal) {
+      return NextResponse.json(
+        { success: false, error: 'Discount amount cannot exceed order subtotal.' },
+        { status: 400 }
+      );
+    }
 
-        await db.insert(courierLedgerTransactions).values({
-          id: `CTX-ORD-${orderId}`,
+    const cleanShipping = Number(shippingCharges.toFixed(2));
+    const computedTotal = Math.max(0, Number((computedSubtotal - cleanDiscount + cleanShipping).toFixed(2)));
+    const cleanCash = Number(cashReceived.toFixed(2));
+    const cleanOnline = Number(onlineReceived.toFixed(2));
+    const totalPaid = Number((cleanCash + cleanOnline).toFixed(2));
+
+    const computedChange = totalPaid > computedTotal ? Number((totalPaid - computedTotal).toFixed(2)) : 0;
+    const computedNetBalanceAdded = totalPaid < computedTotal ? Number((computedTotal - totalPaid).toFixed(2)) : 0;
+
+    if (computedNetBalanceAdded > 0 && targetCustomerId === 'walkin') {
+      return NextResponse.json(
+        { success: false, error: 'Walk-in customers must pay the full order amount.' },
+        { status: 400 }
+      );
+    }
+
+    // Courier validation if COD
+    let courierRec: typeof couriers.$inferSelect | null = null;
+    let computedCourierDeduction = 0;
+    let computedCourierNet = 0;
+    if (paymentMethod === 'COD / Courier' && courierId) {
+      const foundCourier = await db.query.couriers.findFirst({ where: eq(couriers.id, courierId) });
+      if (!foundCourier) {
+        return NextResponse.json({ success: false, error: 'Selected courier does not exist' }, { status: 404 });
+      }
+      courierRec = foundCourier;
+      computedCourierDeduction = Number(((computedTotal * courierDeductionPercent) / 100).toFixed(2));
+      computedCourierNet = Math.max(0, Number((computedTotal - computedCourierDeduction).toFixed(2)));
+    }
+
+    // 6. Execute all writes atomically in one db.batch transaction
+    const batchStatements: any[] = [
+      db.insert(orders).values({
+        id: orderId,
+        invoiceNumber,
+        customerId: targetCustomerId,
+        customerName,
+        customerPhone,
+        customerCity,
+        branchId,
+        orderType,
+        orderStatus: 'Completed',
+        paymentMethod,
+        subtotalAmount: computedSubtotal.toFixed(2),
+        discountAmount: cleanDiscount.toFixed(2),
+        shippingCharges: cleanShipping.toFixed(2),
+        totalAmount: computedTotal.toFixed(2),
+        cashReceived: cleanCash.toFixed(2),
+        onlineReceived: cleanOnline.toFixed(2),
+        bankAccountId: bankAccountId || null,
+        bankAccountName: bankAccountName || null,
+        courierId: courierRec ? courierRec.id : null,
+        courierName: courierRec ? courierRec.name : null,
+        courierDeductionPercent: courierDeductionPercent.toFixed(2),
+        courierDeductionAmount: computedCourierDeduction.toFixed(2),
+        courierNetReceivable: computedCourierNet.toFixed(2),
+        paymentProofUrl: paymentProofUrl || null,
+        changeReturned: computedChange.toFixed(2),
+        netBalanceAdded: computedNetBalanceAdded.toFixed(2),
+        remarks,
+        createdByUserId,
+        createdAt: effectiveOrderDate,
+      }),
+      db.insert(orderItems).values(itemRecords),
+    ];
+
+    for (const [prodId, needed] of stockNeededByProduct.entries()) {
+      batchStatements.push(
+        db
+          .update(productBranchStock)
+          .set({
+            stockQuantity: sql`${productBranchStock.stockQuantity} - ${needed}`,
+            updatedAt: new Date(),
+          })
+          .where(
+            and(
+              eq(productBranchStock.productId, prodId),
+              eq(productBranchStock.branchId, branchId),
+              sql`${productBranchStock.stockQuantity} >= ${needed}`
+            )
+          ),
+        db
+          .update(products)
+          .set({
+            totalStock: sql`GREATEST(0, ${products.totalStock} - ${needed})`,
+            updatedAt: new Date(),
+          })
+          .where(eq(products.id, prodId))
+      );
+    }
+
+    if (computedNetBalanceAdded > 0 && existingCust) {
+      const currentBal = Number(existingCust.currentBalance || 0);
+      const updatedBal = Number((currentBal + computedNetBalanceAdded).toFixed(2));
+
+      batchStatements.push(
+        db
+          .update(customers)
+          .set({
+            currentBalance: sql`${customers.currentBalance} + ${computedNetBalanceAdded.toFixed(2)}::numeric`,
+          })
+          .where(eq(customers.id, existingCust.id)),
+        db.insert(customerLedgerTransactions).values({
+          id: `CLT-${crypto.randomUUID().slice(0, 12)}`,
+          customerId: existingCust.id,
+          orderId,
+          voucherNumber: invoiceNumber,
+          transactionType: 'Sale Invoice',
+          description: `Sale Invoice #${invoiceNumber} (${items.length} items) [by ${createdByUserId}]`,
+          debitAmount: computedNetBalanceAdded.toFixed(2),
+          creditAmount: '0.00',
+          runningBalance: updatedBal.toFixed(2),
+          collectorName: collectorName || 'Counter Cashier',
+          proofUrl: paymentProofUrl || null,
+          transactionDate: effectiveOrderDate,
+        })
+      );
+    }
+
+    if (courierRec && computedCourierNet > 0) {
+      const curCourierBal = Number(courierRec.currentBalance || 0);
+      const nextCourierBal = Number((curCourierBal + computedCourierNet).toFixed(2));
+
+      batchStatements.push(
+        db
+          .update(couriers)
+          .set({
+            currentBalance: sql`${couriers.currentBalance} + ${computedCourierNet.toFixed(2)}::numeric`,
+            updatedAt: new Date(),
+          })
+          .where(eq(couriers.id, courierRec.id)),
+        db.insert(courierLedgerTransactions).values({
+          id: `CTX-${crypto.randomUUID().slice(0, 12)}`,
           courierId: courierRec.id,
           orderId,
           invoiceNumber,
           transactionType: 'COD_DISPATCH',
-          grossAmount: parseFloat(String(totalAmount || 0)).toFixed(2),
-          deductionPercent: dedPct.toFixed(2),
-          deductionAmount: dedAmt.toFixed(2),
-          netAmount: netCourierRec.toFixed(2),
+          grossAmount: computedTotal.toFixed(2),
+          deductionPercent: courierDeductionPercent.toFixed(2),
+          deductionAmount: computedCourierDeduction.toFixed(2),
+          netAmount: computedCourierNet.toFixed(2),
           runningBalance: nextCourierBal.toFixed(2),
           bankAccountName: null,
-          description: `COD Invoice #${invoiceNumber} (${customerName}) — ${dedPct}% Tax/Fee Deducted`,
+          description: `COD Invoice #${invoiceNumber} (${customerName}) — ${courierDeductionPercent}% Tax/Fee Deducted`,
           transactionDate: effectiveOrderDate,
-        });
-
-        await db
-          .update(couriers)
-          .set({
-            currentBalance: nextCourierBal.toFixed(2),
-            updatedAt: new Date(),
-          })
-          .where(eq(couriers.id, courierRec.id));
-      }
+        })
+      );
     }
 
-    // 4. Notification
-    await db.insert(notifications).values({
-      id: `NOTIF-${Date.now()}`,
-      title: `New Counter Order #${invoiceNumber}`,
-      description: `Order created for ${customerName}. Amount: Rs. ${parseFloat(totalAmount).toLocaleString()}`,
-      notificationType: 'orders',
-      branchId,
-      isRead: false,
-      isUrgent: false,
-      actionUrl: `/dashboard/orders?search=${invoiceNumber}`,
-      actionLabel: 'View Order',
-      createdAt: new Date(),
-    });
+    batchStatements.push(
+      db.insert(notifications).values({
+        id: `NOTIF-${crypto.randomUUID().slice(0, 12)}`,
+        title: `New Counter Order #${invoiceNumber}`,
+        description: `Order created for ${customerName}. Amount: Rs. ${computedTotal.toLocaleString()}`,
+        notificationType: 'orders',
+        branchId,
+        isRead: false,
+        isUrgent: false,
+        actionUrl: `/dashboard/orders?search=${invoiceNumber}`,
+        actionLabel: 'View Order',
+        createdAt: new Date(),
+      })
+    );
 
-    return NextResponse.json({
+    await db.batch(batchStatements as [any, ...any[]]);
+
+    const responsePayload = {
       success: true,
       data: {
         orderId,
         invoiceNumber,
-        totalAmount,
+        subtotalAmount: computedSubtotal,
+        discountAmount: cleanDiscount,
+        shippingCharges: cleanShipping,
+        totalAmount: computedTotal,
+        changeReturned: computedChange,
+        netBalanceAdded: computedNetBalanceAdded,
       },
       message: `Invoice #${invoiceNumber} generated successfully.`,
-    });
+    };
+
+    if (idempotencyKey) {
+      orderIdempotencyCache.set(idempotencyKey, {
+        payload: responsePayload,
+        expiresAt: Date.now() + 10 * 60 * 1000,
+      });
+    }
+
+    return NextResponse.json(responsePayload);
   } catch (error) {
     console.error('POST /api/orders error:', error);
     return NextResponse.json(

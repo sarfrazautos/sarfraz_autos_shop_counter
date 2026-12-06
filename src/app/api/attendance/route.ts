@@ -1,3 +1,4 @@
+import { requireAdmin } from '@/lib/session';
 import { NextRequest, NextResponse } from 'next/server';
 import { db } from '@/db';
 import { attendanceRecords, teamMembers, branches } from '@/schema';
@@ -5,6 +6,9 @@ import { sql, and, eq, desc } from 'drizzle-orm';
 
 export async function GET(req: NextRequest) {
   try {
+    const authCheck = await requireAdmin(req);
+    if (authCheck.errorResponse) return authCheck.errorResponse;
+
     const { searchParams } = new URL(req.url);
     const page = Math.max(1, parseInt(searchParams.get('page') || '1', 10));
     const pageSize = Math.min(100, Math.max(1, parseInt(searchParams.get('pageSize') || '50', 10)));
@@ -14,51 +18,9 @@ export async function GET(req: NextRequest) {
     const branchId = searchParams.get('branchId');
     const status = searchParams.get('status');
 
-    const today = new Date().toISOString().split('T')[0];
+    const today = new Date(Date.now() + 5 * 60 * 60 * 1000).toISOString().split('T')[0];
     const targetDate = dateParam || today;
-
-    // Automatically ensure all active team members have an attendance record for today
-    if (targetDate === today) {
-      try {
-        const activeMembers = await db
-          .select({
-            id: teamMembers.id,
-            branchId: teamMembers.branchId,
-          })
-          .from(teamMembers)
-          .where(eq(teamMembers.status, 'active'));
-
-        if (activeMembers.length > 0) {
-          const existingToday = await db
-            .select({ employeeId: attendanceRecords.employeeId })
-            .from(attendanceRecords)
-            .where(eq(attendanceRecords.attendanceDate, today));
-
-          const existingSet = new Set(existingToday.map((r) => r.employeeId));
-          const missing = activeMembers.filter((m) => !existingSet.has(m.id));
-
-          if (missing.length > 0) {
-            await db.insert(attendanceRecords).values(
-              missing.map((m) => ({
-                id: `ATT-${m.id}-${today}`,
-                employeeId: m.id,
-                branchId: m.branchId || 'main',
-                attendanceDate: today,
-                status: 'present',
-                checkInTime: '09:00 AM',
-                checkOutTime: '--',
-                shiftTiming: '09:00 AM - 07:00 PM',
-                overtimeHours: '0.00',
-                notes: 'Auto rostered',
-                createdAt: new Date(),
-              }))
-            );
-          }
-        }
-      } catch (e) {
-        console.warn('Roster sync warning in GET /api/attendance:', e);
-      }
-    }
+    void targetDate;
 
     const conditions = [];
 
@@ -149,11 +111,14 @@ export async function GET(req: NextRequest) {
 
 export async function POST(req: NextRequest) {
   try {
+    const authCheck = await requireAdmin(req);
+    if (authCheck.errorResponse) return authCheck.errorResponse;
+
     const body = await req.json();
     const {
       employeeId,
       branchId = 'main',
-      attendanceDate = new Date().toISOString().split('T')[0],
+      attendanceDate = new Date(Date.now() + 5 * 60 * 60 * 1000).toISOString().split('T')[0],
       status = 'present',
       checkInTime = '09:00 AM',
       checkOutTime = '--',

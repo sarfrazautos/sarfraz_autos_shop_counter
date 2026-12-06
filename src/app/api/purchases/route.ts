@@ -1,3 +1,5 @@
+import crypto from 'node:crypto';
+import { requireAdmin } from '@/lib/session';
 import { NextRequest, NextResponse } from 'next/server';
 import { db } from '@/db';
 import {
@@ -6,13 +8,20 @@ import {
   productBranchStock,
   products,
   vendors,
+  branches,
   vendorLedgerTransactions,
 } from '@/schema';
-import { sql, and, eq, ilike, desc } from 'drizzle-orm';
+import { sql, and, eq, desc, inArray } from 'drizzle-orm';
 import { parseBackDateInput } from '@/lib/date-utils';
+import { createPurchaseSchema } from '@/lib/purchases/purchase-validation';
+
+const purchaseIdempotencyCache = new Map<string, { payload: any; expiresAt: number }>();
 
 export async function GET(req: NextRequest) {
   try {
+    const authCheck = await requireAdmin(req);
+    if (authCheck.errorResponse) return authCheck.errorResponse;
+
     const { searchParams } = new URL(req.url);
     const page = Math.max(1, parseInt(searchParams.get('page') || '1', 10));
     const pageSize = 12;
@@ -115,117 +124,220 @@ export async function GET(req: NextRequest) {
 
 export async function POST(req: NextRequest) {
   try {
-    const body = await req.json();
-    const {
-      vendorId,
-      vendorName,
-      invoiceNumber,
-      branchId = 'main',
-      items,
-      paidAmount = 0,
-      discountMode = 'percent',
-      discountInput = 0,
-      discountAmount = 0,
-      billAttachmentUrl,
-      remarks,
-      purchaseDate,
-    } = body;
+    const authCheck = await requireAdmin(req);
+    if (authCheck.errorResponse) return authCheck.errorResponse;
 
-    const effectivePurchaseDate = parseBackDateInput(purchaseDate);
-
-    if (!vendorId || !items || !Array.isArray(items) || items.length === 0) {
-      return NextResponse.json({ error: 'Vendor and at least 1 item are required' }, { status: 400 });
+    const idempotencyKey = req.headers.get('idempotency-key')?.trim();
+    if (idempotencyKey) {
+      const cached = purchaseIdempotencyCache.get(idempotencyKey);
+      if (cached && cached.expiresAt > Date.now()) {
+        return NextResponse.json(cached.payload);
+      }
     }
 
-    const purchaseId = `PO-${Math.floor(10000 + Math.random() * 90000)}`;
-    const billNumber = invoiceNumber?.trim() || `BILL-${Math.floor(1000 + Math.random() * 9000)}`;
-
-    // Resolve missing productIds from catalog by SKU or name
-    const allCatalogProducts = items.some((it: any) => !it.productId)
-      ? await db.select({ id: products.id, sku: products.sku, name: products.name }).from(products)
-      : [];
-
-    let subtotal = 0;
-    const cleanItems = items.map((it: any, index: number) => {
-      const rate = parseFloat(it.purchaseRate || it.rate || '0');
-      const qty = parseInt(it.quantity || '1', 10);
-      const freeQty = parseInt(it.freeQuantity || '0', 10);
-      const lineTotal = Number((rate * qty).toFixed(2));
-      subtotal += lineTotal;
-
-      let resolvedProductId = it.productId;
-      if (!resolvedProductId && allCatalogProducts.length > 0) {
-        const skuLower = String(it.sku || '').trim().toLowerCase();
-        const nameLower = String(it.productName || it.name || '').trim().toLowerCase();
-        const matched =
-          allCatalogProducts.find((p) => skuLower && p.sku.toLowerCase() === skuLower) ||
-          allCatalogProducts.find((p) => nameLower && p.name.toLowerCase() === nameLower) ||
-          allCatalogProducts.find(
-            (p) =>
-              nameLower &&
-              (p.name.toLowerCase().includes(nameLower) || nameLower.includes(p.name.toLowerCase()))
-          );
-        resolvedProductId = matched?.id;
-      }
-
-      const discPct = parseFloat(it.discountPercent || '0') || 0;
-      const schemeParts: string[] = [];
-      if (discPct > 0) schemeParts.push(`${discPct}% Disc`);
-      if (freeQty > 0) schemeParts.push(`+${freeQty} Free`);
-      if (it.isNetScheme) schemeParts.push('Net Scheme');
-
-      return {
-        id: `${purchaseId}-ITM-${index + 1}`,
-        purchaseId,
-        productId: resolvedProductId,
-        productName: it.productName || it.name,
-        sku: it.sku || 'SKU-GEN',
-        bikeModel: it.bikeModel || 'Universal',
-        purchaseRate: rate.toFixed(2),
-        quantity: qty,
-        freeQuantity: freeQty,
-        isNetScheme: Boolean(it.isNetScheme),
-        schemeNote: it.schemeNote || (schemeParts.length > 0 ? schemeParts.join(' • ') : null),
-        lineTotal: lineTotal.toFixed(2),
-        totalReceivedQty: qty + freeQty,
-      };
-    });
-
-    const rawDisc = parseFloat(String(discountInput || discountAmount || '0')) || 0;
-    const computedDiscount =
-      discountMode === 'percent'
-        ? Math.min(subtotal, Number(((subtotal * Math.max(0, rawDisc)) / 100).toFixed(2)))
-        : Math.min(subtotal, Math.max(0, parseFloat(String(discountAmount || rawDisc)) || 0));
-    const netTotal = Math.max(0, Number((subtotal - computedDiscount).toFixed(2)));
-
-    const paid = parseFloat(paidAmount || '0') || 0;
-    const balanceDue = Math.max(0, netTotal - paid);
-    const paymentStatus = balanceDue <= 0 ? 'Paid' : paid > 0 ? 'Partial' : 'Unpaid';
-
-    const unmatchedItems = cleanItems.filter((it) => !it.productId);
-    if (unmatchedItems.length > 0) {
+    const body = await req.json();
+    const parsed = createPurchaseSchema.safeParse(body);
+    if (!parsed.success) {
+      const firstIssue = parsed.error.issues[0];
       return NextResponse.json(
-        {
-          error: `Unmatched catalog product(s): ${unmatchedItems
-            .slice(0, 5)
-            .map((i) => i.productName)
-            .join(', ')}. Please link each item to a catalog product before saving.`,
-        },
+        { error: firstIssue?.message || 'Invalid purchase payload', issues: parsed.error.issues },
         { status: 400 }
       );
     }
 
-    // 1. Insert Purchase
-    const [newPurchase] = await db
-      .insert(purchases)
-      .values({
+    const {
+      vendorId,
+      invoiceNumber,
+      branchId,
+      items,
+      paidAmount,
+      discountMode,
+      discountInput,
+      discountAmount,
+      billAttachmentUrl,
+      remarks,
+      purchaseDate,
+    } = parsed.data;
+
+    const effectivePurchaseDate = parseBackDateInput(purchaseDate);
+
+    // 1. Pre-flight verify Vendor & Branch exist
+    const [vendorRecord, branchRecord] = await Promise.all([
+      db.query.vendors.findFirst({ where: eq(vendors.id, vendorId) }),
+      db.query.branches.findFirst({ where: eq(branches.id, branchId) }),
+    ]);
+
+    if (!vendorRecord) {
+      return NextResponse.json({ error: 'Selected vendor does not exist' }, { status: 404 });
+    }
+    if (!branchRecord) {
+      return NextResponse.json({ error: 'Selected branch does not exist' }, { status: 400 });
+    }
+
+    // 2. Pre-flight resolve & verify every item against catalog products
+    const providedIds = Array.from(new Set(items.map((it) => it.productId).filter((id): id is string => Boolean(id))));
+    const needsLookup = items.some((it) => !it.productId);
+    const catalogRows = needsLookup
+      ? await db
+          .select({ id: products.id, sku: products.sku, name: products.name, bikeModel: products.bikeModel })
+          .from(products)
+      : providedIds.length > 0
+      ? await db
+          .select({ id: products.id, sku: products.sku, name: products.name, bikeModel: products.bikeModel })
+          .from(products)
+          .where(inArray(products.id, providedIds))
+      : [];
+
+    const byId = new Map(catalogRows.map((p) => [p.id, p]));
+
+    const purchaseId = `PO-${crypto.randomUUID().slice(0, 8).toUpperCase()}`;
+    const billNumber = invoiceNumber?.trim() || `BILL-${crypto.randomUUID().slice(0, 8).toUpperCase()}`;
+
+    // Check duplicate (vendorId, invoiceNumber)
+    const duplicateBill = await db.query.purchases.findFirst({
+      where: and(eq(purchases.vendorId, vendorId), eq(purchases.invoiceNumber, billNumber)),
+      columns: { id: true },
+    });
+    if (duplicateBill) {
+      return NextResponse.json(
+        { error: `Purchase bill #${billNumber} already exists for vendor ${vendorRecord.name}.` },
+        { status: 409 }
+      );
+    }
+
+    let subtotal = 0;
+    const cleanItems: Array<{
+      id: string;
+      purchaseId: string;
+      productId: string;
+      productName: string;
+      sku: string;
+      bikeModel: string;
+      purchaseRate: string;
+      quantity: number;
+      freeQuantity: number;
+      isNetScheme: boolean;
+      schemeNote: string | null;
+      lineTotal: string;
+      totalReceivedQty: number;
+    }> = [];
+
+    for (let index = 0; index < items.length; index++) {
+      const it = items[index];
+      let matched = it.productId ? byId.get(it.productId) : undefined;
+
+      if (!matched && !it.productId) {
+        const skuLower = (it.sku || '').trim().toLowerCase();
+        const nameLower = (it.productName || it.name || '').trim().toLowerCase();
+        matched =
+          catalogRows.find((p) => skuLower && p.sku.toLowerCase() === skuLower) ||
+          catalogRows.find((p) => nameLower && p.name.toLowerCase() === nameLower) ||
+          catalogRows.find(
+            (p) => nameLower && (p.name.toLowerCase().includes(nameLower) || nameLower.includes(p.name.toLowerCase()))
+          );
+      }
+
+      if (!matched) {
+        return NextResponse.json(
+          {
+            error: `Invalid or unknown catalog product at line ${index + 1} (${it.productName || it.sku || it.productId || 'Unknown'}).`,
+          },
+          { status: 400 }
+        );
+      }
+
+      const lineTotal = Number((it.purchaseRate * it.quantity).toFixed(2));
+      subtotal = Number((subtotal + lineTotal).toFixed(2));
+
+      const schemeParts: string[] = [];
+      if (it.discountPercent > 0) schemeParts.push(`${it.discountPercent}% Disc`);
+      if (it.freeQuantity > 0) schemeParts.push(`+${it.freeQuantity} Free`);
+      if (it.isNetScheme) schemeParts.push('Net Scheme');
+
+      cleanItems.push({
+        id: `${purchaseId}-ITM-${index + 1}`,
+        purchaseId,
+        productId: matched.id,
+        productName: matched.name,
+        sku: matched.sku,
+        bikeModel: matched.bikeModel,
+        purchaseRate: it.purchaseRate.toFixed(2),
+        quantity: it.quantity,
+        freeQuantity: it.freeQuantity,
+        isNetScheme: it.isNetScheme,
+        schemeNote: it.schemeNote || (schemeParts.length > 0 ? schemeParts.join(' • ') : null),
+        lineTotal: lineTotal.toFixed(2),
+        totalReceivedQty: it.quantity + it.freeQuantity,
+      });
+    }
+
+    // 3. Server-side discount & total math
+    let computedDiscount = 0;
+    let rawDiscLabel = 0;
+    if (discountMode === 'percent') {
+      const pct = discountInput ?? 0;
+      if (pct > 100) {
+        return NextResponse.json({ error: 'Percentage discount cannot exceed 100%.' }, { status: 400 });
+      }
+      rawDiscLabel = pct;
+      computedDiscount = Number(((subtotal * pct) / 100).toFixed(2));
+    } else {
+      const flat = discountAmount ?? discountInput ?? 0;
+      if (flat > subtotal) {
+        return NextResponse.json({ error: 'Discount amount cannot exceed bill subtotal.' }, { status: 400 });
+      }
+      rawDiscLabel = flat;
+      computedDiscount = Number(flat.toFixed(2));
+    }
+
+    const netTotal = Math.max(0, Number((subtotal - computedDiscount).toFixed(2)));
+    const paid = Number(paidAmount.toFixed(2));
+    if (paid > netTotal) {
+      return NextResponse.json(
+        { error: `Paid amount (Rs. ${paid.toLocaleString()}) cannot exceed net bill total (Rs. ${netTotal.toLocaleString()}).` },
+        { status: 400 }
+      );
+    }
+
+    const balanceDue = Math.max(0, Number((netTotal - paid).toFixed(2)));
+    const paymentStatus = balanceDue <= 0 ? 'Paid' : paid > 0 ? 'Partial' : 'Unpaid';
+
+    // Aggregate per-product stock additions in case same product appears on multiple lines
+    const stockAgg = new Map<string, { totalQty: number; latestRate: string }>();
+    for (const it of cleanItems) {
+      const prev = stockAgg.get(it.productId);
+      stockAgg.set(it.productId, {
+        totalQty: (prev?.totalQty || 0) + it.totalReceivedQty,
+        latestRate: it.purchaseRate,
+      });
+    }
+
+    const productIdsToUpdate = Array.from(stockAgg.keys());
+    const existingBranchStocks = await db
+      .select({ productId: productBranchStock.productId })
+      .from(productBranchStock)
+      .where(and(inArray(productBranchStock.productId, productIdsToUpdate), eq(productBranchStock.branchId, branchId)));
+    const existingBranchSet = new Set(existingBranchStocks.map((s) => s.productId));
+
+    const currentBal = parseFloat(vendorRecord.currentBalance || '0');
+    const newBalAfterBill = Number((currentBal + netTotal).toFixed(2));
+    const finalBal = Number((newBalAfterBill - paid).toFixed(2));
+    const netBalanceDelta = Number((netTotal - paid).toFixed(2));
+    const discNote =
+      computedDiscount > 0
+        ? ` | Disc: -Rs. ${computedDiscount.toLocaleString()} (${discountMode === 'percent' ? `${rawDiscLabel}%` : 'Flat'})`
+        : '';
+
+    // 4. Execute all writes atomically in a single db.batch transaction
+    const batchStatements: any[] = [
+      db.insert(purchases).values({
         id: purchaseId,
         invoiceNumber: billNumber,
         vendorId,
-        vendorName: vendorName || 'Vendor',
+        vendorName: vendorRecord.name,
         branchId,
         subtotalAmount: subtotal.toFixed(2),
-        discountMode: discountMode === 'fixed' ? 'fixed' : 'percent',
+        discountMode,
         discountAmount: computedDiscount.toFixed(2),
         totalAmount: netTotal.toFixed(2),
         paidAmount: paid.toFixed(2),
@@ -234,76 +346,47 @@ export async function POST(req: NextRequest) {
         billAttachmentUrl: billAttachmentUrl || null,
         remarks: remarks?.trim() || null,
         purchaseDate: effectivePurchaseDate,
-      })
-      .returning();
+      }),
+      db.insert(purchaseItems).values(cleanItems.map(({ totalReceivedQty, ...rest }) => rest)),
+    ];
 
-    // 2. Insert Purchase Items
-    await db.insert(purchaseItems).values(
-      cleanItems.map(({ totalReceivedQty, ...rest }) => rest)
-    );
-
-    // 3. Update Inventory Stock (Add received units including free units)
-    for (const it of cleanItems) {
-      if (it.productId) {
-        // Increment branch stock
-        const existingStock = await db.query.productBranchStock.findFirst({
-          where: and(
-            eq(productBranchStock.productId, it.productId),
-            eq(productBranchStock.branchId, branchId)
-          ),
-        });
-
-        if (existingStock) {
-          await db
+    for (const [prodId, agg] of stockAgg.entries()) {
+      if (existingBranchSet.has(prodId)) {
+        batchStatements.push(
+          db
             .update(productBranchStock)
             .set({
-              stockQuantity: existingStock.stockQuantity + it.totalReceivedQty,
+              stockQuantity: sql`${productBranchStock.stockQuantity} + ${agg.totalQty}`,
               updatedAt: new Date(),
             })
-            .where(
-              and(
-                eq(productBranchStock.productId, it.productId),
-                eq(productBranchStock.branchId, branchId)
-              )
-            );
-        } else {
-          await db.insert(productBranchStock).values({
-            id: `stk-${Date.now()}-${Math.floor(100 + Math.random() * 900)}`,
-            productId: it.productId,
+            .where(and(eq(productBranchStock.productId, prodId), eq(productBranchStock.branchId, branchId)))
+        );
+      } else {
+        batchStatements.push(
+          db.insert(productBranchStock).values({
+            id: `stk-${crypto.randomUUID().slice(0, 12)}`,
+            productId: prodId,
             branchId,
-            stockQuantity: it.totalReceivedQty,
-          });
-        }
+            stockQuantity: agg.totalQty,
+          })
+        );
+      }
 
-        // Increment total product stock
-        await db
+      batchStatements.push(
+        db
           .update(products)
           .set({
-            totalStock: sql`${products.totalStock} + ${it.totalReceivedQty}`,
-            costPrice: it.purchaseRate, // Update latest cost price
+            totalStock: sql`${products.totalStock} + ${agg.totalQty}`,
+            costPrice: agg.latestRate,
             updatedAt: new Date(),
           })
-          .where(eq(products.id, it.productId));
-      }
+          .where(eq(products.id, prodId))
+      );
     }
 
-    // 4. Update Vendor Khata (Vendor Ledger)
-    const vendorRecord = await db.query.vendors.findFirst({
-      where: eq(vendors.id, vendorId),
-    });
-
-    if (vendorRecord) {
-      const currentBal = parseFloat(vendorRecord.currentBalance || '0');
-      const newBalAfterBill = currentBal + netTotal;
-      const finalBal = newBalAfterBill - paid;
-      const discNote =
-        computedDiscount > 0
-          ? ` | Disc: -Rs. ${computedDiscount.toLocaleString()} (${discountMode === 'percent' ? `${rawDisc}%` : 'Flat'})`
-          : '';
-
-      // Bill transaction
-      await db.insert(vendorLedgerTransactions).values({
-        id: `VTX-${Date.now()}-BILL`,
+    batchStatements.push(
+      db.insert(vendorLedgerTransactions).values({
+        id: `VTX-${crypto.randomUUID().slice(0, 12)}`,
         vendorId,
         purchaseId,
         transactionType: 'BILL',
@@ -312,14 +395,15 @@ export async function POST(req: NextRequest) {
         paymentMode: 'On Bill Credit',
         referenceNumber: billNumber,
         proofAttachmentUrl: billAttachmentUrl || null,
-        description: `Purchase Bill #${billNumber} (${cleanItems.length} items received in ${branchId})${discNote}`,
+        description: `Purchase Bill #${billNumber} (${cleanItems.length} items received in ${branchId})${discNote} [by ${authCheck.user.email}]`,
         transactionDate: effectivePurchaseDate,
-      });
+      })
+    );
 
-      // If paid amount > 0, insert payment transaction
-      if (paid > 0) {
-        await db.insert(vendorLedgerTransactions).values({
-          id: `VTX-${Date.now()}-PAY`,
+    if (paid > 0) {
+      batchStatements.push(
+        db.insert(vendorLedgerTransactions).values({
+          id: `VTX-${crypto.randomUUID().slice(0, 12)}`,
           vendorId,
           purchaseId,
           transactionType: 'PAYMENT',
@@ -328,23 +412,50 @@ export async function POST(req: NextRequest) {
           paymentMode: 'Cash / Bank',
           referenceNumber: `PAY-${billNumber}`,
           proofAttachmentUrl: null,
-          description: `Advance / Immediate Payment against Bill #${billNumber}`,
+          description: `Immediate Payment against Bill #${billNumber} [by ${authCheck.user.email}]`,
           transactionDate: effectivePurchaseDate,
-        });
-      }
-
-      await db
-        .update(vendors)
-        .set({
-          currentBalance: finalBal.toFixed(2),
         })
-        .where(eq(vendors.id, vendorId));
+      );
     }
 
-    return NextResponse.json({
-      purchase: newPurchase,
+    batchStatements.push(
+      db
+        .update(vendors)
+        .set({
+          currentBalance: sql`${vendors.currentBalance} + ${netBalanceDelta.toFixed(2)}::numeric`,
+        })
+        .where(eq(vendors.id, vendorId))
+    );
+
+    await db.batch(batchStatements as [any, ...any[]]);
+
+    const responsePayload = {
+      purchase: {
+        id: purchaseId,
+        invoiceNumber: billNumber,
+        vendorId,
+        vendorName: vendorRecord.name,
+        branchId,
+        subtotalAmount: subtotal.toFixed(2),
+        discountMode,
+        discountAmount: computedDiscount.toFixed(2),
+        totalAmount: netTotal.toFixed(2),
+        paidAmount: paid.toFixed(2),
+        balanceDue: balanceDue.toFixed(2),
+        paymentStatus,
+        purchaseDate: effectivePurchaseDate,
+      },
       message: `Purchase Bill #${billNumber} recorded and ${cleanItems.length} items added to stock successfully!`,
-    });
+    };
+
+    if (idempotencyKey) {
+      purchaseIdempotencyCache.set(idempotencyKey, {
+        payload: responsePayload,
+        expiresAt: Date.now() + 10 * 60 * 1000,
+      });
+    }
+
+    return NextResponse.json(responsePayload);
   } catch (error: any) {
     console.error('Error creating purchase:', error);
     return NextResponse.json({ error: error.message || 'Failed to record purchase' }, { status: 500 });

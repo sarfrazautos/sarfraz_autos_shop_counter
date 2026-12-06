@@ -1,15 +1,12 @@
 import { NextResponse } from 'next/server';
 import type { NextRequest } from 'next/server';
+import { getAdminSession, verifyRiderDeviceToken } from '@/lib/session';
 
 export default async function proxy(request: NextRequest) {
   const { pathname } = request.nextUrl;
 
-  // Verify administrative session token from cookies
-  const sessionToken =
-    request.cookies.get('sarfraz_auth_session')?.value ||
-    request.cookies.get('better-auth.session_token')?.value;
-
-  const isAuthenticated = Boolean(sessionToken && sessionToken.trim().length > 0);
+  const adminUser = await getAdminSession(request);
+  const isAuthenticated = Boolean(adminUser);
 
   // 1. Root redirect: authenticated to /dashboard, unauthenticated to /auth
   if (pathname === '/') {
@@ -38,12 +35,21 @@ export default async function proxy(request: NextRequest) {
 
   // 4. Backend API Route Guard: Lock all private API routes
   if (pathname.startsWith('/api')) {
-    // Delivery rider mobile pings and auth provider endpoints are exempt
-    const isPublicApi =
-      pathname.startsWith('/api/auth') ||
-      pathname.startsWith('/api/riders');
+    // Only Better Auth endpoints are public; rider location ping requires per-device token
+    if (pathname.startsWith('/api/auth')) {
+      return NextResponse.next();
+    }
 
-    if (!isPublicApi && !isAuthenticated) {
+    const riderPingMatch = pathname.match(/^\/api\/riders\/([^/]+)\/location$/);
+    if (riderPingMatch && request.method === 'POST') {
+      const riderId = riderPingMatch[1];
+      const deviceToken = request.headers.get('x-rider-token');
+      if (await verifyRiderDeviceToken(riderId, deviceToken)) {
+        return NextResponse.next();
+      }
+    }
+
+    if (!isAuthenticated) {
       return NextResponse.json(
         {
           success: false,

@@ -16,13 +16,12 @@ import {
 	MessageCircle,
 	Calendar,
 } from "lucide-react";
-import * as XLSX from "xlsx";
 import { toast } from "sonner";
 import type { ExcelImportRow } from "./types";
 import type { VendorProfile } from "@/components/Vendors/types";
 import type { ProductItem } from "@/components/Products/types";
 import { BRANCHES, type BranchId } from "@/components/Counter/types";
-import { parseExcelMatrix, type ParsedBillResult } from "@/lib/purchases/bill-parser";
+import type { ParsedBillResult } from "@/lib/purchases/bill-parser";
 
 interface ExcelPurchaseImportProps {
 	vendors: VendorProfile[];
@@ -186,27 +185,19 @@ export function ExcelPurchaseImport({
 		setFileName(file.name);
 
 		try {
-			if (file.name.toLowerCase().endsWith(".pdf") || file.type === "application/pdf") {
-				const formData = new FormData();
-				formData.append("file", file);
-				const res = await fetch("/api/purchases/parse-pdf", {
-					method: "POST",
-					body: formData,
-				});
-				const data = await res.json();
-				if (!res.ok || !data.parsed) {
-					throw new Error(data.error || "Failed to parse PDF bill");
-				}
-				applyParsedResult(data.parsed, file.name);
-			} else {
-				const data = await file.arrayBuffer();
-				const workbook = XLSX.read(data, { type: "array" });
-				const sheetName = workbook.SheetNames[0];
-				const worksheet = workbook.Sheets[sheetName];
-				const matrix = XLSX.utils.sheet_to_json<unknown[]>(worksheet, { header: 1, defval: "" });
-				const parsed = parseExcelMatrix(matrix);
-				applyParsedResult(parsed, file.name);
+			const isPdf = file.name.toLowerCase().endsWith(".pdf") || file.type === "application/pdf";
+			const endpoint = isPdf ? "/api/purchases/parse-pdf" : "/api/purchases/parse-excel";
+			const formData = new FormData();
+			formData.append("file", file);
+			const res = await fetch(endpoint, {
+				method: "POST",
+				body: formData,
+			});
+			const data = await res.json();
+			if (!res.ok || !data.parsed) {
+				throw new Error(data.error || `Failed to parse ${isPdf ? "PDF" : "spreadsheet"} bill`);
 			}
+			applyParsedResult(data.parsed, file.name);
 		} catch (err: any) {
 			console.error("Error reading purchase file:", err);
 			const msg =

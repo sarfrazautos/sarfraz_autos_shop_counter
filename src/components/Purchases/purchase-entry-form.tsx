@@ -232,13 +232,13 @@ export function PurchaseEntryForm() {
 	const totalBilledQty = items.reduce((sum, it) => sum + it.quantity, 0);
 	const totalFreeQty = items.reduce((sum, it) => sum + it.freeQuantity, 0);
 	const totalDelivered = totalBilledQty + totalFreeQty;
-	const grossSubtotal = items.reduce((sum, it) => sum + it.lineTotal, 0);
+	const grossSubtotal = Number(items.reduce((sum, it) => sum + it.lineTotal, 0).toFixed(2));
 	const rawDiscountVal = parseFloat(discountInput.replace(/[^0-9.]/g, "")) || 0;
 	const discountValue =
 		discountMode === "percent"
-			? Math.min(grossSubtotal, Math.round((grossSubtotal * Math.max(0, rawDiscountVal)) / 100))
-			: Math.min(grossSubtotal, Math.max(0, rawDiscountVal));
-	const totalBillPKR = Math.max(0, grossSubtotal - discountValue);
+			? Math.min(grossSubtotal, Number(((grossSubtotal * Math.max(0, rawDiscountVal)) / 100).toFixed(2)))
+			: Math.min(grossSubtotal, Number(Math.max(0, rawDiscountVal).toFixed(2)));
+	const totalBillPKR = Math.max(0, Number((grossSubtotal - discountValue).toFixed(2)));
 
 	// Submit Manual Purchase
 	const handleSubmitManualPurchase = async () => {
@@ -278,11 +278,13 @@ export function PurchaseEntryForm() {
 		try {
 			const res = await fetch("/api/purchases", {
 				method: "POST",
-				headers: { "Content-Type": "application/json" },
+				headers: {
+					"Content-Type": "application/json",
+					"Idempotency-Key": crypto.randomUUID(),
+				},
 				body: JSON.stringify({
 					vendorId: selectedVendorId,
-					vendorName: vendor?.name || "Vendor",
-					invoiceNumber: billNumber || `BILL-${Date.now().toString().slice(-5)}`,
+					invoiceNumber: billNumber || undefined,
 					purchaseDate: purchaseDate || undefined,
 					branchId,
 					paidAmount: paidAmount || 0,
@@ -303,12 +305,12 @@ export function PurchaseEntryForm() {
 			toast.success(okMsg);
 			setSavedBillSummary({
 				invoiceNumber: data.purchase.invoiceNumber,
-				vendorName: vendor?.name || "Vendor",
+				vendorName: data.purchase.vendorName || vendor?.name || "Vendor",
 				vendorPhone: vendor?.phone,
 				purchaseDate: purchaseDate || new Date().toISOString().split("T")[0],
-				netTotal: totalBillPKR,
-				paidAmount: paidAmount || 0,
-				balanceDue: Math.max(0, totalBillPKR - (paidAmount || 0)),
+				netTotal: Number(data.purchase.totalAmount ?? totalBillPKR),
+				paidAmount: Number(data.purchase.paidAmount ?? (paidAmount || 0)),
+				balanceDue: Number(data.purchase.balanceDue ?? Math.max(0, totalBillPKR - (paidAmount || 0))),
 				totalUnits: totalDelivered,
 			});
 			setItems([]);

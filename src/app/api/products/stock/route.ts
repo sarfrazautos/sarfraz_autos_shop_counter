@@ -1,3 +1,4 @@
+import { requireAdmin } from '@/lib/session';
 import { NextRequest, NextResponse } from 'next/server';
 import { db } from '@/db';
 import { products, productBranchStock } from '@/schema';
@@ -5,6 +6,9 @@ import { eq, and, sql } from 'drizzle-orm';
 
 export async function POST(req: NextRequest) {
   try {
+    const authCheck = await requireAdmin(req);
+    if (authCheck.errorResponse) return authCheck.errorResponse;
+
     const body = await req.json();
     const { productId, branchId, quantityChange, newQuantity, reason } = body;
 
