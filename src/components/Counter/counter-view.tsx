@@ -48,10 +48,18 @@ import {
 	Landmark,
 	Lock,
 	Truck,
+	Calendar as CalendarIcon,
 } from "lucide-react";
+import { format } from "date-fns";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
+import { Calendar } from "@/components/ui/calendar";
+import {
+	Popover,
+	PopoverContent,
+	PopoverTrigger,
+} from "@/components/ui/popover";
 import {
 	Select,
 	SelectContent,
@@ -271,6 +279,14 @@ export function CounterView() {
 	// Branch selection with localStorage persistence
 	const [activeBranchId, setActiveBranchId] = useState<BranchId>("main");
 	const [orderDate, setOrderDate] = useState<string>("");
+	const [isDatePickerOpen, setIsDatePickerOpen] = useState(false);
+
+	const selectedOrderDateObj = useMemo(() => {
+		if (!orderDate) return undefined;
+		const [y, m, d] = orderDate.split("-").map(Number);
+		if (!y || !m || !d) return undefined;
+		return new Date(y, m - 1, d);
+	}, [orderDate]);
 	const [isHydrated, setIsHydrated] = useState(false);
 
 	// Load stored branch from localStorage on mount
@@ -1270,13 +1286,35 @@ export function CounterView() {
 						<span className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground block">
 							Order / DC Date
 						</span>
-						<Input
-							type="date"
-							value={orderDate}
-							onChange={(e) => setOrderDate(e.target.value)}
-							className="h-8 w-36 text-xs font-mono font-semibold mt-0.5 bg-background text-foreground"
-							title="Order / Delivery Challan Date (back-date allowed)"
-						/>
+						<Popover open={isDatePickerOpen} onOpenChange={setIsDatePickerOpen}>
+							<PopoverTrigger
+								render={
+									<Button
+										type="button"
+										variant="outline"
+										data-empty={!selectedOrderDateObj}
+										className="h-8 w-40 justify-start text-left text-xs font-mono font-semibold mt-0.5 bg-background text-foreground data-[empty=true]:text-muted-foreground cursor-pointer"
+										title="Order / Delivery Challan Date (back-date allowed)"
+									/>
+								}
+							>
+								<CalendarIcon className="size-3.5 mr-1.5 text-muted-foreground shrink-0" />
+								{selectedOrderDateObj ? format(selectedOrderDateObj, "dd MMM yyyy") : <span>Pick a date</span>}
+							</PopoverTrigger>
+							<PopoverContent className="w-auto p-0" align="start">
+								<Calendar
+									mode="single"
+									selected={selectedOrderDateObj}
+									onSelect={(d) => {
+										if (d) {
+											setOrderDate(format(d, "yyyy-MM-dd"));
+											setIsDatePickerOpen(false);
+										}
+									}}
+									disabled={(d) => d > new Date()}
+								/>
+							</PopoverContent>
+						</Popover>
 					</div>
 					<div>
 						<span className="block text-[10px] uppercase font-semibold text-muted-foreground/80">
