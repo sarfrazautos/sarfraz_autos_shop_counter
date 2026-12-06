@@ -25,6 +25,7 @@ import { useRouter } from "next/navigation";
 import { ExcelPurchaseImport } from "./excel-purchase-import";
 import { LastPurchaseBadge } from "./last-purchase-badge";
 import type { PurchaseItem } from "./types";
+import { toast } from "sonner";
 import type { VendorProfile } from "@/components/Vendors/types";
 import type { ProductItem } from "@/components/Products/types";
 import { BRANCHES, type BranchId } from "@/components/Counter/types";
@@ -219,11 +220,31 @@ export function PurchaseEntryForm() {
 	// Submit Manual Purchase
 	const handleSubmitManualPurchase = async () => {
 		if (items.length === 0) {
-			setError("Please add at least one spare part.");
+			const msg = "Please add at least one spare part.";
+			setError(msg);
+			toast.error(msg);
 			return;
 		}
 		if (!selectedVendorId) {
-			setError("Please select a vendor.");
+			const msg = "Please select a vendor.";
+			setError(msg);
+			toast.error(msg);
+			return;
+		}
+
+		const emptyQtyItem = items.find((it) => !it.quantity || it.quantity <= 0);
+		if (emptyQtyItem) {
+			const msg = `Billed Qty is empty for "${emptyQtyItem.productName}". Please enter a quantity greater than 0.`;
+			setError(msg);
+			toast.error(msg);
+			return;
+		}
+
+		const invalidRateItem = items.find((it) => it.purchaseRate === undefined || it.purchaseRate === null || it.purchaseRate < 0);
+		if (invalidRateItem) {
+			const msg = `Cost Rate is invalid for "${invalidRateItem.productName}".`;
+			setError(msg);
+			toast.error(msg);
 			return;
 		}
 
@@ -254,9 +275,9 @@ export function PurchaseEntryForm() {
 			const data = await res.json();
 			if (!res.ok) throw new Error(data.error || "Failed to record purchase bill");
 
-			setSuccessMsg(
-				`Purchase bill #${data.purchase.invoiceNumber} recorded successfully! Stock added to inventory.`
-			);
+			const okMsg = `Purchase bill #${data.purchase.invoiceNumber} recorded successfully! Stock added to inventory.`;
+			setSuccessMsg(okMsg);
+			toast.success(okMsg);
 			setItems([]);
 			setTimeout(() => {
 				router.push("/dashboard/purchases");
@@ -548,9 +569,9 @@ export function PurchaseEntryForm() {
 										<tr>
 											<th className="py-2 px-3 w-8">#</th>
 											<th className="py-2 px-3 min-w-[220px]">Product & Past Price</th>
-											<th className="py-2 px-3 w-28 text-right">Cost Rate</th>
-											<th className="py-2 px-3 w-20 text-center">Billed Qty</th>
-											<th className="py-2 px-3 w-20 text-center">Free Bonus</th>
+											<th className="py-2 px-3 w-32 text-right">Cost Rate</th>
+											<th className="py-2 px-3 w-32 text-center">Billed Qty</th>
+											<th className="py-2 px-3 w-28 text-center">Free Bonus</th>
 											<th className="py-2 px-3 w-24 text-center">Net Scheme</th>
 											<th className="py-2 px-3 w-28 text-right">Total (PKR)</th>
 											<th className="py-2 px-2 w-8 text-center"></th>
@@ -579,47 +600,58 @@ export function PurchaseEntryForm() {
 												{/* Rate Input */}
 												<td className="py-2.5 px-3 text-right">
 													<Input
-														type="number"
-														value={it.purchaseRate}
-														onChange={(e) =>
+														type="text"
+														inputMode="decimal"
+														placeholder="0"
+														value={it.purchaseRate > 0 ? String(it.purchaseRate) : ""}
+														onChange={(e) => {
+															const cleaned = e.target.value.replace(/[^0-9.]/g, "");
 															handleUpdateItem(
 																idx,
 																"purchaseRate",
-																parseFloat(e.target.value) || 0
-															)
-														}
-														className="h-7 text-xs font-mono font-bold text-right"
+																cleaned === "" ? 0 : parseFloat(cleaned) || 0
+															);
+														}}
+														className="h-8 w-28 ml-auto text-xs font-mono font-bold text-right"
 													/>
 												</td>
 												{/* Quantity */}
 												<td className="py-2.5 px-3 text-center">
 													<Input
-														type="number"
-														value={it.quantity}
-														onChange={(e) =>
+														type="text"
+														inputMode="numeric"
+														placeholder="0"
+														value={it.quantity > 0 ? String(it.quantity) : ""}
+														onChange={(e) => {
+															const cleaned = e.target.value.replace(/[^0-9]/g, "");
 															handleUpdateItem(
 																idx,
 																"quantity",
-																parseInt(e.target.value, 10) || 1
-															)
-														}
-														className="h-7 text-xs font-mono text-center font-bold"
+																cleaned === "" ? 0 : parseInt(cleaned, 10) || 0
+															);
+														}}
+														className={`h-8 w-28 mx-auto text-xs font-mono text-center font-bold ${
+															it.quantity <= 0 ? "border-rose-500 focus-visible:ring-rose-500/30" : ""
+														}`}
 													/>
 												</td>
 												{/* Free Bonus */}
 												<td className="py-2.5 px-3 text-center">
 													<Input
-														type="number"
-														value={it.freeQuantity}
-														onChange={(e) =>
+														type="text"
+														inputMode="numeric"
+														placeholder="0"
+														value={it.freeQuantity > 0 ? String(it.freeQuantity) : ""}
+														onChange={(e) => {
+															const cleaned = e.target.value.replace(/[^0-9]/g, "");
 															handleUpdateItem(
 																idx,
 																"freeQuantity",
-																parseInt(e.target.value, 10) || 0
-															)
-														}
+																cleaned === "" ? 0 : parseInt(cleaned, 10) || 0
+															);
+														}}
 														disabled={it.isNetScheme}
-														className="h-7 text-xs font-mono text-center disabled:opacity-50"
+														className="h-8 w-24 mx-auto text-xs font-mono text-center disabled:opacity-50"
 													/>
 												</td>
 												{/* Net Scheme Toggle */}
