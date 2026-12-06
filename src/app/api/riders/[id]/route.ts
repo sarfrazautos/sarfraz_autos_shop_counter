@@ -1,18 +1,21 @@
-import { requireAdmin } from '@/lib/session';
+import { requireAdmin, verifyRiderDeviceToken } from '@/lib/session';
 import { NextRequest, NextResponse } from 'next/server';
 import { db } from '@/db';
 import { deliveryRiders, riderLocationLogs, orders } from '@/schema';
 import { eq } from 'drizzle-orm';
 
 export async function GET(
-  _req: NextRequest,
+  req: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
   try {
-    const authCheck = await requireAdmin();
-    if (authCheck.errorResponse) return authCheck.errorResponse;
-
     const { id } = await params;
+    const deviceToken = req.headers.get('x-rider-token');
+    const isDeviceValid = await verifyRiderDeviceToken(id, deviceToken);
+    if (!isDeviceValid) {
+      const authCheck = await requireAdmin(req);
+      if (authCheck.errorResponse) return authCheck.errorResponse;
+    }
 
     const rider = await db.query.deliveryRiders.findFirst({
       where: eq(deliveryRiders.id, id),

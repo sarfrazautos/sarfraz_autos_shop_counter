@@ -64,11 +64,23 @@ function RiderTrackingContent() {
     const watchIdRef = useRef<number | null>(null);
     const wakeLockRef = useRef<any>(null);
 
+    const getRiderHeaders = (): HeadersInit => {
+        const token =
+            typeof window !== "undefined"
+                ? new URLSearchParams(window.location.search).get("token")
+                : null;
+        return token
+            ? { "Content-Type": "application/json", "x-rider-token": token }
+            : { "Content-Type": "application/json" };
+    };
+
     // Fetch initial rider data
     const fetchRiderProfile = async () => {
         if (!riderId) return;
         try {
-            const res = await fetch(`/api/riders/${riderId}`);
+            const res = await fetch(`/api/riders/${riderId}`, {
+                headers: getRiderHeaders(),
+            });
             const json = await res.json();
             if (json.success && json.data) {
                 setRider(json.data);
@@ -103,7 +115,7 @@ function RiderTrackingContent() {
             const statusToSend = statusOverride || activeStatus;
             const res = await fetch(`/api/riders/${riderId}/location`, {
                 method: "POST",
-                headers: { "Content-Type": "application/json" },
+                headers: getRiderHeaders(),
                 body: JSON.stringify({
                     latitude: lat,
                     longitude: lng,

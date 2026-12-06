@@ -1,4 +1,5 @@
-import { requireAdmin } from '@/lib/session';
+import crypto from 'node:crypto';
+import { requireAdmin, generateRiderDeviceToken } from '@/lib/session';
 import { NextRequest, NextResponse } from 'next/server';
 import { db } from '@/db';
 import { deliveryRiders, orders } from '@/schema';
@@ -68,7 +69,8 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const riderId = `RDR-${Date.now().toString().slice(-4)}`;
+    const riderId = `RDR-${crypto.randomUUID().slice(0, 8).toUpperCase()}`;
+    const deviceToken = await generateRiderDeviceToken(riderId);
 
     await db.insert(deliveryRiders).values({
       id: riderId,

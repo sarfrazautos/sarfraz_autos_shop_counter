@@ -1,8 +1,18 @@
+import crypto from 'node:crypto';
 import { requireAdmin } from '@/lib/session';
 import { NextRequest, NextResponse } from 'next/server';
-import { db } from '@/db';
+import { z } from 'zod';
+import { db, getTxDb } from '@/db';
 import { couriers, courierLedgerTransactions } from '@/schema';
-import { eq } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
+
+const settleCourierSchema = z.object({
+  courierId: z.string().trim().min(1, 'Valid courierId is required').max(50),
+  amount: z.coerce.number().finite().positive('Settlement amount must be greater than 0').max(100_000_000),
+  bankAccountName: z.string().trim().max(100).default('Cash / Bank Deposit'),
+  referenceNumber: z.string().trim().max(100).default(''),
+  notes: z.string().trim().max(500).default(''),
+});
 
 export async function POST(req: NextRequest) {
   try {
@@ -10,21 +20,16 @@ export async function POST(req: NextRequest) {
     if (authCheck.errorResponse) return authCheck.errorResponse;
 
     const body = await req.json();
-    const {
-      courierId,
-      amount,
-      bankAccountName = 'Cash / Bank Deposit',
-      referenceNumber = '',
-      notes = '',
-    } = body;
-
-    const amt = parseFloat(String(amount || '0')) || 0;
-    if (!courierId || amt <= 0) {
+    const parsed = settleCourierSchema.safeParse(body);
+    if (!parsed.success) {
       return NextResponse.json(
-        { success: false, error: 'Valid courierId and settlement amount > 0 are required' },
+        { success: false, error: parsed.error.issues[0]?.message || 'Invalid settlement payload' },
         { status: 400 }
       );
     }
+
+    const { courierId, amount, bankAccountName, referenceNumber, notes } = parsed.data;
+    const amt = Number(amount.toFixed(2));
 
     const courier = await db.query.couriers.findFirst({
       where: eq(couriers.id, courierId),
@@ -35,43 +40,58 @@ export async function POST(req: NextRequest) {
     }
 
     const currentBal = Number(courier.currentBalance || 0);
-    const nextBal = Math.max(0, currentBal - amt);
-    const refNo = referenceNumber?.trim() || `STL-${Date.now().toString().slice(-6)}`;
+    if (amt > currentBal) {
+      return NextResponse.json(
+        {
+          success: false,
+          error: `Settlement amount (Rs. ${amt.toLocaleString()}) exceeds courier receivable balance (Rs. ${currentBal.toLocaleString()}).`,
+        },
+        { status: 400 }
+      );
+    }
 
-    await db.insert(courierLedgerTransactions).values({
-      id: `CTX-STL-${Date.now()}`,
-      courierId,
-      orderId: null,
-      invoiceNumber: refNo,
-      transactionType: 'SETTLEMENT',
-      grossAmount: amt.toFixed(2),
-      deductionPercent: '0.00',
-      deductionAmount: '0.00',
-      netAmount: amt.toFixed(2),
-      runningBalance: nextBal.toFixed(2),
-      bankAccountName: bankAccountName || 'Bank Deposit',
-      description: notes?.trim()
-        ? `${notes.trim()} (${bankAccountName})`
-        : `COD Settlement received via ${bankAccountName} (Ref: ${refNo})`,
-      transactionDate: new Date(),
+    const refNo = referenceNumber || `STL-${crypto.randomUUID().slice(0, 8).toUpperCase()}`;
+    let nextBal = currentBal - amt;
+
+    await getTxDb().transaction(async (tx) => {
+      const updated = await tx
+        .update(couriers)
+        .set({
+          currentBalance: sql`${couriers.currentBalance} - ${amt.toFixed(2)}::numeric`,
+          updatedAt: new Date(),
+        })
+        .where(eq(couriers.id, courierId))
+        .returning({ currentBalance: couriers.currentBalance });
+
+      nextBal = Number(updated[0]?.currentBalance ?? nextBal);
+
+      await tx.insert(courierLedgerTransactions).values({
+        id: `CTX-STL-${crypto.randomUUID().slice(0, 12)}`,
+        courierId,
+        orderId: null,
+        invoiceNumber: refNo,
+        transactionType: 'SETTLEMENT',
+        grossAmount: amt.toFixed(2),
+        deductionPercent: '0.00',
+        deductionAmount: '0.00',
+        netAmount: amt.toFixed(2),
+        runningBalance: nextBal.toFixed(2),
+        bankAccountName: bankAccountName || 'Bank Deposit',
+        description: notes
+          ? `${notes} (${bankAccountName}) [by ${authCheck.user.email}]`
+          : `COD Settlement received via ${bankAccountName} (Ref: ${refNo}) [by ${authCheck.user.email}]`,
+        transactionDate: new Date(),
+      });
     });
-
-    await db
-      .update(couriers)
-      .set({
-        currentBalance: nextBal.toFixed(2),
-        updatedAt: new Date(),
-      })
-      .where(eq(couriers.id, courierId));
 
     return NextResponse.json({
       success: true,
       newBalance: nextBal,
     });
-  } catch (error: any) {
+  } catch (error) {
     console.error('POST /api/couriers/settle error:', error);
     return NextResponse.json(
-      { success: false, error: error.message || 'Failed to record courier settlement' },
+      { success: false, error: 'Failed to record courier settlement' },
       { status: 500 }
     );
   }

@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import { requireAdmin } from '@/lib/session';
 import { NextRequest, NextResponse } from 'next/server';
-import { db } from '@/db';
+import { db, getTxDb } from '@/db';
 import {
   stockTransfers,
   stockTransferItems,
@@ -190,8 +190,50 @@ export async function POST(req: NextRequest) {
       };
     });
 
-    const batchStatements: any[] = [
-      db.insert(stockTransfers).values({
+    await getTxDb().transaction(async (tx) => {
+      for (const [prodId, qty] of qtyByProd.entries()) {
+        const prod = prodMap.get(prodId)!;
+        const decremented = await tx
+          .update(productBranchStock)
+          .set({
+            stockQuantity: sql`${productBranchStock.stockQuantity} - ${qty}`,
+            updatedAt: new Date(),
+          })
+          .where(
+            and(
+              eq(productBranchStock.productId, prodId),
+              eq(productBranchStock.branchId, fromBranchId),
+              sql`${productBranchStock.stockQuantity} >= ${qty}`
+            )
+          )
+          .returning({ id: productBranchStock.id });
+
+        if (decremented.length === 0) {
+          throw new Error(
+            `Insufficient stock for "${prod.name}" in "${fromBranch.name}".`
+          );
+        }
+
+        if (toStockMap.has(prodId)) {
+          await tx
+            .update(productBranchStock)
+            .set({
+              stockQuantity: sql`${productBranchStock.stockQuantity} + ${qty}`,
+              updatedAt: new Date(),
+            })
+            .where(and(eq(productBranchStock.productId, prodId), eq(productBranchStock.branchId, toBranchId)));
+        } else {
+          await tx.insert(productBranchStock).values({
+            id: `PBS-${crypto.randomUUID().slice(0, 12)}`,
+            productId: prodId,
+            branchId: toBranchId,
+            stockQuantity: qty,
+            updatedAt: new Date(),
+          });
+        }
+      }
+
+      await tx.insert(stockTransfers).values({
         id: transferId,
         transferNumber,
         fromBranchId,
@@ -203,9 +245,11 @@ export async function POST(req: NextRequest) {
         transferredBy: authCheck.user.email,
         transferDate: effectiveTransferDate,
         createdAt: new Date(),
-      }),
-      db.insert(stockTransferItems).values(transferItemRows),
-      db.insert(branchSettlementTransactions).values({
+      });
+
+      await tx.insert(stockTransferItems).values(transferItemRows);
+
+      await tx.insert(branchSettlementTransactions).values({
         id: `BST-${crypto.randomUUID().slice(0, 12)}`,
         fromBranchId,
         toBranchId,
@@ -220,50 +264,8 @@ export async function POST(req: NextRequest) {
         transactionDate: effectiveTransferDate,
         createdByUserId: authCheck.user.email,
         createdAt: new Date(),
-      }),
-    ];
-
-    for (const [prodId, qty] of qtyByProd.entries()) {
-      batchStatements.push(
-        db
-          .update(productBranchStock)
-          .set({
-            stockQuantity: sql`${productBranchStock.stockQuantity} - ${qty}`,
-            updatedAt: new Date(),
-          })
-          .where(
-            and(
-              eq(productBranchStock.productId, prodId),
-              eq(productBranchStock.branchId, fromBranchId),
-              sql`${productBranchStock.stockQuantity} >= ${qty}`
-            )
-          )
-      );
-
-      if (toStockMap.has(prodId)) {
-        batchStatements.push(
-          db
-            .update(productBranchStock)
-            .set({
-              stockQuantity: sql`${productBranchStock.stockQuantity} + ${qty}`,
-              updatedAt: new Date(),
-            })
-            .where(and(eq(productBranchStock.productId, prodId), eq(productBranchStock.branchId, toBranchId)))
-        );
-      } else {
-        batchStatements.push(
-          db.insert(productBranchStock).values({
-            id: `PBS-${crypto.randomUUID().slice(0, 12)}`,
-            productId: prodId,
-            branchId: toBranchId,
-            stockQuantity: qty,
-            updatedAt: new Date(),
-          })
-        );
-      }
-    }
-
-    await db.batch(batchStatements as [any, ...any[]]);
+      });
+    });
 
     return NextResponse.json({
       success: true,
@@ -279,6 +281,9 @@ export async function POST(req: NextRequest) {
       message: `Transferred ${totalQuantity} units (Rs. ${totalValue.toLocaleString()}) from ${fromBranch.shortName} to ${toBranch.shortName}`,
     });
   } catch (error: any) {
+    if (error instanceof Error && error.message.startsWith('Insufficient stock for')) {
+      return NextResponse.json({ success: false, error: error.message }, { status: 409 });
+    }
     console.error('POST /api/stock-transfers error:', error);
     return NextResponse.json(
       { success: false, error: 'Failed to complete stock transfer' },

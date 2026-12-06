@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import { requireAdmin } from '@/lib/session';
 import { NextRequest, NextResponse } from 'next/server';
 import { db } from '@/db';
@@ -93,7 +94,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'Vendor name and phone are required' }, { status: 400 });
     }
 
-    const id = `VND-${Math.floor(1000 + Math.random() * 9000)}`;
+    const id = `VND-${crypto.randomUUID().slice(0, 8).toUpperCase()}`;
     const opBal = parseFloat(openingBalance || '0') || 0;
 
     const [newVendor] = await db

@@ -49,6 +49,15 @@ export default async function proxy(request: NextRequest) {
       }
     }
 
+    const riderProfileMatch = pathname.match(/^\/api\/riders\/([^/]+)$/);
+    if (riderProfileMatch && request.method === 'GET') {
+      const riderId = riderProfileMatch[1];
+      const deviceToken = request.headers.get('x-rider-token');
+      if (await verifyRiderDeviceToken(riderId, deviceToken)) {
+        return NextResponse.next();
+      }
+    }
+
     if (!isAuthenticated) {
       return NextResponse.json(
         {

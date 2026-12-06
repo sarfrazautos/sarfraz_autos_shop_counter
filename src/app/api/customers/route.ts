@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import { requireAdmin } from '@/lib/session';
 import { NextRequest, NextResponse } from 'next/server';
 import { db } from '@/db';
@@ -132,8 +133,7 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const nextIdNumber = Math.floor(100 + Math.random() * 900);
-    const customerId = `CUST-${nextIdNumber}`;
+    const customerId = `CUST-${crypto.randomUUID().slice(0, 8).toUpperCase()}`;
     const opBalNum = parseFloat(openingBalance) || 0;
     const credLimitNum = parseFloat(creditLimit) || 100000;
     const defaultDiscNum = Math.min(100, Math.max(0, parseFloat(defaultDiscountPercent) || 0));

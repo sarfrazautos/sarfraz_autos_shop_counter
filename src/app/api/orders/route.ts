@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import { requireAdmin } from '@/lib/session';
 import { NextRequest, NextResponse } from 'next/server';
-import { db } from '@/db';
+import { db, getTxDb } from '@/db';
 import {
   orders,
   orderItems,
@@ -467,9 +467,43 @@ export async function POST(req: NextRequest) {
       computedCourierNet = Math.max(0, Number((computedTotal - computedCourierDeduction).toFixed(2)));
     }
 
-    // 6. Execute all writes atomically in one db.batch transaction
-    const batchStatements: any[] = [
-      db.insert(orders).values({
+    // 6. Execute all writes atomically in a real ACID transaction (rolls back on 0-row stock decrement)
+    class StockConflictError extends Error {}
+
+    await getTxDb().transaction(async (tx) => {
+      for (const [prodId, needed] of stockNeededByProduct.entries()) {
+        const dbProd = productMap.get(prodId)!;
+        const decremented = await tx
+          .update(productBranchStock)
+          .set({
+            stockQuantity: sql`${productBranchStock.stockQuantity} - ${needed}`,
+            updatedAt: new Date(),
+          })
+          .where(
+            and(
+              eq(productBranchStock.productId, prodId),
+              eq(productBranchStock.branchId, branchId),
+              sql`${productBranchStock.stockQuantity} >= ${needed}`
+            )
+          )
+          .returning({ id: productBranchStock.id });
+
+        if (decremented.length === 0) {
+          throw new StockConflictError(
+            `Insufficient stock for "${dbProd.name}" in branch "${branchId}".`
+          );
+        }
+
+        await tx
+          .update(products)
+          .set({
+            totalStock: sql`GREATEST(0, ${products.totalStock} - ${needed})`,
+            updatedAt: new Date(),
+          })
+          .where(eq(products.id, prodId));
+      }
+
+      await tx.insert(orders).values({
         id: orderId,
         invoiceNumber,
         customerId: targetCustomerId,
@@ -499,47 +533,22 @@ export async function POST(req: NextRequest) {
         remarks,
         createdByUserId,
         createdAt: effectiveOrderDate,
-      }),
-      db.insert(orderItems).values(itemRecords),
-    ];
+      });
 
-    for (const [prodId, needed] of stockNeededByProduct.entries()) {
-      batchStatements.push(
-        db
-          .update(productBranchStock)
-          .set({
-            stockQuantity: sql`${productBranchStock.stockQuantity} - ${needed}`,
-            updatedAt: new Date(),
-          })
-          .where(
-            and(
-              eq(productBranchStock.productId, prodId),
-              eq(productBranchStock.branchId, branchId),
-              sql`${productBranchStock.stockQuantity} >= ${needed}`
-            )
-          ),
-        db
-          .update(products)
-          .set({
-            totalStock: sql`GREATEST(0, ${products.totalStock} - ${needed})`,
-            updatedAt: new Date(),
-          })
-          .where(eq(products.id, prodId))
-      );
-    }
+      await tx.insert(orderItems).values(itemRecords);
 
-    if (computedNetBalanceAdded > 0 && existingCust) {
-      const currentBal = Number(existingCust.currentBalance || 0);
-      const updatedBal = Number((currentBal + computedNetBalanceAdded).toFixed(2));
-
-      batchStatements.push(
-        db
+      if (computedNetBalanceAdded > 0 && existingCust) {
+        const updatedCust = await tx
           .update(customers)
           .set({
             currentBalance: sql`${customers.currentBalance} + ${computedNetBalanceAdded.toFixed(2)}::numeric`,
           })
-          .where(eq(customers.id, existingCust.id)),
-        db.insert(customerLedgerTransactions).values({
+          .where(eq(customers.id, existingCust.id))
+          .returning({ currentBalance: customers.currentBalance });
+
+        const postCustBal = Number(updatedCust[0]?.currentBalance ?? 0);
+
+        await tx.insert(customerLedgerTransactions).values({
           id: `CLT-${crypto.randomUUID().slice(0, 12)}`,
           customerId: existingCust.id,
           orderId,
@@ -548,27 +557,26 @@ export async function POST(req: NextRequest) {
           description: `Sale Invoice #${invoiceNumber} (${items.length} items) [by ${createdByUserId}]`,
           debitAmount: computedNetBalanceAdded.toFixed(2),
           creditAmount: '0.00',
-          runningBalance: updatedBal.toFixed(2),
+          runningBalance: postCustBal.toFixed(2),
           collectorName: collectorName || 'Counter Cashier',
           proofUrl: paymentProofUrl || null,
           transactionDate: effectiveOrderDate,
-        })
-      );
-    }
+        });
+      }
 
-    if (courierRec && computedCourierNet > 0) {
-      const curCourierBal = Number(courierRec.currentBalance || 0);
-      const nextCourierBal = Number((curCourierBal + computedCourierNet).toFixed(2));
-
-      batchStatements.push(
-        db
+      if (courierRec && computedCourierNet > 0) {
+        const updatedCourier = await tx
           .update(couriers)
           .set({
             currentBalance: sql`${couriers.currentBalance} + ${computedCourierNet.toFixed(2)}::numeric`,
             updatedAt: new Date(),
           })
-          .where(eq(couriers.id, courierRec.id)),
-        db.insert(courierLedgerTransactions).values({
+          .where(eq(couriers.id, courierRec.id))
+          .returning({ currentBalance: couriers.currentBalance });
+
+        const nextCourierBal = Number(updatedCourier[0]?.currentBalance ?? 0);
+
+        await tx.insert(courierLedgerTransactions).values({
           id: `CTX-${crypto.randomUUID().slice(0, 12)}`,
           courierId: courierRec.id,
           orderId,
@@ -582,12 +590,10 @@ export async function POST(req: NextRequest) {
           bankAccountName: null,
           description: `COD Invoice #${invoiceNumber} (${customerName}) — ${courierDeductionPercent}% Tax/Fee Deducted`,
           transactionDate: effectiveOrderDate,
-        })
-      );
-    }
+        });
+      }
 
-    batchStatements.push(
-      db.insert(notifications).values({
+      await tx.insert(notifications).values({
         id: `NOTIF-${crypto.randomUUID().slice(0, 12)}`,
         title: `New Counter Order #${invoiceNumber}`,
         description: `Order created for ${customerName}. Amount: Rs. ${computedTotal.toLocaleString()}`,
@@ -598,10 +604,8 @@ export async function POST(req: NextRequest) {
         actionUrl: `/dashboard/orders?search=${invoiceNumber}`,
         actionLabel: 'View Order',
         createdAt: new Date(),
-      })
-    );
-
-    await db.batch(batchStatements as [any, ...any[]]);
+      });
+    });
 
     const responsePayload = {
       success: true,
@@ -627,11 +631,14 @@ export async function POST(req: NextRequest) {
 
     return NextResponse.json(responsePayload);
   } catch (error) {
+    if (error instanceof Error && error.message.startsWith('Insufficient stock for')) {
+      return NextResponse.json({ success: false, error: error.message }, { status: 409 });
+    }
     console.error('POST /api/orders error:', error);
     return NextResponse.json(
       {
         success: false,
-        error: error instanceof Error ? error.message : 'Failed to create counter order',
+        error: 'Failed to create counter order. Please try again.',
       },
       { status: 500 }
     );

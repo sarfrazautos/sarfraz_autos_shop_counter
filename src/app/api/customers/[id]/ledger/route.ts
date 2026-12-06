@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import { requireAdmin } from '@/lib/session';
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
-import { db } from '@/db';
+import { db, getTxDb } from '@/db';
 import { customers, customerLedgerTransactions } from '@/schema';
 import { sql, and, asc, eq, desc } from 'drizzle-orm';
 import { parseBackDateInput } from '@/lib/date-utils';
@@ -197,8 +197,10 @@ export async function POST(
     const effectiveTxDate = parseBackDateInput(transactionDate);
     const delta = isCredit ? -parsedAmount : parsedAmount;
 
-    await db.batch([
-      db
+    await getTxDb().transaction(async (tx) => {
+      await tx.execute(sql`SELECT id FROM customers WHERE id = ${customerId} FOR UPDATE`);
+
+      const updatedCust = await tx
         .update(customers)
         .set({
           currentBalance: sql`${customers.currentBalance} + ${delta.toFixed(2)}::numeric`,
@@ -208,8 +210,12 @@ export async function POST(
               : customer.lastPaymentDate
             : customer.lastPaymentDate,
         })
-        .where(eq(customers.id, customerId)),
-      db.insert(customerLedgerTransactions).values({
+        .where(eq(customers.id, customerId))
+        .returning({ currentBalance: customers.currentBalance });
+
+      newBalance = Number(updatedCust[0]?.currentBalance ?? newBalance);
+
+      await tx.insert(customerLedgerTransactions).values({
         id: txId,
         customerId,
         voucherNumber,
@@ -217,29 +223,32 @@ export async function POST(
         description: `${description || `${transactionType} via ${paymentMethod}`} [by ${authCheck.user.email}]`,
         debitAmount: debitAmount.toFixed(2),
         creditAmount: creditAmount.toFixed(2),
-        runningBalance: sql`(SELECT current_balance FROM customers WHERE id = ${customerId})`,
+        runningBalance: newBalance.toFixed(2),
         collectorName,
         proofUrl: proofUrl || null,
         transactionDate: effectiveTxDate,
-      }),
-    ]);
-
-    if (transactionDate) {
-      const allTxs = await db.query.customerLedgerTransactions.findMany({
-        where: eq(customerLedgerTransactions.customerId, customerId),
-        orderBy: [asc(customerLedgerTransactions.transactionDate), asc(customerLedgerTransactions.id)],
       });
-      let running = 0;
-      for (const tx of allTxs) {
-        running = running + Number(tx.debitAmount || 0) - Number(tx.creditAmount || 0);
-        await db
-          .update(customerLedgerTransactions)
-          .set({ runningBalance: running.toFixed(2) })
-          .where(eq(customerLedgerTransactions.id, tx.id));
+
+      if (transactionDate) {
+        const allTxs = await tx.query.customerLedgerTransactions.findMany({
+          where: eq(customerLedgerTransactions.customerId, customerId),
+          orderBy: [asc(customerLedgerTransactions.transactionDate), asc(customerLedgerTransactions.id)],
+        });
+        let running = 0;
+        for (const row of allTxs) {
+          running = Number((running + Number(row.debitAmount || 0) - Number(row.creditAmount || 0)).toFixed(2));
+          await tx
+            .update(customerLedgerTransactions)
+            .set({ runningBalance: running.toFixed(2) })
+            .where(eq(customerLedgerTransactions.id, row.id));
+        }
+        newBalance = running;
+        await tx
+          .update(customers)
+          .set({ currentBalance: newBalance.toFixed(2) })
+          .where(eq(customers.id, customerId));
       }
-      newBalance = running;
-      await db.update(customers).set({ currentBalance: newBalance.toFixed(2) }).where(eq(customers.id, customerId));
-    }
+    });
 
     return NextResponse.json({
       success: true,

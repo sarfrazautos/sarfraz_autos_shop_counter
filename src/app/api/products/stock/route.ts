@@ -1,8 +1,23 @@
+import crypto from 'node:crypto';
 import { requireAdmin } from '@/lib/session';
 import { NextRequest, NextResponse } from 'next/server';
-import { db } from '@/db';
-import { products, productBranchStock } from '@/schema';
-import { eq, and, sql } from 'drizzle-orm';
+import { z } from 'zod';
+import { db, getTxDb } from '@/db';
+import { products, productBranchStock, branches } from '@/schema';
+import { eq, and } from 'drizzle-orm';
+
+const stockAdjustSchema = z
+  .object({
+    productId: z.string().trim().min(1, 'Product ID is required').max(50),
+    branchId: z.string().trim().min(1, 'Branch ID is required').max(50),
+    newQuantity: z.coerce.number().int().min(0).max(1_000_000).optional(),
+    quantityChange: z.coerce.number().int().min(-1_000_000).max(1_000_000).optional(),
+    reason: z.string().trim().max(300).optional(),
+  })
+  .refine(
+    (d) => d.newQuantity !== undefined || d.quantityChange !== undefined,
+    'Must provide either newQuantity or quantityChange'
+  );
 
 export async function POST(req: NextRequest) {
   try {
@@ -10,81 +25,84 @@ export async function POST(req: NextRequest) {
     if (authCheck.errorResponse) return authCheck.errorResponse;
 
     const body = await req.json();
-    const { productId, branchId, quantityChange, newQuantity, reason } = body;
-
-    if (!productId || !branchId) {
+    const parsed = stockAdjustSchema.safeParse(body);
+    if (!parsed.success) {
       return NextResponse.json(
-        { success: false, error: 'Product ID and Branch ID are required' },
+        { success: false, error: parsed.error.issues[0]?.message || 'Invalid stock adjustment payload' },
         { status: 400 }
       );
     }
 
-    // Find the branch stock record
-    const existingBranchStock = await db.query.productBranchStock.findFirst({
-      where: and(
-        eq(productBranchStock.productId, productId),
-        eq(productBranchStock.branchId, branchId)
-      ),
-    });
+    const { productId, branchId, newQuantity, quantityChange } = parsed.data;
+
+    const [product, branch] = await Promise.all([
+      db.query.products.findFirst({ where: eq(products.id, productId) }),
+      db.query.branches.findFirst({ where: eq(branches.id, branchId) }),
+    ]);
+
+    if (!product) {
+      return NextResponse.json({ success: false, error: 'Product not found' }, { status: 404 });
+    }
+    if (!branch) {
+      return NextResponse.json({ success: false, error: 'Branch not found' }, { status: 404 });
+    }
 
     let updatedQuantity = 0;
-    if (newQuantity !== undefined) {
-      updatedQuantity = Math.max(0, parseInt(newQuantity, 10));
-    } else if (quantityChange !== undefined) {
-      const current = existingBranchStock ? existingBranchStock.stockQuantity : 0;
-      updatedQuantity = Math.max(0, current + parseInt(quantityChange, 10));
-    } else {
-      return NextResponse.json(
-        { success: false, error: 'Must provide either newQuantity or quantityChange' },
-        { status: 400 }
-      );
-    }
+    let totalStock = 0;
+    let newStatus = 'In Stock';
 
-    if (existingBranchStock) {
-      await db
-        .update(productBranchStock)
-        .set({
+    await getTxDb().transaction(async (tx) => {
+      const existingBranchStock = await tx.query.productBranchStock.findFirst({
+        where: and(eq(productBranchStock.productId, productId), eq(productBranchStock.branchId, branchId)),
+      });
+
+      if (newQuantity !== undefined) {
+        updatedQuantity = Math.max(0, newQuantity);
+      } else {
+        const current = existingBranchStock ? existingBranchStock.stockQuantity : 0;
+        updatedQuantity = Math.max(0, current + (quantityChange ?? 0));
+      }
+
+      if (existingBranchStock) {
+        await tx
+          .update(productBranchStock)
+          .set({
+            stockQuantity: updatedQuantity,
+            updatedAt: new Date(),
+          })
+          .where(eq(productBranchStock.id, existingBranchStock.id));
+      } else {
+        await tx.insert(productBranchStock).values({
+          id: `PBS-${crypto.randomUUID().slice(0, 12)}`,
+          productId,
+          branchId,
           stockQuantity: updatedQuantity,
           updatedAt: new Date(),
-        })
-        .where(eq(productBranchStock.id, existingBranchStock.id));
-    } else {
-      await db.insert(productBranchStock).values({
-        id: `PBS-${productId}-${branchId}`,
-        productId,
-        branchId,
-        stockQuantity: updatedQuantity,
-        updatedAt: new Date(),
+        });
+      }
+
+      const allBranchStocks = await tx.query.productBranchStock.findMany({
+        where: eq(productBranchStock.productId, productId),
       });
-    }
 
-    // Recalculate total product stock across all branches
-    const allBranchStocks = await db.query.productBranchStock.findMany({
-      where: eq(productBranchStock.productId, productId),
+      totalStock = allBranchStocks.reduce((sum, bs) => sum + bs.stockQuantity, 0);
+      const lowStockThreshold = product.lowStockThreshold ?? 15;
+      newStatus =
+        totalStock === 0
+          ? 'Out of Stock'
+          : totalStock <= lowStockThreshold
+          ? 'Low Stock'
+          : 'In Stock';
+
+      await tx
+        .update(products)
+        .set({
+          totalStock,
+          status: newStatus,
+          updatedAt: new Date(),
+        })
+        .where(eq(products.id, productId));
     });
-
-    const totalStock = allBranchStocks.reduce((sum, bs) => sum + bs.stockQuantity, 0);
-
-    const product = await db.query.products.findFirst({
-      where: eq(products.id, productId),
-    });
-
-    const lowStockThreshold = product?.lowStockThreshold ?? 15;
-    const newStatus =
-      totalStock === 0
-        ? 'Out of Stock'
-        : totalStock <= lowStockThreshold
-        ? 'Low Stock'
-        : 'In Stock';
-
-    await db
-      .update(products)
-      .set({
-        totalStock,
-        status: newStatus,
-        updatedAt: new Date(),
-      })
-      .where(eq(products.id, productId));
 
     return NextResponse.json({
       success: true,

@@ -1,6 +1,8 @@
+import crypto from 'node:crypto';
 import { requireAdmin } from '@/lib/session';
 import { NextRequest, NextResponse } from 'next/server';
-import { db } from '@/db';
+import { z } from 'zod';
+import { db, getTxDb } from '@/db';
 import {
   orders,
   orderItems,
@@ -12,8 +14,38 @@ import {
   couriers,
   courierLedgerTransactions,
 } from '@/schema';
-import { and, asc, eq, or } from 'drizzle-orm';
+import { and, asc, eq, inArray, or, sql } from 'drizzle-orm';
 import type { OrderRecord } from '@/components/Orders/types';
+import { isAllowedBlobUrl } from '@/lib/purchases/purchase-validation';
+
+const patchOrderSchema = z.object({
+  customerId: z.string().trim().max(50).optional(),
+  orderType: z.enum(['Wholesale', 'Retail']).optional(),
+  orderStatus: z.string().trim().max(40).optional(),
+  status: z.string().trim().max(40).optional(),
+  paymentMethod: z.string().trim().max(60).optional(),
+  discountAmount: z.coerce.number().finite().min(0).max(100_000_000).optional(),
+  shippingCharges: z.coerce.number().finite().min(0).max(1_000_000).optional(),
+  cashReceived: z.coerce.number().finite().min(0).max(100_000_000).optional(),
+  onlineReceived: z.coerce.number().finite().min(0).max(100_000_000).optional(),
+  remarks: z.string().trim().max(1000).optional(),
+  paymentProofUrl: z.string().trim().max(1000).nullable().optional().refine((v) => isAllowedBlobUrl(v), 'Invalid proof URL host'),
+  bankAccountId: z.string().trim().max(50).nullable().optional(),
+  bankAccountName: z.string().trim().max(100).nullable().optional(),
+  items: z
+    .array(
+      z.object({
+        id: z.string().trim().max(100).optional(),
+        productId: z.string().trim().min(1).max(50),
+        pricingTier: z.string().trim().max(50).optional(),
+        isSchemeApplied: z.boolean().optional(),
+        quantity: z.coerce.number().int().min(1).max(100_000),
+      })
+    )
+    .min(1)
+    .max(200)
+    .optional(),
+});
 
 export async function GET(
   _req: NextRequest,
@@ -161,6 +193,14 @@ export async function PATCH(
     const { id } = await params;
     const cleanId = id.replace(/^#/, '');
     const body = await req.json();
+    const parsed = patchOrderSchema.safeParse(body);
+    if (!parsed.success) {
+      return NextResponse.json(
+        { success: false, error: parsed.error.issues[0]?.message || 'Invalid order update payload' },
+        { status: 400 }
+      );
+    }
+    const patch = parsed.data;
 
     const existing = await db.query.orders.findFirst({
       where: (table, { or, eq }) => or(eq(table.id, cleanId), eq(table.invoiceNumber, cleanId)),
@@ -174,199 +214,290 @@ export async function PATCH(
       );
     }
 
-    const updatePayload: Record<string, any> = {};
-    if (body.customerId !== undefined) updatePayload.customerId = body.customerId || 'walkin';
-    if (body.customerName !== undefined) updatePayload.customerName = body.customerName;
-    if (body.customerPhone !== undefined) updatePayload.customerPhone = body.customerPhone;
-    if (body.customerCity !== undefined) updatePayload.customerCity = body.customerCity;
-    if (body.orderType !== undefined) updatePayload.orderType = body.orderType;
-    if (body.orderStatus !== undefined) updatePayload.orderStatus = body.orderStatus;
-    else if (body.status !== undefined) updatePayload.orderStatus = body.status;
-    if (body.paymentMethod !== undefined) updatePayload.paymentMethod = body.paymentMethod;
-    if (body.subtotalAmount !== undefined) updatePayload.subtotalAmount = String(body.subtotalAmount);
-    if (body.discountAmount !== undefined) updatePayload.discountAmount = String(body.discountAmount);
-    if (body.shippingCharges !== undefined) updatePayload.shippingCharges = String(body.shippingCharges);
-    if (body.totalAmount !== undefined) updatePayload.totalAmount = String(body.totalAmount);
-    if (body.cashReceived !== undefined) updatePayload.cashReceived = String(body.cashReceived);
-    if (body.onlineReceived !== undefined) updatePayload.onlineReceived = String(body.onlineReceived);
-    if (body.changeReturned !== undefined) updatePayload.changeReturned = String(body.changeReturned);
-    if (body.netBalanceAdded !== undefined) updatePayload.netBalanceAdded = String(body.netBalanceAdded);
-    if (body.remarks !== undefined) updatePayload.remarks = body.remarks;
-    if (body.paymentProofUrl !== undefined) updatePayload.paymentProofUrl = body.paymentProofUrl || null;
-    if (body.bankAccountId !== undefined) updatePayload.bankAccountId = body.bankAccountId || null;
-    if (body.bankAccountName !== undefined) updatePayload.bankAccountName = body.bankAccountName || null;
+    const effectiveOrderType = patch.orderType ?? (existing.orderType === 'Retail' ? 'Retail' : 'Wholesale');
+    const targetCustomerId = patch.customerId !== undefined ? patch.customerId || 'walkin' : existing.customerId;
+    const branchId = existing.branchId;
 
-    if (Object.keys(updatePayload).length > 0) {
-      await db
-        .update(orders)
-        .set(updatePayload)
-        .where(eq(orders.id, existing.id));
-    }
+    await getTxDb().transaction(async (tx) => {
+      // 1. Recompute items & reconcile branch stock deltas if items are modified
+      let computedSubtotal = Number(existing.subtotalAmount || 0);
+      let itemsCount = existing.items.length;
 
-    // Synchronize Customer Khata Ledger if customerId or balance changed
-    const targetCustomerId =
-      body.customerId !== undefined ? body.customerId || 'walkin' : existing.customerId;
-    const newNetBalance =
-      body.netBalanceAdded !== undefined
-        ? Number(body.netBalanceAdded) || 0
-        : Number(existing.netBalanceAdded || 0);
-    const itemsCount = Array.isArray(body.items) ? body.items.length : existing.items.length;
+      if (patch.items) {
+        const productIds = Array.from(new Set(patch.items.map((it) => it.productId)));
+        const [dbProducts, activeSchemes] = await Promise.all([
+          tx.select().from(products).where(inArray(products.id, productIds)),
+          tx
+            .select()
+            .from(tradeSchemes)
+            .where(and(inArray(tradeSchemes.productId, productIds), eq(tradeSchemes.status, 'Active'))),
+        ]);
 
-    const existingLedgerTx = await db.query.customerLedgerTransactions.findFirst({
-      where: eq(customerLedgerTransactions.orderId, existing.id),
-    });
+        const prodMap = new Map(dbProducts.map((p) => [p.id, p]));
+        const schemeMap = new Map(activeSchemes.map((s) => [s.productId, s]));
 
-    // If order previously had a ledger entry on a DIFFERENT customer, reverse it from old customer
-    if (existingLedgerTx && existingLedgerTx.customerId !== targetCustomerId) {
-      const oldCust = await db.query.customers.findFirst({
-        where: eq(customers.id, existingLedgerTx.customerId),
-      });
-      if (oldCust) {
-        const reversedBal = Math.max(
-          0,
-          Number(oldCust.currentBalance || 0) - Number(existingLedgerTx.debitAmount || 0)
-        );
-        await db
-          .update(customers)
-          .set({ currentBalance: reversedBal.toFixed(2) })
-          .where(eq(customers.id, oldCust.id));
-      }
-      await db
-        .delete(customerLedgerTransactions)
-        .where(eq(customerLedgerTransactions.id, existingLedgerTx.id));
-    }
-
-    // Apply or update ledger entry on the target registered Khata customer
-    const targetCust =
-      targetCustomerId && targetCustomerId !== 'walkin'
-        ? await db.query.customers.findFirst({
-            where: eq(customers.id, targetCustomerId),
-          })
-        : null;
-
-    if (targetCust) {
-      const sameCustTx =
-        existingLedgerTx && existingLedgerTx.customerId === targetCust.id
-          ? existingLedgerTx
-          : null;
-
-      if (sameCustTx) {
-        const oldDebit = Number(sameCustTx.debitAmount || 0);
-        const diff = newNetBalance - oldDebit;
-        const updatedCustBal = Math.max(0, Number(targetCust.currentBalance || 0) + diff);
-
-        await db
-          .update(customers)
-          .set({ currentBalance: updatedCustBal.toFixed(2) })
-          .where(eq(customers.id, targetCust.id));
-
-        if (newNetBalance > 0) {
-          await db
-            .update(customerLedgerTransactions)
-            .set({
-              debitAmount: newNetBalance.toFixed(2),
-              runningBalance: updatedCustBal.toFixed(2),
-              description: `Sale Invoice #${existing.invoiceNumber} (${itemsCount} items)`,
-              proofUrl:
-                body.paymentProofUrl !== undefined
-                  ? body.paymentProofUrl || null
-                  : existing.paymentProofUrl,
-            })
-            .where(eq(customerLedgerTransactions.id, sameCustTx.id));
-        } else {
-          await db
-            .delete(customerLedgerTransactions)
-            .where(eq(customerLedgerTransactions.id, sameCustTx.id));
+        for (const pid of productIds) {
+          if (!prodMap.has(pid)) {
+            throw new Error(`BAD_INPUT:Unknown product ID ${pid}`);
+          }
         }
-      } else if (newNetBalance > 0) {
-        const currentBal = Number(targetCust.currentBalance || 0);
-        const updatedBal = currentBal + newNetBalance;
 
-        await db.insert(customerLedgerTransactions).values({
-          id: `CLT-ORD-${existing.id}-${Date.now()}`,
-          customerId: targetCust.id,
-          orderId: existing.id,
-          voucherNumber: existing.invoiceNumber,
-          transactionType: 'Sale Invoice',
-          description: `Sale Invoice #${existing.invoiceNumber} (${itemsCount} items)`,
-          debitAmount: newNetBalance.toFixed(2),
-          creditAmount: '0.00',
-          runningBalance: updatedBal.toFixed(2),
-          collectorName: 'Counter Cashier',
-          proofUrl:
-            body.paymentProofUrl !== undefined
-              ? body.paymentProofUrl || null
-              : existing.paymentProofUrl,
-          transactionDate: new Date(),
+        const oldQtyByProd = new Map<string, number>();
+        for (const oldItem of existing.items) {
+          if (oldItem.productId) {
+            const totalOld = (oldItem.quantity || 0) + (oldItem.freeQuantity || 0);
+            oldQtyByProd.set(oldItem.productId, (oldQtyByProd.get(oldItem.productId) || 0) + totalOld);
+          }
+        }
+
+        const newQtyByProd = new Map<string, number>();
+        computedSubtotal = 0;
+
+        const newItemRows = patch.items.map((it, idx) => {
+          const dbProd = prodMap.get(it.productId)!;
+          const scheme = schemeMap.get(it.productId);
+          const useRetail = effectiveOrderType === 'Retail' || it.pricingTier === 'Retail';
+          const baseRate = useRetail
+            ? Number(dbProd.retailPrice)
+            : Number(dbProd.wholesalePrice || dbProd.retailPrice);
+
+          const wantsScheme = Boolean(it.isSchemeApplied) && Boolean(scheme);
+          let effectiveRate = baseRate;
+          let freeQty = 0;
+          let schemeRateStr: string | null = null;
+          let tierLabel = useRetail ? 'Retail' : 'Wholesale';
+
+          if (wantsScheme && scheme) {
+            if (scheme.schemeType === 'net_rate' && scheme.netSchemeRate) {
+              effectiveRate = Number(scheme.netSchemeRate);
+              schemeRateStr = effectiveRate.toFixed(2);
+              tierLabel = 'Net Scheme';
+            } else if (scheme.schemeType === 'buy_x_get_y') {
+              const buyQty = Math.max(1, Number(scheme.buyQuantity) || 10);
+              const bonusPerSet = Math.max(0, Number(scheme.freeQuantity) || 0);
+              if (it.pricingTier === 'Net Scheme') {
+                effectiveRate = Number(((baseRate * buyQty) / (buyQty + bonusPerSet)).toFixed(2));
+                schemeRateStr = effectiveRate.toFixed(2);
+                tierLabel = 'Net Scheme';
+              } else {
+                freeQty = Math.floor(it.quantity / buyQty) * bonusPerSet;
+                schemeRateStr = effectiveRate.toFixed(2);
+              }
+            } else if (scheme.schemeType === 'flat_discount' && scheme.netSchemeRate) {
+              effectiveRate = Number(scheme.netSchemeRate);
+              schemeRateStr = effectiveRate.toFixed(2);
+            }
+          }
+
+          const lineTotal = Number((effectiveRate * it.quantity).toFixed(2));
+          computedSubtotal = Number((computedSubtotal + lineTotal).toFixed(2));
+
+          const needed = it.quantity + freeQty;
+          newQtyByProd.set(dbProd.id, (newQtyByProd.get(dbProd.id) || 0) + needed);
+
+          return {
+            id: `OI-${existing.id}-${crypto.randomUUID().slice(0, 6)}-${idx + 1}`,
+            orderId: existing.id,
+            productId: dbProd.id,
+            productName: dbProd.name,
+            sku: dbProd.sku,
+            bikeModel: dbProd.bikeModel,
+            category: dbProd.category,
+            unitRate: effectiveRate.toFixed(2),
+            pricingTier: tierLabel,
+            isSchemeApplied: wantsScheme,
+            schemeRate: schemeRateStr,
+            quantity: it.quantity,
+            freeQuantity: freeQty,
+            lineTotal: lineTotal.toFixed(2),
+          };
         });
 
-        await db
-          .update(customers)
-          .set({ currentBalance: updatedBal.toFixed(2) })
-          .where(eq(customers.id, targetCust.id));
-      }
-    }
-
-    // If items were updated
-    if (Array.isArray(body.items) && body.items.length > 0) {
-      const existingItemIds = new Set(existing.items.map((i) => i.id));
-      const submittedItemIds = new Set(body.items.filter((i: any) => i.id).map((i: any) => i.id));
-
-      // 1. Delete removed items
-      for (const oldItem of existing.items) {
-        if (!submittedItemIds.has(oldItem.id)) {
-          await db.delete(orderItems).where(eq(orderItems.id, oldItem.id));
+        // Reconcile stock deltas per product
+        const allAffectedProds = new Set([...oldQtyByProd.keys(), ...newQtyByProd.keys()]);
+        for (const prodId of allAffectedProds) {
+          const delta = (newQtyByProd.get(prodId) || 0) - (oldQtyByProd.get(prodId) || 0);
+          if (delta > 0) {
+            const dec = await tx
+              .update(productBranchStock)
+              .set({
+                stockQuantity: sql`${productBranchStock.stockQuantity} - ${delta}`,
+                updatedAt: new Date(),
+              })
+              .where(
+                and(
+                  eq(productBranchStock.productId, prodId),
+                  eq(productBranchStock.branchId, branchId),
+                  sql`${productBranchStock.stockQuantity} >= ${delta}`
+                )
+              )
+              .returning({ id: productBranchStock.id });
+            if (dec.length === 0) {
+              throw new Error(`CONFLICT:Insufficient stock to increase quantity for product ${prodId}.`);
+            }
+            await tx
+              .update(products)
+              .set({ totalStock: sql`GREATEST(0, ${products.totalStock} - ${delta})`, updatedAt: new Date() })
+              .where(eq(products.id, prodId));
+          } else if (delta < 0) {
+            const restore = Math.abs(delta);
+            await tx
+              .update(productBranchStock)
+              .set({
+                stockQuantity: sql`${productBranchStock.stockQuantity} + ${restore}`,
+                updatedAt: new Date(),
+              })
+              .where(and(eq(productBranchStock.productId, prodId), eq(productBranchStock.branchId, branchId)));
+            await tx
+              .update(products)
+              .set({ totalStock: sql`${products.totalStock} + ${restore}`, updatedAt: new Date() })
+              .where(eq(products.id, prodId));
+          }
         }
+
+        await tx.delete(orderItems).where(eq(orderItems.orderId, existing.id));
+        await tx.insert(orderItems).values(newItemRows);
+        itemsCount = newItemRows.length;
       }
 
-      // 2. Update existing or insert newly added items
-      for (let idx = 0; idx < body.items.length; idx++) {
-        const item = body.items[idx];
-        const qty = Number(item.quantity) || 1;
-        const freeQty = Math.max(0, parseInt(String(item.freeQuantity || 0), 10) || 0);
-        const rate = Number(item.rate ?? item.unitRate) || 0;
-        const lineTotal = qty * rate;
-        const schemeApplied = Boolean(item.isSchemeApplied) || freeQty > 0;
+      // 2. Server-side totals & payment balance recomputation
+      const cleanDiscount =
+        patch.discountAmount !== undefined
+          ? Number(patch.discountAmount.toFixed(2))
+          : Number(existing.discountAmount || 0);
+      if (cleanDiscount > computedSubtotal) {
+        throw new Error('BAD_INPUT:Discount amount cannot exceed subtotal.');
+      }
+      const cleanShipping =
+        patch.shippingCharges !== undefined
+          ? Number(patch.shippingCharges.toFixed(2))
+          : Number(existing.shippingCharges || 0);
+      const computedTotal = Math.max(0, Number((computedSubtotal - cleanDiscount + cleanShipping).toFixed(2)));
+      const cleanCash =
+        patch.cashReceived !== undefined ? Number(patch.cashReceived.toFixed(2)) : Number(existing.cashReceived || 0);
+      const cleanOnline =
+        patch.onlineReceived !== undefined
+          ? Number(patch.onlineReceived.toFixed(2))
+          : Number(existing.onlineReceived || 0);
+      const totalPaid = Number((cleanCash + cleanOnline).toFixed(2));
+      const computedChange = totalPaid > computedTotal ? Number((totalPaid - computedTotal).toFixed(2)) : 0;
+      const newNetBalance = totalPaid < computedTotal ? Number((computedTotal - totalPaid).toFixed(2)) : 0;
 
-        if (item.id && existingItemIds.has(item.id)) {
-          await db
-            .update(orderItems)
-            .set({
-              quantity: qty,
-              freeQuantity: freeQty,
-              isSchemeApplied: schemeApplied,
-              unitRate: String(rate),
-              lineTotal: String(lineTotal),
-              productName: item.name || undefined,
-            })
-            .where(eq(orderItems.id, item.id));
-        } else {
-          // Newly added item
-          const newItemId = `OI-${existing.id}-${Date.now().toString().slice(-4)}-${idx + 1}`;
-          await db.insert(orderItems).values({
-            id: newItemId,
+      if (newNetBalance > 0 && targetCustomerId === 'walkin') {
+        throw new Error('BAD_INPUT:Walk-in customers cannot have unpaid credit balance.');
+      }
+
+      const targetCust =
+        targetCustomerId && targetCustomerId !== 'walkin'
+          ? await tx.query.customers.findFirst({ where: eq(customers.id, targetCustomerId) })
+          : null;
+      if (targetCustomerId !== 'walkin' && !targetCust) {
+        throw new Error('BAD_INPUT:Selected customer does not exist.');
+      }
+
+      await tx
+        .update(orders)
+        .set({
+          customerId: targetCustomerId,
+          customerName: targetCust ? targetCust.name : 'Walk-in Retail Rider',
+          customerPhone: targetCust ? targetCust.phone : '0300-0000000',
+          customerCity: targetCust ? targetCust.city : 'Karachi',
+          orderType: effectiveOrderType,
+          orderStatus: patch.orderStatus ?? patch.status ?? existing.orderStatus,
+          paymentMethod: patch.paymentMethod ?? existing.paymentMethod,
+          subtotalAmount: computedSubtotal.toFixed(2),
+          discountAmount: cleanDiscount.toFixed(2),
+          shippingCharges: cleanShipping.toFixed(2),
+          totalAmount: computedTotal.toFixed(2),
+          cashReceived: cleanCash.toFixed(2),
+          onlineReceived: cleanOnline.toFixed(2),
+          changeReturned: computedChange.toFixed(2),
+          netBalanceAdded: newNetBalance.toFixed(2),
+          remarks: patch.remarks !== undefined ? patch.remarks : existing.remarks,
+          paymentProofUrl:
+            patch.paymentProofUrl !== undefined ? patch.paymentProofUrl : existing.paymentProofUrl,
+          bankAccountId: patch.bankAccountId !== undefined ? patch.bankAccountId : existing.bankAccountId,
+          bankAccountName: patch.bankAccountName !== undefined ? patch.bankAccountName : existing.bankAccountName,
+        })
+        .where(eq(orders.id, existing.id));
+
+      // 3. Synchronize Customer Khata Ledger atomically
+      const existingLedgerTx = await tx.query.customerLedgerTransactions.findFirst({
+        where: eq(customerLedgerTransactions.orderId, existing.id),
+      });
+
+      if (existingLedgerTx && existingLedgerTx.customerId !== targetCustomerId) {
+        const oldDebit = Number(existingLedgerTx.debitAmount || 0);
+        await tx
+          .update(customers)
+          .set({ currentBalance: sql`GREATEST(0, ${customers.currentBalance} - ${oldDebit.toFixed(2)}::numeric)` })
+          .where(eq(customers.id, existingLedgerTx.customerId));
+        await tx.delete(customerLedgerTransactions).where(eq(customerLedgerTransactions.id, existingLedgerTx.id));
+      }
+
+      if (targetCust) {
+        const sameCustTx =
+          existingLedgerTx && existingLedgerTx.customerId === targetCust.id ? existingLedgerTx : null;
+
+        if (sameCustTx) {
+          const oldDebit = Number(sameCustTx.debitAmount || 0);
+          const diff = Number((newNetBalance - oldDebit).toFixed(2));
+          const updatedCustRows = await tx
+            .update(customers)
+            .set({ currentBalance: sql`GREATEST(0, ${customers.currentBalance} + ${diff.toFixed(2)}::numeric)` })
+            .where(eq(customers.id, targetCust.id))
+            .returning({ currentBalance: customers.currentBalance });
+          const postBal = Number(updatedCustRows[0]?.currentBalance ?? 0);
+
+          if (newNetBalance > 0) {
+            await tx
+              .update(customerLedgerTransactions)
+              .set({
+                debitAmount: newNetBalance.toFixed(2),
+                runningBalance: postBal.toFixed(2),
+                description: `Sale Invoice #${existing.invoiceNumber} (${itemsCount} items) [edited by ${authCheck.user.email}]`,
+              })
+              .where(eq(customerLedgerTransactions.id, sameCustTx.id));
+          } else {
+            await tx.delete(customerLedgerTransactions).where(eq(customerLedgerTransactions.id, sameCustTx.id));
+          }
+        } else if (newNetBalance > 0) {
+          const updatedCustRows = await tx
+            .update(customers)
+            .set({ currentBalance: sql`${customers.currentBalance} + ${newNetBalance.toFixed(2)}::numeric` })
+            .where(eq(customers.id, targetCust.id))
+            .returning({ currentBalance: customers.currentBalance });
+          const postBal = Number(updatedCustRows[0]?.currentBalance ?? 0);
+
+          await tx.insert(customerLedgerTransactions).values({
+            id: `CLT-${crypto.randomUUID().slice(0, 12)}`,
+            customerId: targetCust.id,
             orderId: existing.id,
-            productId: item.productId || 'PRD-CUSTOM',
-            productName: item.name || 'Custom Spare Part',
-            sku: item.sku || 'SKU-CUSTOM',
-            bikeModel: item.bikeModel || 'Universal',
-            category: item.category || 'Spare Parts',
-            unitRate: String(rate),
-            pricingTier: existing.orderType || 'Wholesale',
-            isSchemeApplied: schemeApplied,
-            quantity: qty,
-            freeQuantity: freeQty,
-            lineTotal: String(lineTotal),
+            voucherNumber: existing.invoiceNumber,
+            transactionType: 'Sale Invoice',
+            description: `Sale Invoice #${existing.invoiceNumber} (${itemsCount} items) [edited by ${authCheck.user.email}]`,
+            debitAmount: newNetBalance.toFixed(2),
+            creditAmount: '0.00',
+            runningBalance: postBal.toFixed(2),
+            collectorName: 'Counter Cashier',
+            proofUrl: patch.paymentProofUrl !== undefined ? patch.paymentProofUrl : existing.paymentProofUrl,
+            transactionDate: new Date(),
           });
         }
       }
-    }
+    });
 
     return NextResponse.json({
       success: true,
       message: `Order #${existing.invoiceNumber} successfully updated`,
     });
   } catch (error) {
+    if (error instanceof Error && error.message.startsWith('BAD_INPUT:')) {
+      return NextResponse.json({ success: false, error: error.message.replace('BAD_INPUT:', '') }, { status: 400 });
+    }
+    if (error instanceof Error && error.message.startsWith('CONFLICT:')) {
+      return NextResponse.json({ success: false, error: error.message.replace('CONFLICT:', '') }, { status: 409 });
+    }
     console.error('PATCH /api/orders/[id] error:', error);
     return NextResponse.json(
       { success: false, error: 'Failed to update order' },

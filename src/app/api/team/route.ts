@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import { requireAdmin } from '@/lib/session';
 import { NextRequest, NextResponse } from 'next/server';
 import { db } from '@/db';
@@ -70,7 +71,7 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const memberId = `MEM-${Date.now().toString().slice(-4)}`;
+    const memberId = `MEM-${crypto.randomUUID().slice(0, 8).toUpperCase()}`;
 
     await db.insert(teamMembers).values({
       id: memberId,
@@ -85,7 +86,7 @@ export async function POST(req: NextRequest) {
     });
 
     // Automatically create today's daily attendance record for this person
-    const today = new Date().toISOString().split('T')[0];
+    const today = new Date(Date.now() + 5 * 60 * 60 * 1000).toISOString().split('T')[0];
     const recordId = `ATT-${memberId}-${today}`;
     try {
       await db.insert(attendanceRecords).values({

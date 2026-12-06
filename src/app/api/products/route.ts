@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import { requireAdmin } from '@/lib/session';
 import { NextRequest, NextResponse } from 'next/server';
 import { db } from '@/db';
@@ -190,8 +191,8 @@ export async function POST(req: NextRequest) {
       dhaStock,
     } = body;
 
-    const productId = `PRD-${Date.now().toString().slice(-4)}`;
-    const productSku = sku || `CRN-${Math.random().toString(36).substring(2, 7).toUpperCase()}`;
+    const productId = `PRD-${crypto.randomUUID().slice(0, 8).toUpperCase()}`;
+    const productSku = sku || `CRN-${crypto.randomUUID().slice(0, 6).toUpperCase()}`;
 
     // 1. Insert product
     await db.insert(products).values({
