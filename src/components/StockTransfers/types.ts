@@ -12,6 +12,7 @@ export interface TransferProductOption {
 	sku: string;
 	bikeModel: string;
 	unit: string;
+	costPrice?: number | string;
 	branches: {
 		branchId: string;
 		branchName: string;
@@ -26,6 +27,7 @@ export interface TransferCartItem {
 	bikeModel: string;
 	fromStock: number;
 	toStock: number;
+	unitCost: number;
 	quantity: number;
 }
 
@@ -38,6 +40,7 @@ export interface StockTransferRecord {
 	toBranchName: string;
 	totalItems: number;
 	totalQuantity: number;
+	totalValue: number;
 	remarks: string;
 	transferredBy: string;
 	transferDate: string;
@@ -48,5 +51,7 @@ export interface StockTransferRecord {
 		sku: string;
 		bikeModel: string;
 		quantity: number;
+		unitCost: number;
+		lineTotal: number;
 	}[];
 }

@@ -697,7 +697,7 @@ export const courierLedgerTransactionsRelations = relations(courierLedgerTransac
   }),
 }));
 
-// 14. BRANCH-TO-BRANCH STOCK TRANSFERS (No payment / khata impact)
+// 14. BRANCH-TO-BRANCH STOCK TRANSFERS (With Purchase Cost Valuation & Settlement)
 export const stockTransfers = pgTable(
   'stock_transfers',
   {
@@ -711,6 +711,7 @@ export const stockTransfers = pgTable(
       .references(() => branches.id),
     totalItems: integer('total_items').default(0).notNull(),
     totalQuantity: integer('total_quantity').default(0).notNull(),
+    totalValue: numeric('total_value', { precision: 12, scale: 2 }).default('0.00').notNull(),
     remarks: text('remarks'),
     transferredBy: varchar('transferred_by', { length: 120 }).default('Admin').notNull(),
     transferDate: timestamp('transfer_date').defaultNow().notNull(),
@@ -737,6 +738,8 @@ export const stockTransferItems = pgTable(
     sku: varchar('sku', { length: 100 }).notNull(),
     bikeModel: varchar('bike_model', { length: 100 }).notNull(),
     quantity: integer('quantity').notNull(),
+    unitCost: numeric('unit_cost', { precision: 10, scale: 2 }).default('0.00').notNull(),
+    lineTotal: numeric('line_total', { precision: 12, scale: 2 }).default('0.00').notNull(),
   },
   (table) => [index('stock_transfer_items_transfer_idx').on(table.transferId)]
 );
@@ -820,3 +823,50 @@ export const cashRegisterEntriesRelations = relations(cashRegisterEntries, ({ on
     references: [cashRegisterSessions.id],
   }),
 }));
+
+// 16. INTER-BRANCH SETTLEMENT LEDGER (Receivable / Payable & Payments Between Branches)
+export const branchSettlementTransactions = pgTable(
+  'branch_settlement_transactions',
+  {
+    id: varchar('id', { length: 80 }).primaryKey(),
+    fromBranchId: varchar('from_branch_id', { length: 50 })
+      .notNull()
+      .references(() => branches.id),
+    toBranchId: varchar('to_branch_id', { length: 50 })
+      .notNull()
+      .references(() => branches.id),
+    transferId: varchar('transfer_id', { length: 50 }).references(() => stockTransfers.id, {
+      onDelete: 'set null',
+    }),
+    transactionType: varchar('transaction_type', { length: 20 }).notNull(), // 'TRANSFER' | 'PAYMENT'
+    amount: numeric('amount', { precision: 12, scale: 2 }).notNull(),
+    paymentMode: varchar('payment_mode', { length: 50 }).default('Stock Valuation').notNull(),
+    referenceNumber: varchar('reference_number', { length: 100 }),
+    notes: text('notes'),
+    transactionDate: timestamp('transaction_date').defaultNow().notNull(),
+    createdByUserId: varchar('created_by_user_id', { length: 120 }).default('Admin').notNull(),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+  },
+  (table) => [
+    index('branch_settle_pair_idx').on(table.fromBranchId, table.toBranchId),
+    index('branch_settle_date_idx').on(table.transactionDate),
+  ]
+);
+
+export const branchSettlementTransactionsRelations = relations(
+  branchSettlementTransactions,
+  ({ one }) => ({
+    fromBranch: one(branches, {
+      fields: [branchSettlementTransactions.fromBranchId],
+      references: [branches.id],
+    }),
+    toBranch: one(branches, {
+      fields: [branchSettlementTransactions.toBranchId],
+      references: [branches.id],
+    }),
+    transfer: one(stockTransfers, {
+      fields: [branchSettlementTransactions.transferId],
+      references: [stockTransfers.id],
+    }),
+  })
+);

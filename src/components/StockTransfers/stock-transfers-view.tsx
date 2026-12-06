@@ -18,7 +18,13 @@ import {
 	Printer,
 	Package,
 	RefreshCw,
+	Calendar as CalendarIcon,
+	FileSpreadsheet,
 } from "lucide-react";
+import { format } from "date-fns";
+import { Calendar } from "@/components/ui/calendar";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { BranchSettlementView } from "./branch-settlement-view";
 import type {
 	BranchOption,
 	TransferProductOption,
@@ -34,11 +40,21 @@ export function StockTransfersView() {
 	const [transfers, setTransfers] = useState<StockTransferRecord[]>([]);
 	const [isLoading, setIsLoading] = useState(true);
 
+	const [activeTab, setActiveTab] = useState<"transfers" | "settlement">("transfers");
 	const [fromBranchId, setFromBranchId] = useState<string>("");
 	const [toBranchId, setToBranchId] = useState<string>("");
+	const [transferDate, setTransferDate] = useState<string>("");
+	const [isDatePickerOpen, setIsDatePickerOpen] = useState(false);
 	const [productSearch, setProductSearch] = useState<string>("");
 	const [cart, setCart] = useState<TransferCartItem[]>([]);
 	const [remarks, setRemarks] = useState<string>("");
+
+	const selectedTransferDateObj = useMemo(() => {
+		if (!transferDate) return undefined;
+		const [y, m, d] = transferDate.split("-").map(Number);
+		if (!y || !m || !d) return undefined;
+		return new Date(y, m - 1, d);
+	}, [transferDate]);
 
 	const [isSubmitting, setIsSubmitting] = useState(false);
 	const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -84,6 +100,7 @@ export function StockTransfersView() {
 	};
 
 	useEffect(() => {
+		setTransferDate(new Date(Date.now() + 5 * 60 * 60 * 1000).toISOString().split("T")[0]);
 		loadAllData();
 	}, []);
 
@@ -126,6 +143,7 @@ export function StockTransfersView() {
 					bikeModel: prod.bikeModel,
 					fromStock,
 					toStock,
+					unitCost: Number(prod.costPrice || 0),
 					quantity: 1,
 				},
 			];
@@ -176,6 +194,7 @@ export function StockTransfersView() {
 				body: JSON.stringify({
 					fromBranchId,
 					toBranchId,
+					transferDate: transferDate || undefined,
 					items: cart.map((c) => ({
 						productId: c.productId,
 						productName: c.productName,
@@ -245,7 +264,7 @@ export function StockTransfersView() {
   <div style="text-align:center;border-bottom:1.5px solid #000;padding-bottom:4px;">
     <div style="font-size:15px;font-weight:900;">SARFRAZ AUTOS</div>
     <div style="font-size:11px;font-weight:bold;">BRANCH STOCK TRANSFER SLIP</div>
-    <div style="font-size:10px;">(Internal Stock Movement — No Payment)</div>
+    <div style="font-size:10px;">(Valued at Purchase Cost — Settlement Ledger Updated)</div>
   </div>
   <div style="margin-top:6px;font-size:11px;line-height:1.4;">
     <div><strong>Transfer #:</strong> ${escapeHtml(trf.transferNumber)}</div>
@@ -268,6 +287,10 @@ export function StockTransfersView() {
         <td colspan="2" style="border:1px solid #000;padding:4px;font-weight:bold;text-align:right;">Total Units Moved:</td>
         <td style="border:1px solid #000;padding:4px;font-weight:900;text-align:center;font-size:13px;">${trf.totalQuantity}</td>
       </tr>
+      <tr>
+        <td colspan="2" style="border:1px solid #000;padding:4px;font-weight:bold;text-align:right;">Total Cost Value:</td>
+        <td style="border:1px solid #000;padding:4px;font-weight:900;text-align:center;font-size:12px;">Rs. ${(trf.totalValue || 0).toLocaleString()}</td>
+      </tr>
     </tfoot>
   </table>
   <script>window.onload = () => { window.print(); };</script>
@@ -279,6 +302,9 @@ export function StockTransfersView() {
 	const fromBranchObj = branches.find((b) => b.id === fromBranchId);
 	const toBranchObj = branches.find((b) => b.id === toBranchId);
 	const totalCartQty = cart.reduce((s, c) => s + c.quantity, 0);
+	const totalCartValue = Number(
+		cart.reduce((s, c) => s + c.unitCost * c.quantity, 0).toFixed(2)
+	);
 
 	return (
 		<div className="space-y-6 pb-16">
@@ -288,25 +314,59 @@ export function StockTransfersView() {
 					<div className="flex items-center gap-2">
 						<ArrowLeftRight className="size-6 text-primary" />
 						<h1 className="font-heading font-black text-xl text-foreground">
-							Branch-to-Branch Stock Transfers
+							Branch-to-Branch Stock Transfers & Settlement
 						</h1>
 					</div>
 					<p className="text-xs text-muted-foreground mt-0.5">
-						Move spare parts stock between branches without payment or khata entries
+						Transfer stock valued at purchase cost and manage inter-branch receivable/payable settlement
 					</p>
 				</div>
 
-				<Button
-					type="button"
-					variant="outline"
-					size="sm"
-					onClick={loadAllData}
-					className="h-8 text-xs gap-1.5 cursor-pointer self-start sm:self-auto"
-				>
-					<RefreshCw className="size-3.5" />
-					Refresh Stock
-				</Button>
+				<div className="flex items-center gap-2 flex-wrap">
+					<div className="inline-flex items-center p-1 bg-muted rounded-xl border">
+						<button
+							type="button"
+							onClick={() => setActiveTab("transfers")}
+							className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
+								activeTab === "transfers"
+									? "bg-background text-foreground shadow-2xs"
+									: "text-muted-foreground hover:text-foreground"
+							}`}
+						>
+							<ArrowLeftRight className="size-3.5 text-primary" />
+							Stock Transfers
+						</button>
+						<button
+							type="button"
+							onClick={() => setActiveTab("settlement")}
+							className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
+								activeTab === "settlement"
+									? "bg-background text-foreground shadow-2xs"
+									: "text-muted-foreground hover:text-foreground"
+							}`}
+						>
+							<FileSpreadsheet className="size-3.5 text-emerald-600" />
+							Branch Settlement & Report
+						</button>
+					</div>
+
+					<Button
+						type="button"
+						variant="outline"
+						size="sm"
+						onClick={loadAllData}
+						className="h-8 text-xs gap-1.5 cursor-pointer"
+					>
+						<RefreshCw className="size-3.5" />
+						Refresh
+					</Button>
+				</div>
 			</div>
+
+			{activeTab === "settlement" ? (
+				<BranchSettlementView />
+			) : (
+				<>
 
 			{/* Alerts */}
 			{errorMsg && (
@@ -324,7 +384,7 @@ export function StockTransfersView() {
 
 			{/* New Transfer Card */}
 			<form onSubmit={handleSubmitTransfer} className="rounded-2xl border bg-card p-5 shadow-xs space-y-5">
-				<div className="grid grid-cols-1 md:grid-cols-3 gap-4 items-end">
+				<div className="grid grid-cols-1 md:grid-cols-4 gap-4 items-end">
 					<div className="space-y-1.5">
 						<label className="text-xs font-semibold text-foreground">
 							From Branch (Sending Stock) *
@@ -357,6 +417,40 @@ export function StockTransfersView() {
 								</option>
 							))}
 						</select>
+					</div>
+
+					<div className="space-y-1.5">
+						<label className="text-xs font-semibold text-foreground">
+							Transfer Date
+						</label>
+						<Popover open={isDatePickerOpen} onOpenChange={setIsDatePickerOpen}>
+							<PopoverTrigger
+								render={
+									<Button
+										type="button"
+										variant="outline"
+										data-empty={!selectedTransferDateObj}
+										className="w-full h-9 justify-start text-left text-xs font-mono font-semibold bg-background text-foreground data-[empty=true]:text-muted-foreground cursor-pointer"
+									/>
+								}
+							>
+								<CalendarIcon className="size-3.5 mr-1.5 text-muted-foreground shrink-0" />
+								{selectedTransferDateObj ? format(selectedTransferDateObj, "dd MMM yyyy") : <span>Pick a date</span>}
+							</PopoverTrigger>
+							<PopoverContent className="w-auto p-0" align="start">
+								<Calendar
+									mode="single"
+									selected={selectedTransferDateObj}
+									onSelect={(d) => {
+										if (d) {
+											setTransferDate(format(d, "yyyy-MM-dd"));
+											setIsDatePickerOpen(false);
+										}
+									}}
+									disabled={(d) => d > new Date()}
+								/>
+							</PopoverContent>
+						</Popover>
 					</div>
 
 					<div className="space-y-1.5">
@@ -440,14 +534,16 @@ export function StockTransfersView() {
 								<th className="py-2.5 px-3 text-center">
 									{toBranchObj?.shortName || "To"} Stock
 								</th>
+								<th className="py-2.5 px-3 text-right">Purchase Cost</th>
 								<th className="py-2.5 px-3 text-center w-28">Transfer Qty</th>
+								<th className="py-2.5 px-3 text-right">Line Value</th>
 								<th className="py-2.5 px-2 w-10"></th>
 							</tr>
 						</thead>
 						<tbody className="divide-y">
 							{cart.length === 0 ? (
 								<tr>
-									<td colSpan={5} className="py-8 text-center text-muted-foreground">
+									<td colSpan={7} className="py-8 text-center text-muted-foreground">
 										<Package className="size-6 mx-auto mb-1 opacity-40" />
 										Search and add items above to transfer stock between branches.
 									</td>
@@ -475,6 +571,9 @@ export function StockTransfersView() {
 												&rarr; {item.toStock + item.quantity}
 											</span>
 										</td>
+										<td className="py-2.5 px-3 text-right font-mono text-muted-foreground">
+											Rs. {item.unitCost.toLocaleString()}
+										</td>
 										<td className="py-2.5 px-3 text-center">
 											<Input
 												type="number"
@@ -490,6 +589,9 @@ export function StockTransfersView() {
 												}}
 												className="h-8 w-20 mx-auto text-center font-mono font-bold text-xs"
 											/>
+										</td>
+										<td className="py-2.5 px-3 text-right font-mono font-bold text-foreground">
+											Rs. {(item.unitCost * item.quantity).toLocaleString()}
 										</td>
 										<td className="py-2.5 px-2 text-center">
 											<button
@@ -510,9 +612,12 @@ export function StockTransfersView() {
 				</div>
 
 				<div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-1">
-					<div className="text-xs text-muted-foreground font-mono">
-						Total Items: <strong>{cart.length}</strong> • Total Units:{" "}
-						<strong className="text-foreground">{totalCartQty}</strong>
+					<div className="text-xs text-muted-foreground font-mono flex items-center gap-3 flex-wrap">
+						<span>Total Items: <strong>{cart.length}</strong></span>
+						<span>•</span>
+						<span>Total Units: <strong className="text-foreground">{totalCartQty}</strong></span>
+						<span>•</span>
+						<span>Transfer Value (Cost): <strong className="text-emerald-600 font-bold">Rs. {totalCartValue.toLocaleString()}</strong></span>
 					</div>
 					<Button
 						type="submit"
@@ -561,6 +666,7 @@ export function StockTransfersView() {
 									<th className="py-2.5 px-3">Route</th>
 									<th className="py-2.5 px-3">Items</th>
 									<th className="py-2.5 px-3 text-center">Total Qty</th>
+									<th className="py-2.5 px-3 text-right">Cost Value</th>
 									<th className="py-2.5 px-3">By</th>
 									<th className="py-2.5 px-4 text-right">Slip</th>
 								</tr>
@@ -602,6 +708,9 @@ export function StockTransfersView() {
 										<td className="py-3 px-3 text-center font-mono font-bold">
 											{trf.totalQuantity}
 										</td>
+										<td className="py-3 px-3 text-right font-mono font-bold text-emerald-600 dark:text-emerald-400">
+											Rs. {(trf.totalValue || 0).toLocaleString()}
+										</td>
 										<td className="py-3 px-3 text-muted-foreground">
 											{trf.transferredBy}
 										</td>
@@ -624,6 +733,8 @@ export function StockTransfersView() {
 					</div>
 				)}
 			</div>
+				</>
+			)}
 		</div>
 	);
 }

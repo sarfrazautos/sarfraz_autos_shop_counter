@@ -8,8 +8,10 @@ import {
   productBranchStock,
   products,
   branches,
+  branchSettlementTransactions,
 } from '@/schema';
 import { and, desc, eq, inArray, sql } from 'drizzle-orm';
+import { parseBackDateInput } from '@/lib/date-utils';
 
 export async function GET(req: NextRequest) {
   try {
@@ -43,6 +45,7 @@ export async function GET(req: NextRequest) {
       toBranchName: r.toBranch?.shortName || r.toBranch?.name || r.toBranchId,
       totalItems: r.totalItems,
       totalQuantity: r.totalQuantity,
+      totalValue: Number(r.totalValue || 0),
       remarks: r.remarks || '',
       transferredBy: r.transferredBy,
       transferDate: r.transferDate.toISOString(),
@@ -53,6 +56,8 @@ export async function GET(req: NextRequest) {
         sku: it.sku,
         bikeModel: it.bikeModel,
         quantity: it.quantity,
+        unitCost: Number(it.unitCost || 0),
+        lineTotal: Number(it.lineTotal || 0),
       })),
     }));
 
@@ -77,8 +82,10 @@ export async function POST(req: NextRequest) {
       toBranchId,
       items = [],
       remarks = '',
-      transferredBy = 'Admin',
+      transferDate,
     } = body;
+
+    const effectiveTransferDate = parseBackDateInput(transferDate);
 
     if (!fromBranchId || !toBranchId) {
       return NextResponse.json(
@@ -164,8 +171,12 @@ export async function POST(req: NextRequest) {
     const transferNumber = `TRF-${crypto.randomUUID().slice(0, 6).toUpperCase()}`;
     const totalQuantity = validItems.reduce((sum, it) => sum + it.quantity, 0);
 
+    let totalValue = 0;
     const transferItemRows = validItems.map((it, idx) => {
       const prod = prodMap.get(it.productId)!;
+      const unitCost = Number(prod.costPrice || 0);
+      const lineTotal = Number((unitCost * it.quantity).toFixed(2));
+      totalValue = Number((totalValue + lineTotal).toFixed(2));
       return {
         id: `TRFI-${transferId}-${idx + 1}`,
         transferId,
@@ -174,6 +185,8 @@ export async function POST(req: NextRequest) {
         sku: prod.sku,
         bikeModel: prod.bikeModel,
         quantity: it.quantity,
+        unitCost: unitCost.toFixed(2),
+        lineTotal: lineTotal.toFixed(2),
       };
     });
 
@@ -185,12 +198,29 @@ export async function POST(req: NextRequest) {
         toBranchId,
         totalItems: validItems.length,
         totalQuantity,
+        totalValue: totalValue.toFixed(2),
         remarks: remarks?.trim() || null,
         transferredBy: authCheck.user.email,
-        transferDate: new Date(),
+        transferDate: effectiveTransferDate,
         createdAt: new Date(),
       }),
       db.insert(stockTransferItems).values(transferItemRows),
+      db.insert(branchSettlementTransactions).values({
+        id: `BST-${crypto.randomUUID().slice(0, 12)}`,
+        fromBranchId,
+        toBranchId,
+        transferId,
+        transactionType: 'TRANSFER',
+        amount: totalValue.toFixed(2),
+        paymentMode: 'Stock Valuation',
+        referenceNumber: transferNumber,
+        notes:
+          remarks?.trim() ||
+          `Stock transfer #${transferNumber}: ${totalQuantity} units (${fromBranch.shortName} -> ${toBranch.shortName})`,
+        transactionDate: effectiveTransferDate,
+        createdByUserId: authCheck.user.email,
+        createdAt: new Date(),
+      }),
     ];
 
     for (const [prodId, qty] of qtyByProd.entries()) {
@@ -244,8 +274,9 @@ export async function POST(req: NextRequest) {
         toBranchName: toBranch.shortName || toBranch.name,
         totalItems: validItems.length,
         totalQuantity,
+        totalValue,
       },
-      message: `Transferred ${totalQuantity} units from ${fromBranch.shortName} to ${toBranch.shortName}`,
+      message: `Transferred ${totalQuantity} units (Rs. ${totalValue.toLocaleString()}) from ${fromBranch.shortName} to ${toBranch.shortName}`,
     });
   } catch (error: any) {
     console.error('POST /api/stock-transfers error:', error);
