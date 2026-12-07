@@ -413,21 +413,7 @@ export async function POST(req: NextRequest) {
       };
     });
 
-    // 4. Verify sufficient branch stock for every product before any write
-    for (const [prodId, needed] of stockNeededByProduct.entries()) {
-      const bs = stockMap.get(prodId);
-      const dbProd = productMap.get(prodId)!;
-      if (!bs || bs.stockQuantity < needed) {
-        return NextResponse.json(
-          {
-            success: false,
-            error: `Insufficient stock for "${dbProd.name}" in branch "${branchId}". Available: ${bs?.stockQuantity ?? 0}, Requested: ${needed}.`,
-          },
-          { status: 409 }
-        );
-      }
-    }
-
+    // 4. Allow minus/negative branch stock so counter sales are never blocked before purchase entry
     // 5. Server-side totals, payment, and balance math
     const cleanDiscount = Number(discountAmount.toFixed(2));
     if (cleanDiscount > computedSubtotal) {
@@ -467,37 +453,36 @@ export async function POST(req: NextRequest) {
       computedCourierNet = Math.max(0, Number((computedTotal - computedCourierDeduction).toFixed(2)));
     }
 
-    // 6. Execute all writes atomically in a real ACID transaction (rolls back on 0-row stock decrement)
-    class StockConflictError extends Error {}
-
+    // 6. Execute all writes atomically in a real ACID transaction (allows minus stock)
     await getTxDb().transaction(async (tx) => {
       for (const [prodId, needed] of stockNeededByProduct.entries()) {
-        const dbProd = productMap.get(prodId)!;
-        const decremented = await tx
-          .update(productBranchStock)
-          .set({
-            stockQuantity: sql`${productBranchStock.stockQuantity} - ${needed}`,
+        if (stockMap.has(prodId)) {
+          await tx
+            .update(productBranchStock)
+            .set({
+              stockQuantity: sql`${productBranchStock.stockQuantity} - ${needed}`,
+              updatedAt: new Date(),
+            })
+            .where(
+              and(
+                eq(productBranchStock.productId, prodId),
+                eq(productBranchStock.branchId, branchId)
+              )
+            );
+        } else {
+          await tx.insert(productBranchStock).values({
+            id: `PBS-${crypto.randomUUID().slice(0, 12)}`,
+            productId: prodId,
+            branchId,
+            stockQuantity: -needed,
             updatedAt: new Date(),
-          })
-          .where(
-            and(
-              eq(productBranchStock.productId, prodId),
-              eq(productBranchStock.branchId, branchId),
-              sql`${productBranchStock.stockQuantity} >= ${needed}`
-            )
-          )
-          .returning({ id: productBranchStock.id });
-
-        if (decremented.length === 0) {
-          throw new StockConflictError(
-            `Insufficient stock for "${dbProd.name}" in branch "${branchId}".`
-          );
+          });
         }
 
         await tx
           .update(products)
           .set({
-            totalStock: sql`GREATEST(0, ${products.totalStock} - ${needed})`,
+            totalStock: sql`${products.totalStock} - ${needed}`,
             updatedAt: new Date(),
           })
           .where(eq(products.id, prodId));

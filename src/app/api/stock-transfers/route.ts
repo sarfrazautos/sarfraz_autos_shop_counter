@@ -124,12 +124,24 @@ export async function POST(req: NextRequest) {
       .map((it: any) => ({
         productId: String(it.productId || '').trim(),
         quantity: Number(it.quantity),
+        freeQuantity: Math.max(0, Number(it.freeQuantity || 0)),
+        unitCost: it.unitCost !== undefined && it.unitCost !== null ? Number(it.unitCost) : undefined,
+        discountPercent: Math.max(0, Math.min(100, Number(it.discountPercent || 0))),
       }))
-      .filter((it) => it.productId && Number.isInteger(it.quantity) && it.quantity >= 1 && it.quantity <= 100_000);
+      .filter(
+        (it) =>
+          it.productId &&
+          Number.isInteger(it.quantity) &&
+          it.quantity >= 1 &&
+          it.quantity <= 100_000 &&
+          Number.isInteger(it.freeQuantity) &&
+          it.freeQuantity <= 100_000 &&
+          (it.unitCost === undefined || (Number.isFinite(it.unitCost) && it.unitCost >= 0))
+      );
 
     if (validItems.length === 0 || validItems.length !== items.length) {
       return NextResponse.json(
-        { success: false, error: 'All transfer items must have a valid productId and positive whole-number quantity' },
+        { success: false, error: 'All transfer items must have a valid productId, positive quantity, and valid cost' },
         { status: 400 }
       );
     }
@@ -150,32 +162,22 @@ export async function POST(req: NextRequest) {
       if (!prodMap.has(it.productId)) {
         return NextResponse.json({ success: false, error: `Unknown product ID: ${it.productId}` }, { status: 400 });
       }
-      qtyByProd.set(it.productId, (qtyByProd.get(it.productId) || 0) + it.quantity);
-    }
-
-    for (const [prodId, needed] of qtyByProd.entries()) {
-      const fromStock = fromStockMap.get(prodId);
-      const prod = prodMap.get(prodId)!;
-      if (!fromStock || fromStock.stockQuantity < needed) {
-        return NextResponse.json(
-          {
-            success: false,
-            error: `Insufficient stock for "${prod.name}" in "${fromBranch.name}". Available: ${fromStock?.stockQuantity ?? 0}, Requested: ${needed}.`,
-          },
-          { status: 409 }
-        );
-      }
+      qtyByProd.set(it.productId, (qtyByProd.get(it.productId) || 0) + it.quantity + it.freeQuantity);
     }
 
     const transferId = `TRF-${crypto.randomUUID().slice(0, 8).toUpperCase()}`;
     const transferNumber = `TRF-${crypto.randomUUID().slice(0, 6).toUpperCase()}`;
-    const totalQuantity = validItems.reduce((sum, it) => sum + it.quantity, 0);
+    const totalQuantity = validItems.reduce((sum, it) => sum + it.quantity + it.freeQuantity, 0);
 
     let totalValue = 0;
     const transferItemRows = validItems.map((it, idx) => {
       const prod = prodMap.get(it.productId)!;
-      const unitCost = Number(prod.costPrice || 0);
-      const lineTotal = Number((unitCost * it.quantity).toFixed(2));
+      const baseCost = it.unitCost !== undefined ? it.unitCost : Number(prod.costPrice || 0);
+      const effectiveCost =
+        it.discountPercent > 0
+          ? Number((baseCost * (1 - it.discountPercent / 100)).toFixed(2))
+          : Number(baseCost.toFixed(2));
+      const lineTotal = Number((effectiveCost * it.quantity).toFixed(2));
       totalValue = Number((totalValue + lineTotal).toFixed(2));
       return {
         id: `TRFI-${transferId}-${idx + 1}`,
@@ -184,34 +186,35 @@ export async function POST(req: NextRequest) {
         productName: prod.name,
         sku: prod.sku,
         bikeModel: prod.bikeModel,
-        quantity: it.quantity,
-        unitCost: unitCost.toFixed(2),
+        quantity: it.quantity + it.freeQuantity,
+        unitCost: effectiveCost.toFixed(2),
         lineTotal: lineTotal.toFixed(2),
       };
     });
 
     await getTxDb().transaction(async (tx) => {
       for (const [prodId, qty] of qtyByProd.entries()) {
-        const prod = prodMap.get(prodId)!;
-        const decremented = await tx
-          .update(productBranchStock)
-          .set({
-            stockQuantity: sql`${productBranchStock.stockQuantity} - ${qty}`,
+        if (fromStockMap.has(prodId)) {
+          await tx
+            .update(productBranchStock)
+            .set({
+              stockQuantity: sql`${productBranchStock.stockQuantity} - ${qty}`,
+              updatedAt: new Date(),
+            })
+            .where(
+              and(
+                eq(productBranchStock.productId, prodId),
+                eq(productBranchStock.branchId, fromBranchId)
+              )
+            );
+        } else {
+          await tx.insert(productBranchStock).values({
+            id: `PBS-${crypto.randomUUID().slice(0, 12)}`,
+            productId: prodId,
+            branchId: fromBranchId,
+            stockQuantity: -qty,
             updatedAt: new Date(),
-          })
-          .where(
-            and(
-              eq(productBranchStock.productId, prodId),
-              eq(productBranchStock.branchId, fromBranchId),
-              sql`${productBranchStock.stockQuantity} >= ${qty}`
-            )
-          )
-          .returning({ id: productBranchStock.id });
-
-        if (decremented.length === 0) {
-          throw new Error(
-            `Insufficient stock for "${prod.name}" in "${fromBranch.name}".`
-          );
+          });
         }
 
         if (toStockMap.has(prodId)) {

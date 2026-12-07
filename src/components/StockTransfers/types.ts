@@ -28,6 +28,9 @@ export interface TransferCartItem {
 	fromStock: number;
 	toStock: number;
 	unitCost: number;
+	discountPercent: number;
+	freeQuantity: number;
+	isNetScheme: boolean;
 	quantity: number;
 }
 

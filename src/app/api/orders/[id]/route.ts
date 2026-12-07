@@ -313,44 +313,37 @@ export async function PATCH(
           };
         });
 
-        // Reconcile stock deltas per product
+        // Reconcile stock deltas per product (allows minus stock)
         const allAffectedProds = new Set([...oldQtyByProd.keys(), ...newQtyByProd.keys()]);
         for (const prodId of allAffectedProds) {
           const delta = (newQtyByProd.get(prodId) || 0) - (oldQtyByProd.get(prodId) || 0);
-          if (delta > 0) {
-            const dec = await tx
-              .update(productBranchStock)
-              .set({
-                stockQuantity: sql`${productBranchStock.stockQuantity} - ${delta}`,
+          if (delta !== 0) {
+            const existingBs = await tx.query.productBranchStock.findFirst({
+              where: and(
+                eq(productBranchStock.productId, prodId),
+                eq(productBranchStock.branchId, branchId)
+              ),
+            });
+            if (existingBs) {
+              await tx
+                .update(productBranchStock)
+                .set({
+                  stockQuantity: sql`${productBranchStock.stockQuantity} - ${delta}`,
+                  updatedAt: new Date(),
+                })
+                .where(eq(productBranchStock.id, existingBs.id));
+            } else {
+              await tx.insert(productBranchStock).values({
+                id: `PBS-${crypto.randomUUID().slice(0, 12)}`,
+                productId: prodId,
+                branchId,
+                stockQuantity: -delta,
                 updatedAt: new Date(),
-              })
-              .where(
-                and(
-                  eq(productBranchStock.productId, prodId),
-                  eq(productBranchStock.branchId, branchId),
-                  sql`${productBranchStock.stockQuantity} >= ${delta}`
-                )
-              )
-              .returning({ id: productBranchStock.id });
-            if (dec.length === 0) {
-              throw new Error(`CONFLICT:Insufficient stock to increase quantity for product ${prodId}.`);
+              });
             }
             await tx
               .update(products)
-              .set({ totalStock: sql`GREATEST(0, ${products.totalStock} - ${delta})`, updatedAt: new Date() })
-              .where(eq(products.id, prodId));
-          } else if (delta < 0) {
-            const restore = Math.abs(delta);
-            await tx
-              .update(productBranchStock)
-              .set({
-                stockQuantity: sql`${productBranchStock.stockQuantity} + ${restore}`,
-                updatedAt: new Date(),
-              })
-              .where(and(eq(productBranchStock.productId, prodId), eq(productBranchStock.branchId, branchId)));
-            await tx
-              .update(products)
-              .set({ totalStock: sql`${products.totalStock} + ${restore}`, updatedAt: new Date() })
+              .set({ totalStock: sql`${products.totalStock} - ${delta}`, updatedAt: new Date() })
               .where(eq(products.id, prodId));
           }
         }

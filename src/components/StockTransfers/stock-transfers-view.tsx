@@ -20,7 +20,11 @@ import {
 	RefreshCw,
 	Calendar as CalendarIcon,
 	FileSpreadsheet,
+	Edit2,
+	Zap,
+	X,
 } from "lucide-react";
+import { toast } from "sonner";
 import { format } from "date-fns";
 import { Calendar } from "@/components/ui/calendar";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -59,6 +63,15 @@ export function StockTransfersView() {
 	const [isSubmitting, setIsSubmitting] = useState(false);
 	const [errorMsg, setErrorMsg] = useState<string | null>(null);
 	const [successMsg, setSuccessMsg] = useState<string | null>(null);
+
+	// Edit Transfer Modal state
+	const [editingTransfer, setEditingTransfer] = useState<StockTransferRecord | null>(null);
+	const [editRemarks, setEditRemarks] = useState("");
+	const [editDate, setEditDate] = useState("");
+	const [editItems, setEditItems] = useState<
+		{ productId: string; productName: string; sku: string; quantity: number; unitCost: number }[]
+	>([]);
+	const [isSavingEdit, setIsSavingEdit] = useState(false);
 
 	const loadAllData = async () => {
 		setIsLoading(true);
@@ -144,6 +157,9 @@ export function StockTransfersView() {
 					fromStock,
 					toStock,
 					unitCost: Number(prod.costPrice || 0),
+					discountPercent: 0,
+					freeQuantity: 0,
+					isNetScheme: false,
 					quantity: 1,
 				},
 			];
@@ -186,6 +202,14 @@ export function StockTransfersView() {
 			return;
 		}
 
+		const emptyQty = cart.find((c) => !c.quantity || c.quantity <= 0);
+		if (emptyQty) {
+			const msg = `Quantity must be greater than 0 for "${emptyQty.productName}".`;
+			setErrorMsg(msg);
+			toast.error(msg);
+			return;
+		}
+
 		setIsSubmitting(true);
 		try {
 			const res = await fetch("/api/stock-transfers", {
@@ -201,6 +225,9 @@ export function StockTransfersView() {
 						sku: c.sku,
 						bikeModel: c.bikeModel,
 						quantity: c.quantity,
+						freeQuantity: c.freeQuantity,
+						unitCost: c.unitCost,
+						discountPercent: c.discountPercent,
 					})),
 					remarks,
 					transferredBy: session?.user?.name || "Admin",
@@ -299,11 +326,67 @@ export function StockTransfersView() {
 		win.document.close();
 	};
 
+	const openEditModal = (trf: StockTransferRecord) => {
+		setEditingTransfer(trf);
+		setEditRemarks(trf.remarks || "");
+		setEditDate(new Date(trf.transferDate).toISOString().split("T")[0]);
+		setEditItems(
+			trf.items.map((it) => ({
+				productId: it.productId,
+				productName: it.productName,
+				sku: it.sku,
+				quantity: it.quantity,
+				unitCost: Number(it.unitCost || 0),
+			}))
+		);
+	};
+
+	const handleSaveEditTransfer = async (e: React.FormEvent) => {
+		e.preventDefault();
+		if (!editingTransfer) return;
+		if (editItems.some((it) => !it.quantity || it.quantity <= 0)) {
+			toast.error("All item quantities must be greater than 0.");
+			return;
+		}
+		setIsSavingEdit(true);
+		try {
+			const res = await fetch(`/api/stock-transfers/${editingTransfer.id}`, {
+				method: "PATCH",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({
+					transferDate: editDate || undefined,
+					remarks: editRemarks,
+					items: editItems.map((it) => ({
+						productId: it.productId,
+						quantity: it.quantity,
+						unitCost: it.unitCost,
+					})),
+				}),
+			});
+			const json = await res.json();
+			if (!res.ok || !json.success) {
+				throw new Error(json.error || "Failed to update transfer");
+			}
+			toast.success(json.message || "Transfer updated!");
+			setEditingTransfer(null);
+			await loadAllData();
+		} catch (err: unknown) {
+			toast.error(err instanceof Error ? err.message : "Failed to update transfer");
+		} finally {
+			setIsSavingEdit(false);
+		}
+	};
+
+	const getEffectiveCost = (c: TransferCartItem) =>
+		c.discountPercent > 0
+			? Number((c.unitCost * (1 - c.discountPercent / 100)).toFixed(2))
+			: Number(c.unitCost.toFixed(2));
+
 	const fromBranchObj = branches.find((b) => b.id === fromBranchId);
 	const toBranchObj = branches.find((b) => b.id === toBranchId);
-	const totalCartQty = cart.reduce((s, c) => s + c.quantity, 0);
+	const totalCartQty = cart.reduce((s, c) => s + c.quantity + c.freeQuantity, 0);
 	const totalCartValue = Number(
-		cart.reduce((s, c) => s + c.unitCost * c.quantity, 0).toFixed(2)
+		cart.reduce((s, c) => s + getEffectiveCost(c) * c.quantity, 0).toFixed(2)
 	);
 
 	return (
@@ -534,8 +617,11 @@ export function StockTransfersView() {
 								<th className="py-2.5 px-3 text-center">
 									{toBranchObj?.shortName || "To"} Stock
 								</th>
-								<th className="py-2.5 px-3 text-right">Purchase Cost</th>
-								<th className="py-2.5 px-3 text-center w-28">Transfer Qty</th>
+								<th className="py-2.5 px-3 text-right">List Cost</th>
+								<th className="py-2.5 px-3 text-center">Disc %</th>
+								<th className="py-2.5 px-3 text-center w-24">Qty</th>
+								<th className="py-2.5 px-3 text-center w-20">Free</th>
+								<th className="py-2.5 px-3 text-center">Scheme</th>
 								<th className="py-2.5 px-3 text-right">Line Value</th>
 								<th className="py-2.5 px-2 w-10"></th>
 							</tr>
@@ -543,7 +629,7 @@ export function StockTransfersView() {
 						<tbody className="divide-y">
 							{cart.length === 0 ? (
 								<tr>
-									<td colSpan={7} className="py-8 text-center text-muted-foreground">
+									<td colSpan={9} className="py-8 text-center text-muted-foreground">
 										<Package className="size-6 mx-auto mb-1 opacity-40" />
 										Search and add items above to transfer stock between branches.
 									</td>
@@ -558,40 +644,128 @@ export function StockTransfersView() {
 											</div>
 										</td>
 										<td className="py-2.5 px-3 text-center font-mono">
-											<span className={item.fromStock - item.quantity < 0 ? "text-rose-600 font-bold" : "font-semibold"}>
+											<span className={item.fromStock - (item.quantity + item.freeQuantity) < 0 ? "text-amber-600 font-bold" : "font-semibold"}>
 												{item.fromStock}
 											</span>
 											<span className="text-muted-foreground text-[10px] ml-1">
-												&rarr; {item.fromStock - item.quantity}
+												&rarr; {item.fromStock - (item.quantity + item.freeQuantity)}
 											</span>
 										</td>
 										<td className="py-2.5 px-3 text-center font-mono">
 											<span className="font-semibold">{item.toStock}</span>
 											<span className="text-emerald-600 text-[10px] font-bold ml-1">
-												&rarr; {item.toStock + item.quantity}
+												&rarr; {item.toStock + item.quantity + item.freeQuantity}
 											</span>
 										</td>
-										<td className="py-2.5 px-3 text-right font-mono text-muted-foreground">
-											Rs. {item.unitCost.toLocaleString()}
+										<td className="py-2.5 px-3 text-right">
+											<Input
+												type="text"
+												inputMode="decimal"
+												placeholder="0"
+												value={item.unitCost > 0 ? String(item.unitCost) : ""}
+												onChange={(e) => {
+													const cleaned = e.target.value.replace(/[^0-9.]/g, "");
+													const val = cleaned === "" ? 0 : parseFloat(cleaned) || 0;
+													setCart((prev) =>
+														prev.map((c) =>
+															c.productId === item.productId ? { ...c, unitCost: val } : c
+														)
+													);
+												}}
+												className="h-8 w-24 ml-auto text-right font-mono font-bold text-xs"
+											/>
 										</td>
 										<td className="py-2.5 px-3 text-center">
 											<Input
-												type="number"
-												min={1}
-												value={item.quantity}
+												type="text"
+												inputMode="decimal"
+												placeholder="0"
+												value={item.discountPercent > 0 ? String(item.discountPercent) : ""}
 												onChange={(e) => {
-													const val = Math.max(1, parseInt(e.target.value, 10) || 1);
+													const cleaned = e.target.value.replace(/[^0-9.]/g, "");
+													const val = cleaned === "" ? 0 : Math.min(100, parseFloat(cleaned) || 0);
+													setCart((prev) =>
+														prev.map((c) =>
+															c.productId === item.productId ? { ...c, discountPercent: val } : c
+														)
+													);
+												}}
+												className="h-8 w-16 mx-auto text-center font-mono text-xs"
+											/>
+										</td>
+										<td className="py-2.5 px-3 text-center">
+											<Input
+												type="text"
+												inputMode="numeric"
+												placeholder="0"
+												value={item.quantity > 0 ? String(item.quantity) : ""}
+												onChange={(e) => {
+													const cleaned = e.target.value.replace(/[^0-9]/g, "");
+													const val = cleaned === "" ? 0 : parseInt(cleaned, 10) || 0;
 													setCart((prev) =>
 														prev.map((c) =>
 															c.productId === item.productId ? { ...c, quantity: val } : c
 														)
 													);
 												}}
-												className="h-8 w-20 mx-auto text-center font-mono font-bold text-xs"
+												className={`h-8 w-20 mx-auto text-center font-mono font-bold text-xs ${
+													item.quantity <= 0 ? "border-rose-500" : ""
+												}`}
 											/>
 										</td>
+										<td className="py-2.5 px-3 text-center">
+											<Input
+												type="text"
+												inputMode="numeric"
+												placeholder="0"
+												disabled={item.isNetScheme}
+												value={item.freeQuantity > 0 ? String(item.freeQuantity) : ""}
+												onChange={(e) => {
+													const cleaned = e.target.value.replace(/[^0-9]/g, "");
+													const val = cleaned === "" ? 0 : parseInt(cleaned, 10) || 0;
+													setCart((prev) =>
+														prev.map((c) =>
+															c.productId === item.productId ? { ...c, freeQuantity: val } : c
+														)
+													);
+												}}
+												className="h-8 w-16 mx-auto text-center font-mono text-xs disabled:opacity-50"
+											/>
+										</td>
+										<td className="py-2.5 px-3 text-center">
+											<button
+												type="button"
+												onClick={() =>
+													setCart((prev) =>
+														prev.map((c) => {
+															if (c.productId !== item.productId) return c;
+															const nextNet = !c.isNetScheme;
+															const buyQty = c.quantity || 10;
+															const freeQty = c.freeQuantity || 1;
+															const nextCost = nextNet
+																? Number(((c.unitCost * buyQty) / (buyQty + freeQty)).toFixed(2))
+																: c.unitCost;
+															return {
+																...c,
+																isNetScheme: nextNet,
+																unitCost: nextCost,
+																freeQuantity: nextNet ? 0 : c.freeQuantity,
+															};
+														})
+													)
+												}
+												className={`text-[10px] font-bold px-2 py-1 rounded border cursor-pointer inline-flex items-center gap-1 ${
+													item.isNetScheme
+														? "bg-amber-500/20 border-amber-500 text-amber-700 dark:text-amber-300"
+														: "bg-muted text-muted-foreground border-border"
+												}`}
+											>
+												<Zap className={`size-2.5 ${item.isNetScheme ? "fill-amber-500 text-amber-500" : ""}`} />
+												{item.isNetScheme ? "Net" : "Normal"}
+											</button>
+										</td>
 										<td className="py-2.5 px-3 text-right font-mono font-bold text-foreground">
-											Rs. {(item.unitCost * item.quantity).toLocaleString()}
+											Rs. {Number((getEffectiveCost(item) * item.quantity).toFixed(2)).toLocaleString()}
 										</td>
 										<td className="py-2.5 px-2 text-center">
 											<button
@@ -715,16 +889,28 @@ export function StockTransfersView() {
 											{trf.transferredBy}
 										</td>
 										<td className="py-3 px-4 text-right">
-											<Button
-												type="button"
-												variant="outline"
-												size="xs"
-												onClick={() => handlePrintSlip(trf)}
-												className="h-7 px-2.5 gap-1 text-[11px] cursor-pointer"
-											>
-												<Printer className="size-3" />
-												Print Slip
-											</Button>
+											<div className="inline-flex items-center gap-1.5">
+												<Button
+													type="button"
+													variant="outline"
+													size="xs"
+													onClick={() => openEditModal(trf)}
+													className="h-7 px-2.5 gap-1 text-[11px] cursor-pointer"
+												>
+													<Edit2 className="size-3" />
+													Edit
+												</Button>
+												<Button
+													type="button"
+													variant="outline"
+													size="xs"
+													onClick={() => handlePrintSlip(trf)}
+													className="h-7 px-2.5 gap-1 text-[11px] cursor-pointer"
+												>
+													<Printer className="size-3" />
+													Print Slip
+												</Button>
+											</div>
 										</td>
 									</tr>
 								))}
@@ -734,6 +920,149 @@ export function StockTransfersView() {
 				)}
 			</div>
 				</>
+			)}
+
+			{/* Edit Transfer Modal */}
+			{editingTransfer && (
+				<div
+					className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4"
+					onClick={() => setEditingTransfer(null)}
+				>
+					<form
+						onSubmit={handleSaveEditTransfer}
+						onClick={(e) => e.stopPropagation()}
+						className="bg-card border rounded-2xl max-w-2xl w-full max-h-[88vh] shadow-2xl flex flex-col overflow-hidden"
+					>
+						<div className="p-4 border-b flex items-center justify-between bg-muted/30">
+							<div>
+								<h3 className="font-heading font-bold text-sm text-foreground">
+									Edit Transfer #{editingTransfer.transferNumber}
+								</h3>
+								<p className="text-xs text-muted-foreground">
+									{editingTransfer.fromBranchName} &rarr; {editingTransfer.toBranchName}
+								</p>
+							</div>
+							<button
+								type="button"
+								onClick={() => setEditingTransfer(null)}
+								className="size-7 rounded-lg hover:bg-muted flex items-center justify-center cursor-pointer"
+							>
+								<X className="size-4" />
+							</button>
+						</div>
+
+						<div className="p-4 flex-1 overflow-y-auto space-y-4">
+							<div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+								<div>
+									<label className="text-[11px] font-semibold text-muted-foreground block mb-1">
+										Transfer Date
+									</label>
+									<Input
+										type="date"
+										value={editDate}
+										onChange={(e) => setEditDate(e.target.value)}
+										className="h-8 text-xs font-mono"
+									/>
+								</div>
+								<div>
+									<label className="text-[11px] font-semibold text-muted-foreground block mb-1">
+										Remarks
+									</label>
+									<Input
+										value={editRemarks}
+										onChange={(e) => setEditRemarks(e.target.value)}
+										className="h-8 text-xs"
+									/>
+								</div>
+							</div>
+
+							<div className="rounded-xl border overflow-hidden">
+								<table className="w-full text-xs text-left">
+									<thead className="bg-muted/40 text-muted-foreground font-semibold border-b">
+										<tr>
+											<th className="py-2 px-3">Product</th>
+											<th className="py-2 px-3 text-right">Unit Cost</th>
+											<th className="py-2 px-3 text-center">Qty</th>
+											<th className="py-2 px-3 text-right">Line Value</th>
+										</tr>
+									</thead>
+									<tbody className="divide-y">
+										{editItems.map((it, idx) => (
+											<tr key={it.productId}>
+												<td className="py-2 px-3">
+													<div className="font-semibold text-foreground">{it.productName}</div>
+													<span className="text-[10px] font-mono text-muted-foreground">{it.sku}</span>
+												</td>
+												<td className="py-2 px-3 text-right">
+													<Input
+														type="text"
+														inputMode="decimal"
+														value={it.unitCost > 0 ? String(it.unitCost) : ""}
+														onChange={(e) => {
+															const cleaned = e.target.value.replace(/[^0-9.]/g, "");
+															const val = cleaned === "" ? 0 : parseFloat(cleaned) || 0;
+															setEditItems((prev) =>
+																prev.map((row, i) => (i === idx ? { ...row, unitCost: val } : row))
+															);
+														}}
+														className="h-8 w-24 ml-auto text-right font-mono font-bold text-xs"
+													/>
+												</td>
+												<td className="py-2 px-3 text-center">
+													<Input
+														type="text"
+														inputMode="numeric"
+														value={it.quantity > 0 ? String(it.quantity) : ""}
+														onChange={(e) => {
+															const cleaned = e.target.value.replace(/[^0-9]/g, "");
+															const val = cleaned === "" ? 0 : parseInt(cleaned, 10) || 0;
+															setEditItems((prev) =>
+																prev.map((row, i) => (i === idx ? { ...row, quantity: val } : row))
+															);
+														}}
+														className="h-8 w-20 mx-auto text-center font-mono font-bold text-xs"
+													/>
+												</td>
+												<td className="py-2 px-3 text-right font-mono font-bold">
+													Rs. {(it.unitCost * it.quantity).toLocaleString()}
+												</td>
+											</tr>
+										))}
+									</tbody>
+								</table>
+							</div>
+						</div>
+
+						<div className="p-4 border-t bg-muted/20 flex items-center justify-between">
+							<div className="text-xs font-mono">
+								New Value:{" "}
+								<strong className="text-emerald-600 text-sm">
+									Rs. {editItems.reduce((s, i) => s + i.unitCost * i.quantity, 0).toLocaleString()}
+								</strong>
+							</div>
+							<div className="flex items-center gap-2">
+								<Button
+									type="button"
+									variant="outline"
+									size="sm"
+									onClick={() => setEditingTransfer(null)}
+									className="h-8 text-xs cursor-pointer"
+								>
+									Cancel
+								</Button>
+								<Button
+									type="submit"
+									size="sm"
+									disabled={isSavingEdit}
+									className="h-8 text-xs font-bold gap-1.5 cursor-pointer"
+								>
+									{isSavingEdit && <Loader2 className="size-3 animate-spin" />}
+									Save Changes
+								</Button>
+							</div>
+						</div>
+					</form>
+				</div>
 			)}
 		</div>
 	);
