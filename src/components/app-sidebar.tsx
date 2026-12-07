@@ -25,7 +25,8 @@ export function AppSidebar({
 	sessionUser?: AdminSessionUser | null;
 }) {
 	const isLoaded = sessionUser !== undefined;
-	const isStaff = sessionUser?.userType === "staff";
+	const isStaff = isLoaded && sessionUser?.userType === "staff";
+	const isMasterAdmin = isLoaded && sessionUser?.userType === "admin";
 	const visibleNavGroups = isLoaded ? filterNavGroupsForSession(sessionUser) : [];
 	const homeHref = sessionUser ? getDefaultLandingPath(sessionUser) : "/dashboard";
 
@@ -51,7 +52,7 @@ export function AppSidebar({
 				</SidebarMenuButton>
 			</SidebarHeader>
 			<SidebarContent>
-				{(!isStaff || sessionUser?.allowedPages?.includes("counter")) && (
+				{(isMasterAdmin || (isStaff && sessionUser?.allowedPages?.includes("counter"))) && (
 					<SidebarGroup>
 						<SidebarMenuItem className="flex items-center gap-2">
 							<SidebarMenuButton
@@ -62,7 +63,7 @@ export function AppSidebar({
 								<PlusIcon />
 								<span>New Sale</span>
 							</SidebarMenuButton>
-							{!isStaff && (
+							{isMasterAdmin && (
 								<Button
 									aria-label="Search items"
 									className="size-8 group-data-[collapsible=icon]:opacity-0"
@@ -84,7 +85,7 @@ export function AppSidebar({
 					/>
 				))}
 			</SidebarContent>
-			{!isStaff && (
+			{isMasterAdmin && (
 				<SidebarFooter>
 					<LatestChange />
 					<SidebarMenu className="mt-2">
