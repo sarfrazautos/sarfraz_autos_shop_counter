@@ -1,4 +1,4 @@
-import { requireAdmin } from '@/lib/session';
+import { requireMasterAdmin, requirePermission } from '@/lib/session';
 import { NextRequest, NextResponse } from 'next/server';
 import { db } from '@/db';
 import { bankAccounts } from '@/schema';
@@ -6,7 +6,7 @@ import { eq, desc, and } from 'drizzle-orm';
 
 export async function GET(req: NextRequest) {
   try {
-    const authCheck = await requireAdmin(req);
+    const authCheck = await requirePermission(req, ['counter', 'orders']);
     if (authCheck.errorResponse) return authCheck.errorResponse;
 
     const { searchParams } = new URL(req.url);
@@ -39,7 +39,7 @@ export async function GET(req: NextRequest) {
 
 export async function POST(req: NextRequest) {
   try {
-    const authCheck = await requireAdmin(req);
+    const authCheck = await requireMasterAdmin(req);
     if (authCheck.errorResponse) return authCheck.errorResponse;
 
     const body = await req.json();
@@ -93,7 +93,7 @@ export async function POST(req: NextRequest) {
 
 export async function PUT(req: NextRequest) {
   try {
-    const authCheck = await requireAdmin(req);
+    const authCheck = await requireMasterAdmin(req);
     if (authCheck.errorResponse) return authCheck.errorResponse;
 
     const body = await req.json();
@@ -115,7 +115,7 @@ export async function PUT(req: NextRequest) {
       );
     }
 
-    const updateData: Record<string, any> = {
+    const updateData: Record<string, unknown> = {
       updatedAt: new Date(),
     };
 
@@ -147,7 +147,7 @@ export async function PUT(req: NextRequest) {
 
 export async function DELETE(req: NextRequest) {
   try {
-    const authCheck = await requireAdmin(req);
+    const authCheck = await requireMasterAdmin(req);
     if (authCheck.errorResponse) return authCheck.errorResponse;
 
     const { searchParams } = new URL(req.url);

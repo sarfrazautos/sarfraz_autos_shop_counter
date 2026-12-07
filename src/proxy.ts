@@ -17,6 +17,7 @@ function isStaffApiAllowed(pathname: string, method: string): boolean {
   if (pathname === '/api/customers') return method === 'GET' || method === 'POST';
   if (pathname === '/api/branches') return method === 'GET';
   if (pathname === '/api/couriers') return method === 'GET';
+  if (pathname === '/api/bank-accounts') return method === 'GET';
   if (pathname === '/api/upload') return method === 'POST';
   return false;
 }
