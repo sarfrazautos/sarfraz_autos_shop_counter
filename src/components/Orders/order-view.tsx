@@ -68,6 +68,20 @@ export function OrderView() {
 	const [isEditDialogOpen, setIsEditDialogOpen] = useState(false);
 	const [deleteTargetOrder, setDeleteTargetOrder] = useState<OrderRecord | null>(null);
 
+	const { data: meData } = useQuery({
+		queryKey: ["auth", "me"],
+		queryFn: async () => {
+			const res = await fetch("/api/auth/me");
+			return res.json();
+		},
+		staleTime: 1000 * 60 * 5,
+	});
+	const sessionUser = meData?.user;
+	const isStaff = sessionUser?.userType === "staff";
+	const canProcessReturn =
+		!isStaff || (Array.isArray(sessionUser?.allowedPages) && sessionUser.allowedPages.includes("sale-returns"));
+	const effectiveBranch = isStaff && sessionUser?.branchId ? sessionUser.branchId : selectedBranch;
+
 	const typeTabs = [
 		{ id: "all", label: "All Orders" },
 		{ id: "Wholesale", label: "Wholesale" },
@@ -81,7 +95,7 @@ export function OrderView() {
 			search: activeSearch,
 			status: selectedStatus,
 			type: selectedType,
-			branchId: selectedBranch,
+			branchId: effectiveBranch,
 		}),
 		queryFn: () =>
 			fetchOrders({
@@ -89,7 +103,7 @@ export function OrderView() {
 				search: activeSearch,
 				status: selectedStatus,
 				type: selectedType,
-				branchId: selectedBranch,
+				branchId: effectiveBranch,
 			}),
 		staleTime: 1000 * 60 * 5,
 	});
@@ -297,9 +311,11 @@ export function OrderView() {
 				<OrderTable
 					orders={ordersList}
 					onViewInvoice={handleOpenInvoice}
-					onEditOrder={handleOpenEdit}
-					onStatusChange={handleStatusChange}
-					onDeleteOrder={handleDeleteOrder}
+					onEditOrder={isStaff ? undefined : handleOpenEdit}
+					onStatusChange={isStaff ? undefined : handleStatusChange}
+					onDeleteOrder={isStaff ? undefined : handleDeleteOrder}
+					isStaff={isStaff}
+					canProcessReturn={canProcessReturn}
 				/>
 			)}
 

@@ -12,15 +12,27 @@ import {
 	SidebarMenuItem,
 } from "@/components/ui/sidebar";
 import { NavGroup } from "@/components/nav-group";
-import { footerNavLinks, navGroups } from "@/components/app-shared";
+import { filterNavGroupsForSession, footerNavLinks } from "@/components/app-shared";
 import { LatestChange } from "@/components/latest-change";
 import { PlusIcon, SearchIcon } from "lucide-react";
+import { getDefaultLandingPath, type AdminSessionUser } from "@/lib/session";
 
-export function AppSidebar({ pathname }: { pathname?: string }) {
+export function AppSidebar({
+	pathname,
+	sessionUser,
+}: {
+	pathname?: string;
+	sessionUser?: AdminSessionUser | null;
+}) {
+	const isLoaded = sessionUser !== undefined;
+	const isStaff = sessionUser?.userType === "staff";
+	const visibleNavGroups = isLoaded ? filterNavGroupsForSession(sessionUser) : [];
+	const homeHref = sessionUser ? getDefaultLandingPath(sessionUser) : "/dashboard";
+
 	return (
 		<Sidebar collapsible="icon" variant="inset">
 			<SidebarHeader className="h-14 justify-center">
-				<SidebarMenuButton size="lg" render={<Link href="/dashboard" />}>
+				<SidebarMenuButton size="lg" render={<Link href={homeHref} />}>
 					<div className="flex aspect-square size-8 items-center justify-center rounded-lg bg-sidebar-primary/10">
 						<Image
 							src="/logo.png"
@@ -32,34 +44,39 @@ export function AppSidebar({ pathname }: { pathname?: string }) {
 					</div>
 					<div className="grid flex-1 text-left text-sm leading-tight">
 						<span className="truncate font-semibold">Sarfraz Autos</span>
-						<span className="truncate text-xs text-muted-foreground">Shop Counter</span>
+						<span className="truncate text-xs text-muted-foreground">
+							{isStaff ? `${sessionUser?.name} • ${sessionUser?.branchId}` : "Shop Counter"}
+						</span>
 					</div>
 				</SidebarMenuButton>
 			</SidebarHeader>
 			<SidebarContent>
-				<SidebarGroup>
-					<SidebarMenuItem className="flex items-center gap-2">
-						<SidebarMenuButton
-							className="min-w-8 bg-primary text-primary-foreground duration-200 ease-linear hover:bg-primary/90 hover:text-primary-foreground active:bg-primary/90 active:text-primary-foreground"
-							tooltip="Quick Sale"
-						>
-							<PlusIcon
-							/>
-							<span>New Sale</span>
-						</SidebarMenuButton>
-						<Button
-							aria-label="Search items"
-							className="size-8 group-data-[collapsible=icon]:opacity-0"
-							size="icon"
-							variant="outline"
-						>
-							<SearchIcon
-							/>
-							<span className="sr-only">Search items</span>
-						</Button>
-					</SidebarMenuItem>
-				</SidebarGroup>
-				{navGroups.map((group, index) => (
+				{(!isStaff || sessionUser?.allowedPages?.includes("counter")) && (
+					<SidebarGroup>
+						<SidebarMenuItem className="flex items-center gap-2">
+							<SidebarMenuButton
+								className="min-w-8 bg-primary text-primary-foreground duration-200 ease-linear hover:bg-primary/90 hover:text-primary-foreground active:bg-primary/90 active:text-primary-foreground"
+								tooltip="Quick Sale"
+								render={<Link href="/dashboard/counter" />}
+							>
+								<PlusIcon />
+								<span>New Sale</span>
+							</SidebarMenuButton>
+							{!isStaff && (
+								<Button
+									aria-label="Search items"
+									className="size-8 group-data-[collapsible=icon]:opacity-0"
+									size="icon"
+									variant="outline"
+								>
+									<SearchIcon />
+									<span className="sr-only">Search items</span>
+								</Button>
+							)}
+						</SidebarMenuItem>
+					</SidebarGroup>
+				)}
+				{visibleNavGroups.map((group, index) => (
 					<NavGroup
 						key={`sidebar-group-${index}`}
 						{...group}
@@ -67,16 +84,18 @@ export function AppSidebar({ pathname }: { pathname?: string }) {
 					/>
 				))}
 			</SidebarContent>
-			<SidebarFooter>
-				<LatestChange />
-				<SidebarMenu className="mt-2">
-					{footerNavLinks.map((item) => (
-						<SidebarMenuItem key={item.title}>
-							<SidebarMenuButton className="text-muted-foreground" isActive={item.path === pathname} size="sm" render={<Link href={item.path ?? "#"} />}>{item.icon}<span>{item.title}</span></SidebarMenuButton>
-						</SidebarMenuItem>
-					))}
-				</SidebarMenu>
-			</SidebarFooter>
+			{!isStaff && (
+				<SidebarFooter>
+					<LatestChange />
+					<SidebarMenu className="mt-2">
+						{footerNavLinks.map((item) => (
+							<SidebarMenuItem key={item.title}>
+								<SidebarMenuButton className="text-muted-foreground" isActive={item.path === pathname} size="sm" render={<Link href={item.path ?? "#"} />}>{item.icon}<span>{item.title}</span></SidebarMenuButton>
+							</SidebarMenuItem>
+						))}
+					</SidebarMenu>
+				</SidebarFooter>
+			)}
 		</Sidebar>
 	);
 }

@@ -48,6 +48,8 @@ interface OrderTableProps {
 	onEditOrder?: (order: OrderRecord) => void;
 	onStatusChange?: (orderId: string, status: OrderStatus) => void;
 	onDeleteOrder?: (order: OrderRecord) => void;
+	isStaff?: boolean;
+	canProcessReturn?: boolean;
 }
 
 export function OrderTable({
@@ -56,6 +58,8 @@ export function OrderTable({
 	onEditOrder,
 	onStatusChange,
 	onDeleteOrder,
+	isStaff = false,
+	canProcessReturn = true,
 }: OrderTableProps) {
 	const [selectedProofOrder, setSelectedProofOrder] = useState<OrderRecord | null>(null);
 
@@ -386,63 +390,69 @@ export function OrderTable({
 													<span>Bill</span>
 												</Button>
 
-												{/* Edit Order Button */}
-												<TooltipProvider>
-													<Tooltip>
-														<TooltipTrigger
-															render={
-																<Button
-																	aria-label="Edit Order"
-																	size="icon"
-																	variant="outline"
-																	className="size-7 rounded-md text-amber-600 hover:text-amber-700 hover:bg-amber-50 dark:hover:bg-amber-950/40 border-amber-300 dark:border-amber-800 cursor-pointer shadow-2xs"
-																	onClick={() => onEditOrder?.(order)}
-																/>
-															}
-														>
-															<Pencil className="size-3.5" />
-														</TooltipTrigger>
-														<TooltipContent className="text-xs">Edit Order</TooltipContent>
-													</Tooltip>
-												</TooltipProvider>
+												{/* Edit Order Button (Admin Only) */}
+												{!isStaff && (
+													<TooltipProvider>
+														<Tooltip>
+															<TooltipTrigger
+																render={
+																	<Button
+																		aria-label="Edit Order"
+																		size="icon"
+																		variant="outline"
+																		className="size-7 rounded-md text-amber-600 hover:text-amber-700 hover:bg-amber-50 dark:hover:bg-amber-950/40 border-amber-300 dark:border-amber-800 cursor-pointer shadow-2xs"
+																		onClick={() => onEditOrder?.(order)}
+																	/>
+																}
+															>
+																<Pencil className="size-3.5" />
+															</TooltipTrigger>
+															<TooltipContent className="text-xs">Edit Order</TooltipContent>
+														</Tooltip>
+													</TooltipProvider>
+												)}
 
 												{/* Sale Return Button */}
-												<TooltipProvider>
-													<Tooltip>
-														<TooltipTrigger
-															render={
-																<Link
-																	href={`/dashboard/sale-returns?orderId=${encodeURIComponent(order.invoiceNumber)}`}
-																	aria-label="Sale Return"
-																	className="size-7 rounded-md border border-sky-300 dark:border-sky-800 text-sky-600 hover:text-sky-700 hover:bg-sky-50 dark:hover:bg-sky-950/40 flex items-center justify-center shadow-2xs"
-																/>
-															}
-														>
-															<RotateCcw className="size-3.5" />
-														</TooltipTrigger>
-														<TooltipContent className="text-xs">Process Sale Return</TooltipContent>
-													</Tooltip>
-												</TooltipProvider>
+												{canProcessReturn && (
+													<TooltipProvider>
+														<Tooltip>
+															<TooltipTrigger
+																render={
+																	<Link
+																		href={`/dashboard/sale-returns?orderId=${encodeURIComponent(order.invoiceNumber)}`}
+																		aria-label="Sale Return"
+																		className="size-7 rounded-md border border-sky-300 dark:border-sky-800 text-sky-600 hover:text-sky-700 hover:bg-sky-50 dark:hover:bg-sky-950/40 flex items-center justify-center shadow-2xs"
+																	/>
+																}
+															>
+																<RotateCcw className="size-3.5" />
+															</TooltipTrigger>
+															<TooltipContent className="text-xs">Process Sale Return</TooltipContent>
+														</Tooltip>
+													</TooltipProvider>
+												)}
 
-												{/* Delete Order Button */}
-												<TooltipProvider>
-													<Tooltip>
-														<TooltipTrigger
-															render={
-																<Button
-																	aria-label="Delete Order"
-																	size="icon"
-																	variant="ghost"
-																	className="size-7 rounded-md text-muted-foreground hover:text-destructive hover:bg-destructive/10 cursor-pointer"
-																	onClick={() => onDeleteOrder?.(order)}
-																/>
-															}
-														>
-															<Trash2 className="size-3.5" />
-														</TooltipTrigger>
-														<TooltipContent className="text-xs">Delete Record</TooltipContent>
-													</Tooltip>
-												</TooltipProvider>
+												{/* Delete Order Button (Admin Only) */}
+												{!isStaff && (
+													<TooltipProvider>
+														<Tooltip>
+															<TooltipTrigger
+																render={
+																	<Button
+																		aria-label="Delete Order"
+																		size="icon"
+																		variant="ghost"
+																		className="size-7 rounded-md text-muted-foreground hover:text-destructive hover:bg-destructive/10 cursor-pointer"
+																		onClick={() => onDeleteOrder?.(order)}
+																	/>
+																}
+															>
+																<Trash2 className="size-3.5" />
+															</TooltipTrigger>
+															<TooltipContent className="text-xs">Delete Record</TooltipContent>
+														</Tooltip>
+													</TooltipProvider>
+												)}
 											</div>
 										</TableCell>
 									</TableRow>

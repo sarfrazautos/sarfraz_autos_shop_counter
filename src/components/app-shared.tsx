@@ -29,7 +29,9 @@ import {
 	Wallet,
 	Receipt,
 	RotateCcw,
+	ShieldCheck,
 } from "lucide-react";
+import type { AdminSessionUser } from "@/lib/session";
 
 export type SidebarNavItem = {
 	title: string;
@@ -183,6 +185,11 @@ export const navGroups: SidebarNavGroup[] = [
 				icon: <Users className="size-4" />,
 			},
 			{
+				title: "Staff Access",
+				path: "/dashboard/access",
+				icon: <ShieldCheck className="size-4" />,
+			},
+			{
 				title: "Map tracking",
 				path: "/dashboard/map",
 				icon: <MapPin className="size-4" />,
@@ -243,3 +250,33 @@ export const navLinks: SidebarNavItem[] = [
 		icon: <Bell className="size-4" />,
 	},
 ];
+
+export function filterNavGroupsForSession(session?: AdminSessionUser | null): SidebarNavGroup[] {
+	if (!session || session.userType === "admin") {
+		return navGroups;
+	}
+	const allowedPaths = new Set(
+		(session.allowedPages || []).map((key) => `/dashboard/${key}`)
+	);
+
+	return navGroups
+		.map((group) => {
+			const filteredItems = group.items
+				.map((item) => {
+					if (item.path && allowedPaths.has(item.path)) {
+						return item;
+					}
+					if (item.subItems?.length) {
+						const sub = item.subItems.filter((s) => s.path && allowedPaths.has(s.path));
+						if (sub.length > 0) {
+							return { ...item, subItems: sub };
+						}
+					}
+					return null;
+				})
+				.filter((item): item is SidebarNavItem => item !== null);
+
+			return { ...group, items: filteredItems };
+		})
+		.filter((group) => group.items.length > 0);
+}

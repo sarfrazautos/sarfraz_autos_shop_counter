@@ -1,6 +1,13 @@
+import { Suspense } from "react";
 import { SidebarInset, SidebarProvider } from "@/components/ui/sidebar";
 import { AppHeader } from "@/components/app-header";
 import { AppSidebar } from "@/components/app-sidebar";
+import { getAdminSession } from "@/lib/session";
+
+async function AppSidebarWithSession({ pathname }: { pathname?: string }) {
+	const sessionUser = await getAdminSession();
+	return <AppSidebar pathname={pathname} sessionUser={sessionUser} />;
+}
 
 export function AppShell({
 	children,
@@ -12,7 +19,9 @@ export function AppShell({
 	return (
 		<div className="overflow-hidden">
 			<SidebarProvider className="relative h-svh">
-				<AppSidebar pathname={pathname} />
+				<Suspense fallback={<AppSidebar pathname={pathname} />}>
+					<AppSidebarWithSession pathname={pathname} />
+				</Suspense>
 				<SidebarInset className="min-w-0 md:peer-data-[variant=inset]:ml-0">
 					<AppHeader pathname={pathname} />
 					<div className="flex flex-1 flex-col gap-4 overflow-y-auto overflow-x-hidden p-4 md:p-6">

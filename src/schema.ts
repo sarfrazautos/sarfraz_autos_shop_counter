@@ -10,6 +10,7 @@ import {
   date,
   varchar,
   serial,
+  jsonb,
 } from 'drizzle-orm/pg-core';
 
 // --------------------------------------------------------------------------
@@ -940,5 +941,45 @@ export const saleReturnItemsRelations = relations(saleReturnItems, ({ one }) => 
   product: one(products, {
     fields: [saleReturnItems.productId],
     references: [products.id],
+  }),
+}));
+
+// --------------------------------------------------------------------------
+// 18. STAFF ACCESS ACCOUNTS (Role & Branch-Based Permissions)
+// --------------------------------------------------------------------------
+export const staffAccounts = pgTable(
+  'staff_accounts',
+  {
+    id: varchar('id', { length: 60 }).primaryKey(),
+    teamMemberId: varchar('team_member_id', { length: 50 })
+      .notNull()
+      .unique()
+      .references(() => teamMembers.id, { onDelete: 'cascade' }),
+    email: varchar('email', { length: 255 }).notNull().unique(),
+    passwordHash: text('password_hash').notNull(),
+    role: varchar('role', { length: 50 }).default('staff').notNull(),
+    branchId: varchar('branch_id', { length: 50 })
+      .notNull()
+      .references(() => branches.id),
+    allowedPages: jsonb('allowed_pages').$type<string[]>().default(['counter', 'orders', 'sale-returns']).notNull(),
+    isActive: boolean('is_active').default(true).notNull(),
+    lastLoginAt: timestamp('last_login_at'),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+    updatedAt: timestamp('updated_at').defaultNow().notNull(),
+  },
+  (table) => [
+    index('staff_accounts_email_idx').on(table.email),
+    index('staff_accounts_branch_idx').on(table.branchId),
+  ]
+);
+
+export const staffAccountsRelations = relations(staffAccounts, ({ one }) => ({
+  teamMember: one(teamMembers, {
+    fields: [staffAccounts.teamMemberId],
+    references: [teamMembers.id],
+  }),
+  branch: one(branches, {
+    fields: [staffAccounts.branchId],
+    references: [branches.id],
   }),
 }));

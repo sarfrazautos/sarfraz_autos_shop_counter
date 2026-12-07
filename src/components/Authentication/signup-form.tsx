@@ -68,14 +68,18 @@ export const SignUpForm = () => {
       }
 
       toast.add({
-        title: "Welcome Back, Shahmeer!",
-        description: "Credentials verified. Loading shop counter terminal...",
+        title: `Welcome Back, ${result.user?.name || "User"}!`,
+        description: "Credentials verified. Loading your workspace...",
         type: "success",
       });
 
-      // Check redirect param if any
+      // Check redirect param if any, otherwise use role-based landing path
       const searchParams = new URLSearchParams(window.location.search);
-      const destination = searchParams.get("redirect") || "/dashboard";
+      const requestedRedirect = searchParams.get("redirect");
+      const destination =
+        result.user?.userType === "staff"
+          ? result.redirectTo || "/dashboard/counter"
+          : requestedRedirect || result.redirectTo || "/dashboard";
 
       window.location.href = destination;
     } catch {

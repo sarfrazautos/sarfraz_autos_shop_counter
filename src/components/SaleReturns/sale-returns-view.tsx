@@ -76,6 +76,7 @@ export function SaleReturnsView() {
 	const [linkedInvoiceNo, setLinkedInvoiceNo] = useState<string | null>(null);
 	const [customerId, setCustomerId] = useState<string>("walkin");
 	const [branchId, setBranchId] = useState<string>("main");
+	const [isStaffUser, setIsStaffUser] = useState(false);
 	const [refundMode, setRefundMode] = useState<"Ledger Credit" | "Cash Refund" | "Bank Refund">("Cash Refund");
 	const [returnDate, setReturnDate] = useState<string>("");
 	const [isDatePickerOpen, setIsDatePickerOpen] = useState(false);
@@ -167,14 +168,24 @@ export function SaleReturnsView() {
 			fetch("/api/customers?all=true").then((r) => r.json()),
 			fetch("/api/products?all=true").then((r) => r.json()),
 			fetch("/api/sale-returns").then((r) => r.json()),
+			fetch("/api/auth/me").then((r) => r.json()),
 		])
-			.then(([bJson, cJson, pJson, rJson]) => {
+			.then(([bJson, cJson, pJson, rJson, meJson]) => {
 				if (cancelled) return;
 				const todayPkt = new Date(Date.now() + 5 * 60 * 60 * 1000).toISOString().split("T")[0];
 				setReturnDate((prev) => prev || todayPkt);
+				const staffBranch =
+					meJson?.success && meJson?.user?.userType === "staff" ? meJson.user.branchId : null;
+				if (staffBranch) {
+					setIsStaffUser(true);
+				}
 				if (bJson.success && Array.isArray(bJson.data)) {
 					setBranches(bJson.data);
-					if (bJson.data.length > 0) setBranchId(bJson.data[0].id);
+					if (staffBranch) {
+						setBranchId(staffBranch);
+					} else if (bJson.data.length > 0) {
+						setBranchId(bJson.data[0].id);
+					}
 				}
 				const custList = cJson.data || cJson.customers;
 				if (Array.isArray(custList)) setCustomers(custList);
@@ -463,8 +474,11 @@ export function SaleReturnsView() {
 						<label className="text-xs font-semibold text-foreground">Return to Branch *</label>
 						<select
 							value={branchId}
-							onChange={(e) => setBranchId(e.target.value)}
-							className="w-full h-9 px-2.5 rounded-lg border text-xs bg-background font-semibold"
+							disabled={isStaffUser}
+							onChange={(e) => {
+								if (!isStaffUser) setBranchId(e.target.value);
+							}}
+							className="w-full h-9 px-2.5 rounded-lg border text-xs bg-background font-semibold disabled:opacity-70"
 						>
 							{branches.map((b) => (
 								<option key={b.id} value={b.id}>

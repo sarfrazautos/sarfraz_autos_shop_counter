@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import { requireAdmin } from '@/lib/session';
+import { requirePermission } from '@/lib/session';
 import { NextRequest, NextResponse } from 'next/server';
 import { db, getTxDb } from '@/db';
 import {
@@ -23,7 +23,7 @@ const orderIdempotencyCache = new Map<string, { payload: any; expiresAt: number 
 
 export async function GET(req: NextRequest) {
   try {
-    const authCheck = await requireAdmin(req);
+    const authCheck = await requirePermission(req, ['orders', 'counter', 'sale-returns']);
     if (authCheck.errorResponse) return authCheck.errorResponse;
 
     const { searchParams } = new URL(req.url);
@@ -33,7 +33,9 @@ export async function GET(req: NextRequest) {
 
     const search = searchParams.get('search')?.trim().replace(/^#/, '');
     const status = searchParams.get('status');
-    const branchId = searchParams.get('branchId');
+    const requestedBranchId = searchParams.get('branchId');
+    const branchId =
+      authCheck.user.userType === 'staff' ? authCheck.user.branchId : requestedBranchId;
     const orderType = searchParams.get('type');
 
     const conditions = [];
@@ -252,7 +254,7 @@ export async function GET(req: NextRequest) {
 
 export async function POST(req: NextRequest) {
   try {
-    const authCheck = await requireAdmin(req);
+    const authCheck = await requirePermission(req, 'counter');
     if (authCheck.errorResponse) return authCheck.errorResponse;
 
     const idempotencyKey = req.headers.get('idempotency-key')?.trim();
@@ -275,7 +277,7 @@ export async function POST(req: NextRequest) {
 
     const {
       customerId,
-      branchId,
+      branchId: requestedBranchId,
       orderType,
       paymentMethod,
       items,
@@ -292,6 +294,9 @@ export async function POST(req: NextRequest) {
       collectorName,
       orderDate,
     } = parsed.data;
+
+    const branchId =
+      authCheck.user.userType === 'staff' ? authCheck.user.branchId : requestedBranchId;
 
     const createdByUserId = authCheck.user.email;
     const effectiveOrderDate = parseBackDateInput(orderDate);

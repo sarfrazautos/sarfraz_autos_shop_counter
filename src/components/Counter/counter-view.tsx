@@ -278,6 +278,7 @@ export function CounterView() {
 
 	// Branch selection with localStorage persistence
 	const [activeBranchId, setActiveBranchId] = useState<BranchId>("main");
+	const [isStaffUser, setIsStaffUser] = useState(false);
 	const [orderDate, setOrderDate] = useState<string>("");
 	const [isDatePickerOpen, setIsDatePickerOpen] = useState(false);
 
@@ -289,7 +290,7 @@ export function CounterView() {
 	}, [orderDate]);
 	const [isHydrated, setIsHydrated] = useState(false);
 
-	// Load stored branch from localStorage on mount
+	// Load stored branch from localStorage on mount & lock to staff branch if staff
 	useEffect(() => {
 		const todayPkt = new Date(Date.now() + 5 * 60 * 60 * 1000).toISOString().split("T")[0];
 		setOrderDate(todayPkt);
@@ -301,6 +302,15 @@ export function CounterView() {
 		} catch {
 			// ignore storage access restrictions
 		}
+		fetch("/api/auth/me")
+			.then((r) => r.json())
+			.then((res) => {
+				if (res?.success && res?.user?.userType === "staff" && res.user.branchId) {
+					setIsStaffUser(true);
+					setActiveBranchId(res.user.branchId as BranchId);
+				}
+			})
+			.catch(() => {});
 		setIsHydrated(true);
 	}, []);
 
@@ -1262,8 +1272,9 @@ export function CounterView() {
 						{/* shadcn Select for Branch Selection */}
 						<Select
 							value={activeBranchId}
+							disabled={isStaffUser}
 							onValueChange={(val) => {
-								if (val) handleBranchChange(val as BranchId);
+								if (!isStaffUser && val) handleBranchChange(val as BranchId);
 							}}
 						>
 							<SelectTrigger className="h-9 text-xs sm:text-sm font-bold w-full bg-background border-input">

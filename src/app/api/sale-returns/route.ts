@@ -14,7 +14,7 @@ import {
 	customerLedgerTransactions,
 	notifications,
 } from '@/schema';
-import { requireAdmin } from '@/lib/session';
+import { requirePermission } from '@/lib/session';
 import { parseBackDateInput } from '@/lib/date-utils';
 
 const createSaleReturnSchema = z.object({
@@ -39,12 +39,14 @@ const createSaleReturnSchema = z.object({
 
 export async function GET(req: NextRequest) {
 	try {
-		const authCheck = await requireAdmin(req);
+		const authCheck = await requirePermission(req, 'sale-returns');
 		if (authCheck.errorResponse) return authCheck.errorResponse;
 
 		const { searchParams } = new URL(req.url);
 		const search = searchParams.get('search')?.trim().toLowerCase();
-		const branchId = searchParams.get('branchId');
+		const requestedBranchId = searchParams.get('branchId');
+		const branchId =
+			authCheck.user.userType === 'staff' ? authCheck.user.branchId : requestedBranchId;
 		const customerId = searchParams.get('customerId');
 
 		const conditions = [];
@@ -110,7 +112,7 @@ export async function GET(req: NextRequest) {
 
 export async function POST(req: NextRequest) {
 	try {
-		const authCheck = await requireAdmin(req);
+		const authCheck = await requirePermission(req, 'sale-returns');
 		if (authCheck.errorResponse) return authCheck.errorResponse;
 
 		const body = await req.json();
@@ -122,8 +124,11 @@ export async function POST(req: NextRequest) {
 			);
 		}
 
-		const { orderId, invoiceNumber, customerId, branchId, refundMode, returnDate, reason, items } =
+		const { orderId, invoiceNumber, customerId, branchId: requestedBranchId, refundMode, returnDate, reason, items } =
 			parsed.data;
+
+		const branchId =
+			authCheck.user.userType === 'staff' ? authCheck.user.branchId : requestedBranchId;
 
 		if (refundMode === 'Ledger Credit' && customerId === 'walkin') {
 			return NextResponse.json(

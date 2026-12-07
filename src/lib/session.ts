@@ -1,16 +1,26 @@
 import { cookies, headers } from "next/headers";
 import { NextRequest, NextResponse } from "next/server";
 
+export type SessionUserType = "admin" | "staff";
+
 export interface AdminSessionUser {
 	email: string;
 	name: string;
 	role: string;
+	userType: SessionUserType;
+	teamMemberId?: string;
+	branchId: string;
+	allowedPages: string[];
 }
 
 interface SessionPayload {
 	sub: string;
 	name: string;
 	role: string;
+	userType?: SessionUserType;
+	teamMemberId?: string;
+	branchId?: string;
+	allowedPages?: string[];
 	iat: number;
 	exp: number;
 }
@@ -61,6 +71,10 @@ export async function signAdminSessionToken(user: AdminSessionUser): Promise<str
 		sub: user.email,
 		name: user.name,
 		role: user.role,
+		userType: user.userType,
+		teamMemberId: user.teamMemberId,
+		branchId: user.branchId,
+		allowedPages: user.allowedPages,
 		iat: now,
 		exp: now + SESSION_TTL_MS,
 	};
@@ -99,10 +113,19 @@ export async function verifyAdminSessionToken(token?: string | null): Promise<Ad
 			return null;
 		}
 
+		const isStaff = payload.userType === "staff";
 		return {
 			email: payload.sub,
 			name: payload.name || "Administrator",
 			role: payload.role || "Administrator",
+			userType: isStaff ? "staff" : "admin",
+			teamMemberId: payload.teamMemberId,
+			branchId: payload.branchId || (isStaff ? "main" : "all"),
+			allowedPages: Array.isArray(payload.allowedPages)
+				? payload.allowedPages
+				: isStaff
+					? []
+					: ["*"],
 		};
 	} catch {
 		return null;
@@ -137,6 +160,9 @@ export async function getAdminSession(req?: NextRequest): Promise<AdminSessionUs
 					email: session.user.email,
 					name: session.user.name || "Administrator",
 					role: "Administrator",
+					userType: "admin",
+					branchId: "all",
+					allowedPages: ["*"],
 				};
 			}
 		} catch {
@@ -156,13 +182,66 @@ export async function requireAdmin(
 			errorResponse: NextResponse.json(
 				{
 					success: false,
-					error: "Unauthorized: Administrator authentication required.",
+					error: "Unauthorized: Authentication required.",
 				},
 				{ status: 401 }
 			),
 		};
 	}
 	return { user };
+}
+
+export async function requireMasterAdmin(
+	req?: NextRequest
+): Promise<{ user: AdminSessionUser; errorResponse?: never } | { user?: never; errorResponse: NextResponse }> {
+	const auth = await requireAdmin(req);
+	if (auth.errorResponse) return auth;
+	if (auth.user.userType !== "admin") {
+		return {
+			errorResponse: NextResponse.json(
+				{
+					success: false,
+					error: "Forbidden: Administrator privileges required.",
+				},
+				{ status: 403 }
+			),
+		};
+	}
+	return { user: auth.user };
+}
+
+export async function requirePermission(
+	req: NextRequest | undefined,
+	requiredPages: string | string[]
+): Promise<{ user: AdminSessionUser; errorResponse?: never } | { user?: never; errorResponse: NextResponse }> {
+	const auth = await requireAdmin(req);
+	if (auth.errorResponse) return auth;
+	if (auth.user.userType === "admin") {
+		return { user: auth.user };
+	}
+	const list = Array.isArray(requiredPages) ? requiredPages : [requiredPages];
+	const allowed = list.some((p) => auth.user.allowedPages.includes(p));
+	if (!allowed) {
+		return {
+			errorResponse: NextResponse.json(
+				{
+					success: false,
+					error: "Forbidden: You do not have permission for this module.",
+				},
+				{ status: 403 }
+			),
+		};
+	}
+	return { user: auth.user };
+}
+
+export function getDefaultLandingPath(user: AdminSessionUser): string {
+	if (user.userType === "admin") return "/dashboard";
+	const firstPage = user.allowedPages[0] || "counter";
+	if (firstPage === "counter") return "/dashboard/counter";
+	if (firstPage === "orders") return "/dashboard/orders";
+	if (firstPage === "sale-returns") return "/dashboard/sale-returns";
+	return "/dashboard/counter";
 }
 
 /**

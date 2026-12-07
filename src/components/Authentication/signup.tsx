@@ -13,10 +13,10 @@ const SignUp = () => (
         priority
       />
       <h1 className="mt-4 text-center font-bold text-2xl tracking-[-0.015em]">
-        Shop Counter Admin Portal
+        Shop Counter Portal
       </h1>
       <p className="mt-1.5 text-center text-sm text-muted-foreground">
-        Log in to your shop account to manage products, inventory & counter sales
+        Log in with your Admin or Staff account to access your assigned branch &amp; workspace
       </p>
 
       <div className="mt-8">
@@ -24,7 +24,7 @@ const SignUp = () => (
       </div>
 
       <p className="mt-6 text-center text-xs text-muted-foreground">
-        Single access portal for shop administration &bull; Authorized personnel only
+        Secure role-based portal &bull; Only Admin-created accounts can log in
       </p>
     </div>
   </div>

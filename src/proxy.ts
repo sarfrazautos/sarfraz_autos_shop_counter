@@ -1,6 +1,25 @@
 import { NextResponse } from 'next/server';
 import type { NextRequest } from 'next/server';
-import { getAdminSession, verifyRiderDeviceToken } from '@/lib/session';
+import { getAdminSession, getDefaultLandingPath, verifyRiderDeviceToken } from '@/lib/session';
+
+function isStaffPageAllowed(pathname: string, allowedPages: string[]): boolean {
+  if (pathname === '/dashboard/counter') return allowedPages.includes('counter');
+  if (pathname === '/dashboard/orders') return allowedPages.includes('orders');
+  if (pathname === '/dashboard/sale-returns') return allowedPages.includes('sale-returns');
+  return false;
+}
+
+function isStaffApiAllowed(pathname: string, method: string): boolean {
+  if (pathname === '/api/orders') return method === 'GET' || method === 'POST';
+  if (pathname.startsWith('/api/orders/')) return method === 'GET';
+  if (pathname === '/api/sale-returns') return method === 'GET' || method === 'POST';
+  if (pathname === '/api/products') return method === 'GET';
+  if (pathname === '/api/customers') return method === 'GET' || method === 'POST';
+  if (pathname === '/api/branches') return method === 'GET';
+  if (pathname === '/api/couriers') return method === 'GET';
+  if (pathname === '/api/upload') return method === 'POST';
+  return false;
+}
 
 export default async function proxy(request: NextRequest) {
   const { pathname } = request.nextUrl;
@@ -8,28 +27,31 @@ export default async function proxy(request: NextRequest) {
   const adminUser = await getAdminSession(request);
   const isAuthenticated = Boolean(adminUser);
 
-  // 1. Root redirect: authenticated to /dashboard, unauthenticated to /auth
+  // 1. Root redirect: authenticated to role landing page, unauthenticated to /auth
   if (pathname === '/') {
-    if (isAuthenticated) {
-      return NextResponse.redirect(new URL('/dashboard', request.url));
+    if (adminUser) {
+      return NextResponse.redirect(new URL(getDefaultLandingPath(adminUser), request.url));
     }
     return NextResponse.redirect(new URL('/auth', request.url));
   }
 
   // 2. Prevent already-authenticated users from staying on login page
   if (pathname === '/auth') {
-    if (isAuthenticated) {
-      return NextResponse.redirect(new URL('/dashboard', request.url));
+    if (adminUser) {
+      return NextResponse.redirect(new URL(getDefaultLandingPath(adminUser), request.url));
     }
     return NextResponse.next();
   }
 
-  // 3. Frontend Route Guard: Lock all /dashboard routes
+  // 3. Frontend Route Guard: Lock all /dashboard routes & enforce staff page permissions
   if (pathname.startsWith('/dashboard')) {
-    if (!isAuthenticated) {
+    if (!isAuthenticated || !adminUser) {
       const loginUrl = new URL('/auth', request.url);
       loginUrl.searchParams.set('redirect', pathname);
       return NextResponse.redirect(loginUrl);
+    }
+    if (adminUser.userType === 'staff' && !isStaffPageAllowed(pathname, adminUser.allowedPages)) {
+      return NextResponse.redirect(new URL(getDefaultLandingPath(adminUser), request.url));
     }
   }
 
@@ -58,13 +80,23 @@ export default async function proxy(request: NextRequest) {
       }
     }
 
-    if (!isAuthenticated) {
+    if (!isAuthenticated || !adminUser) {
       return NextResponse.json(
         {
           success: false,
           error: 'Unauthorized: Administrator authentication required to access this endpoint.',
         },
         { status: 401 }
+      );
+    }
+
+    if (adminUser.userType === 'staff' && !isStaffApiAllowed(pathname, request.method)) {
+      return NextResponse.json(
+        {
+          success: false,
+          error: 'Forbidden: Staff account does not have permission for this endpoint.',
+        },
+        { status: 403 }
       );
     }
   }

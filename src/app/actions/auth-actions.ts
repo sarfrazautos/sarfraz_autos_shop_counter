@@ -2,7 +2,16 @@
 
 import crypto from "node:crypto";
 import { cookies } from "next/headers";
-import { ADMIN_COOKIE_NAME, signAdminSessionToken } from "@/lib/session";
+import { eq } from "drizzle-orm";
+import { db } from "@/db";
+import { staffAccounts, teamMembers } from "@/schema";
+import { verifyPassword } from "@/lib/password";
+import {
+	ADMIN_COOKIE_NAME,
+	getDefaultLandingPath,
+	signAdminSessionToken,
+	type AdminSessionUser,
+} from "@/lib/session";
 
 const LOGIN_WINDOW_MS = 15 * 60 * 1000;
 const MAX_FAILED_ATTEMPTS = 5;
@@ -47,7 +56,59 @@ export async function loginAdminAction(data: {
 	const emailOk = timingSafeMatch(emailInput, targetEmail);
 	const passwordOk = timingSafeMatch(passwordInput, targetPassword);
 
-	if (!emailOk || !passwordOk) {
+	let authenticatedUser: AdminSessionUser | null = null;
+
+	if (emailOk && passwordOk) {
+		authenticatedUser = {
+			name: "Shahmeer (Owner)",
+			email: targetEmail,
+			role: "Administrator",
+			userType: "admin",
+			branchId: "all",
+			allowedPages: ["*"],
+		};
+	} else {
+		const [staffRow] = await db
+			.select({
+				id: staffAccounts.id,
+				teamMemberId: staffAccounts.teamMemberId,
+				email: staffAccounts.email,
+				passwordHash: staffAccounts.passwordHash,
+				role: staffAccounts.role,
+				branchId: staffAccounts.branchId,
+				allowedPages: staffAccounts.allowedPages,
+				isActive: staffAccounts.isActive,
+				memberName: teamMembers.name,
+				memberRole: teamMembers.role,
+			})
+			.from(staffAccounts)
+			.innerJoin(teamMembers, eq(staffAccounts.teamMemberId, teamMembers.id))
+			.where(eq(staffAccounts.email, emailInput))
+			.limit(1);
+
+		if (staffRow && staffRow.isActive && verifyPassword(passwordInput, staffRow.passwordHash)) {
+			const pages = Array.isArray(staffRow.allowedPages) && staffRow.allowedPages.length > 0
+				? staffRow.allowedPages
+				: ["counter"];
+
+			await db
+				.update(staffAccounts)
+				.set({ lastLoginAt: new Date() })
+				.where(eq(staffAccounts.id, staffRow.id));
+
+			authenticatedUser = {
+				name: staffRow.memberName,
+				email: staffRow.email,
+				role: staffRow.memberRole || "Staff Operator",
+				userType: "staff",
+				teamMemberId: staffRow.teamMemberId,
+				branchId: staffRow.branchId,
+				allowedPages: pages,
+			};
+		}
+	}
+
+	if (!authenticatedUser) {
 		const key = emailInput || "__empty__";
 		const prev = failedLoginAttempts.get(key);
 		if (!prev || now >= prev.resetAt) {
@@ -57,19 +118,13 @@ export async function loginAdminAction(data: {
 		}
 		return {
 			success: false,
-			error: "Invalid email or password.",
+			error: "Invalid email or password, or account is disabled.",
 		};
 	}
 
 	failedLoginAttempts.delete(emailInput);
 
-	const adminUser = {
-		name: "Shahmeer (Owner)",
-		email: targetEmail,
-		role: "Administrator",
-	};
-
-	const sessionToken = await signAdminSessionToken(adminUser);
+	const sessionToken = await signAdminSessionToken(authenticatedUser);
 
 	const cookieStore = await cookies();
 	cookieStore.set(ADMIN_COOKIE_NAME, sessionToken, {
@@ -82,7 +137,8 @@ export async function loginAdminAction(data: {
 
 	return {
 		success: true,
-		user: adminUser,
+		user: authenticatedUser,
+		redirectTo: getDefaultLandingPath(authenticatedUser),
 	};
 }
 

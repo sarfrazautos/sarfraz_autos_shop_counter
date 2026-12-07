@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import { requireAdmin } from '@/lib/session';
+import { requireMasterAdmin, requirePermission } from '@/lib/session';
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { db, getTxDb } from '@/db';
@@ -48,11 +48,11 @@ const patchOrderSchema = z.object({
 });
 
 export async function GET(
-  _req: NextRequest,
+  req: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
   try {
-    const authCheck = await requireAdmin();
+    const authCheck = await requirePermission(req, ['orders', 'sale-returns']);
     if (authCheck.errorResponse) return authCheck.errorResponse;
 
     const { id } = await params;
@@ -71,6 +71,13 @@ export async function GET(
       return NextResponse.json(
         { success: false, error: 'Order not found' },
         { status: 404 }
+      );
+    }
+
+    if (authCheck.user.userType === 'staff' && order.branchId !== authCheck.user.branchId) {
+      return NextResponse.json(
+        { success: false, error: 'Forbidden: Order belongs to another branch.' },
+        { status: 403 }
       );
     }
 
@@ -187,7 +194,7 @@ export async function PATCH(
   { params }: { params: Promise<{ id: string }> }
 ) {
   try {
-    const authCheck = await requireAdmin(req);
+    const authCheck = await requireMasterAdmin(req);
     if (authCheck.errorResponse) return authCheck.errorResponse;
 
     const { id } = await params;
@@ -500,11 +507,11 @@ export async function PATCH(
 }
 
 export async function DELETE(
-  _req: NextRequest,
+  req: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
   try {
-    const authCheck = await requireAdmin();
+    const authCheck = await requireMasterAdmin(req);
     if (authCheck.errorResponse) return authCheck.errorResponse;
 
     const { id } = await params;
@@ -522,6 +529,13 @@ export async function DELETE(
       return NextResponse.json(
         { success: false, error: 'Order not found' },
         { status: 404 }
+      );
+    }
+
+    if (authCheck.user.userType === 'staff' && order.branchId !== authCheck.user.branchId) {
+      return NextResponse.json(
+        { success: false, error: 'Forbidden: Order belongs to another branch.' },
+        { status: 403 }
       );
     }
 
