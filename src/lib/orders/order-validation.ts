@@ -5,6 +5,7 @@ export const orderItemInputSchema = z.object({
 	productId: z.string().trim().min(1, "Product ID is required").max(50).optional(),
 	id: z.string().trim().min(1).max(50).optional(),
 	pricingTier: z.string().trim().max(50).optional(),
+	unitRate: z.coerce.number().finite().min(0).max(10_000_000).optional(),
 	isSchemeApplied: z.boolean().optional(),
 	isSchemeActive: z.boolean().optional(),
 	quantity: z.coerce.number().int("Quantity must be a whole number").min(1, "Quantity must be at least 1").max(100_000),

@@ -19,7 +19,7 @@ import { sql, and, eq, ilike, desc, inArray } from 'drizzle-orm';
 import { parseBackDateInput } from '@/lib/date-utils';
 import { createOrderSchema } from '@/lib/orders/order-validation';
 
-const orderIdempotencyCache = new Map<string, { payload: any; expiresAt: number }>();
+const orderIdempotencyCache = new Map<string, { payload: Record<string, unknown>; expiresAt: number }>();
 
 export async function GET(req: NextRequest) {
   try {
@@ -115,7 +115,7 @@ export async function GET(req: NextRequest) {
 
     const formatted = orderRows.map((o) => {
       const itemsList = o.items.map((i) => {
-        let freeQuantity = Number((i as any).freeQuantity) || 0;
+        let freeQuantity = Number((i as { freeQuantity?: number }).freeQuantity) || 0;
         if (freeQuantity === 0) {
           const sch = schemeByProdId.get(i.productId);
           if (
@@ -372,7 +372,24 @@ export async function POST(req: NextRequest) {
       let schemeRateStr: string | null = null;
       let pricingTierLabel = useRetail ? 'Retail' : 'Wholesale';
 
-      if (wantsScheme && scheme) {
+      const isAdminOverride =
+        authCheck.user.userType === 'admin' &&
+        typeof it.unitRate === 'number' &&
+        Number.isFinite(it.unitRate) &&
+        it.unitRate > 0;
+
+      if (isAdminOverride) {
+        effectiveUnitRate = Number(it.unitRate!.toFixed(2));
+        if (wantsScheme && scheme?.schemeType === 'buy_x_get_y' && it.pricingTier !== 'Net Scheme') {
+          const buyQty = Math.max(1, Number(scheme.buyQuantity) || 10);
+          const bonusPerSet = Math.max(0, Number(scheme.freeQuantity) || 0);
+          freeQty = Math.floor(it.quantity / buyQty) * bonusPerSet;
+          schemeRateStr = effectiveUnitRate.toFixed(2);
+        } else if (it.pricingTier === 'Net Scheme') {
+          pricingTierLabel = 'Net Scheme';
+          schemeRateStr = effectiveUnitRate.toFixed(2);
+        }
+      } else if (wantsScheme && scheme) {
         if (scheme.schemeType === 'net_rate' && scheme.netSchemeRate) {
           effectiveUnitRate = Number(scheme.netSchemeRate);
           schemeRateStr = effectiveUnitRate.toFixed(2);
@@ -435,13 +452,16 @@ export async function POST(req: NextRequest) {
     const totalPaid = Number((cleanCash + cleanOnline).toFixed(2));
 
     const computedChange = totalPaid > computedTotal ? Number((totalPaid - computedTotal).toFixed(2)) : 0;
-    const computedNetBalanceAdded = totalPaid < computedTotal ? Number((computedTotal - totalPaid).toFixed(2)) : 0;
+    let computedNetBalanceAdded = totalPaid < computedTotal ? Number((computedTotal - totalPaid).toFixed(2)) : 0;
 
-    if (computedNetBalanceAdded > 0 && targetCustomerId === 'walkin') {
-      return NextResponse.json(
-        { success: false, error: 'Walk-in customers must pay the full order amount.' },
-        { status: 400 }
-      );
+    if (targetCustomerId === 'walkin') {
+      if (computedNetBalanceAdded > 1) {
+        return NextResponse.json(
+          { success: false, error: 'Walk-in customers must pay the full order amount.' },
+          { status: 400 }
+        );
+      }
+      computedNetBalanceAdded = 0;
     }
 
     // Courier validation if COD

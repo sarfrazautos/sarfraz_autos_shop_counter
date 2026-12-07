@@ -393,7 +393,7 @@ export function CounterView() {
 				branchId: activeBranchId,
 				bikeModel: selectedBikeModel !== "All Models" ? selectedBikeModel : undefined,
 				category: selectedCategory !== "All" ? selectedCategory : undefined,
-				limit: 20,
+				limit: 60,
 			}),
 		enabled: debouncedSearchQuery.length > 0,
 		staleTime: 1000 * 60 * 2,

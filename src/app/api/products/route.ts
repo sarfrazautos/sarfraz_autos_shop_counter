@@ -59,12 +59,25 @@ export async function GET(req: NextRequest) {
     const totalCount = Number(countResult[0]?.count || 0);
     const totalPages = Math.ceil(totalCount / pageSize);
 
-    // 2. Fetch 12 items for current page with branch stocks
+    const searchPhrase = search ? `%${search}%` : null;
+    const searchOrder = searchPhrase
+      ? [
+          sql`CASE
+            WHEN ${products.sku} ILIKE ${search} OR ${products.name} ILIKE ${search} THEN 0
+            WHEN ${products.name} ILIKE ${`${search}%`} OR ${products.sku} ILIKE ${`${search}%`} THEN 1
+            WHEN ${products.name} ILIKE ${searchPhrase} OR ${products.sku} ILIKE ${searchPhrase} THEN 2
+            ELSE 3
+          END`,
+          products.name,
+        ]
+      : [desc(products.createdAt)];
+
+    // 2. Fetch items for current page with branch stocks, ranked by name/SKU relevance when searching
     const productRows = await db.query.products.findMany({
       where: whereClause,
       limit: pageSize,
       offset: offset,
-      orderBy: [desc(products.createdAt)],
+      orderBy: searchOrder,
       with: {
         branchStock: true,
         tradeSchemes: {
@@ -75,7 +88,7 @@ export async function GET(req: NextRequest) {
 
     // Format for frontend
     const formatted = productRows.map((p) => {
-      let branchStockList = p.branchStock.map((bs) => ({
+      const branchStockList = p.branchStock.map((bs) => ({
         branchId: bs.branchId as 'main' | 'branch-2' | 'branch-3',
         branchName:
           bs.branchId === 'main'
