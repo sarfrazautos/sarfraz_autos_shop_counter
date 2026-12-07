@@ -870,3 +870,75 @@ export const branchSettlementTransactionsRelations = relations(
     }),
   })
 );
+
+// 17. SALE RETURNS (Customer Returned Goods -> Stock IN + Ledger Credit / Refund)
+export const saleReturns = pgTable(
+  'sale_returns',
+  {
+    id: varchar('id', { length: 50 }).primaryKey(),
+    returnNumber: varchar('return_number', { length: 50 }).notNull().unique(),
+    orderId: varchar('order_id', { length: 50 }).references(() => orders.id, { onDelete: 'set null' }),
+    invoiceNumber: varchar('invoice_number', { length: 50 }),
+    customerId: varchar('customer_id', { length: 50 }).notNull(),
+    customerName: varchar('customer_name', { length: 255 }).notNull(),
+    branchId: varchar('branch_id', { length: 50 })
+      .notNull()
+      .references(() => branches.id),
+    refundMode: varchar('refund_mode', { length: 40 }).default('Ledger Credit').notNull(),
+    totalItems: integer('total_items').default(0).notNull(),
+    totalQuantity: integer('total_quantity').default(0).notNull(),
+    totalAmount: numeric('total_amount', { precision: 12, scale: 2 }).default('0.00').notNull(),
+    reason: text('reason'),
+    createdByUserId: varchar('created_by_user_id', { length: 120 }).default('Admin').notNull(),
+    returnDate: timestamp('return_date').defaultNow().notNull(),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+  },
+  (table) => [
+    index('sale_returns_customer_idx').on(table.customerId),
+    index('sale_returns_branch_idx').on(table.branchId),
+    index('sale_returns_date_idx').on(table.returnDate),
+  ]
+);
+
+export const saleReturnItems = pgTable(
+  'sale_return_items',
+  {
+    id: varchar('id', { length: 100 }).primaryKey(),
+    returnId: varchar('return_id', { length: 50 })
+      .notNull()
+      .references(() => saleReturns.id, { onDelete: 'cascade' }),
+    productId: varchar('product_id', { length: 50 })
+      .notNull()
+      .references(() => products.id),
+    productName: varchar('product_name', { length: 255 }).notNull(),
+    sku: varchar('sku', { length: 100 }).notNull(),
+    bikeModel: varchar('bike_model', { length: 100 }).notNull(),
+    unitRate: numeric('unit_rate', { precision: 10, scale: 2 }).notNull(),
+    quantity: integer('quantity').notNull(),
+    lineTotal: numeric('line_total', { precision: 12, scale: 2 }).notNull(),
+  },
+  (table) => [index('sale_return_items_return_idx').on(table.returnId)]
+);
+
+export const saleReturnsRelations = relations(saleReturns, ({ one, many }) => ({
+  branch: one(branches, {
+    fields: [saleReturns.branchId],
+    references: [branches.id],
+  }),
+  order: one(orders, {
+    fields: [saleReturns.orderId],
+    references: [orders.id],
+  }),
+  items: many(saleReturnItems),
+}));
+
+export const saleReturnItemsRelations = relations(saleReturnItems, ({ one }) => ({
+  saleReturn: one(saleReturns, {
+    fields: [saleReturnItems.returnId],
+    references: [saleReturns.id],
+  }),
+  product: one(products, {
+    fields: [saleReturnItems.productId],
+    references: [products.id],
+  }),
+}));

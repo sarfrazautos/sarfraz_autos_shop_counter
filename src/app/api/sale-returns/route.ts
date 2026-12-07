@@ -1,0 +1,326 @@
+import crypto from 'node:crypto';
+import { NextRequest, NextResponse } from 'next/server';
+import { z } from 'zod';
+import { and, desc, eq, inArray, sql } from 'drizzle-orm';
+import { db, getTxDb } from '@/db';
+import {
+	saleReturns,
+	saleReturnItems,
+	orders,
+	products,
+	productBranchStock,
+	branches,
+	customers,
+	customerLedgerTransactions,
+	notifications,
+} from '@/schema';
+import { requireAdmin } from '@/lib/session';
+import { parseBackDateInput } from '@/lib/date-utils';
+
+const createSaleReturnSchema = z.object({
+	orderId: z.string().trim().max(50).nullable().optional(),
+	invoiceNumber: z.string().trim().max(50).nullable().optional(),
+	customerId: z.string().trim().min(1).max(50).default('walkin'),
+	branchId: z.string().trim().min(1).max(50).default('main'),
+	refundMode: z.enum(['Ledger Credit', 'Cash Refund', 'Bank Refund']).default('Ledger Credit'),
+	returnDate: z.string().trim().max(30).nullable().optional(),
+	reason: z.string().trim().max(500).nullable().optional(),
+	items: z
+		.array(
+			z.object({
+				productId: z.string().trim().min(1).max(50),
+				quantity: z.coerce.number().int().min(1).max(100_000),
+				unitRate: z.coerce.number().finite().min(0).max(10_000_000).optional(),
+			})
+		)
+		.min(1, 'At least 1 returned item is required')
+		.max(200),
+});
+
+export async function GET(req: NextRequest) {
+	try {
+		const authCheck = await requireAdmin(req);
+		if (authCheck.errorResponse) return authCheck.errorResponse;
+
+		const { searchParams } = new URL(req.url);
+		const search = searchParams.get('search')?.trim().toLowerCase();
+		const branchId = searchParams.get('branchId');
+		const customerId = searchParams.get('customerId');
+
+		const conditions = [];
+		if (branchId && branchId !== 'all') conditions.push(eq(saleReturns.branchId, branchId));
+		if (customerId && customerId !== 'all') conditions.push(eq(saleReturns.customerId, customerId));
+
+		const rows = await db.query.saleReturns.findMany({
+			where: conditions.length > 0 ? and(...conditions) : undefined,
+			orderBy: [desc(saleReturns.returnDate)],
+			limit: 100,
+			with: {
+				items: true,
+				branch: true,
+			},
+		});
+
+		const filtered = search
+			? rows.filter(
+					(r) =>
+						r.returnNumber.toLowerCase().includes(search) ||
+						r.customerName.toLowerCase().includes(search) ||
+						(r.invoiceNumber || '').toLowerCase().includes(search)
+				)
+			: rows;
+
+		const formatted = filtered.map((r) => ({
+			id: r.id,
+			returnNumber: r.returnNumber,
+			orderId: r.orderId,
+			invoiceNumber: r.invoiceNumber,
+			customerId: r.customerId,
+			customerName: r.customerName,
+			branchId: r.branchId,
+			branchName: r.branch?.shortName || r.branch?.name || r.branchId,
+			refundMode: r.refundMode,
+			totalItems: r.totalItems,
+			totalQuantity: r.totalQuantity,
+			totalAmount: Number(r.totalAmount || 0),
+			reason: r.reason || '',
+			createdByUserId: r.createdByUserId,
+			returnDate: r.returnDate.toISOString(),
+			items: r.items.map((it) => ({
+				id: it.id,
+				productId: it.productId,
+				productName: it.productName,
+				sku: it.sku,
+				bikeModel: it.bikeModel,
+				unitRate: Number(it.unitRate || 0),
+				quantity: it.quantity,
+				lineTotal: Number(it.lineTotal || 0),
+			})),
+		}));
+
+		return NextResponse.json({ success: true, data: formatted });
+	} catch (error) {
+		console.error('GET /api/sale-returns error:', error);
+		return NextResponse.json(
+			{ success: false, error: 'Failed to load sale returns' },
+			{ status: 500 }
+		);
+	}
+}
+
+export async function POST(req: NextRequest) {
+	try {
+		const authCheck = await requireAdmin(req);
+		if (authCheck.errorResponse) return authCheck.errorResponse;
+
+		const body = await req.json();
+		const parsed = createSaleReturnSchema.safeParse(body);
+		if (!parsed.success) {
+			return NextResponse.json(
+				{ success: false, error: parsed.error.issues[0]?.message || 'Invalid sale return payload' },
+				{ status: 400 }
+			);
+		}
+
+		const { orderId, invoiceNumber, customerId, branchId, refundMode, returnDate, reason, items } =
+			parsed.data;
+
+		if (refundMode === 'Ledger Credit' && customerId === 'walkin') {
+			return NextResponse.json(
+				{ success: false, error: 'Walk-in returns must use Cash Refund or Bank Refund.' },
+				{ status: 400 }
+			);
+		}
+
+		const [branchRecord, customerRecord, linkedOrder] = await Promise.all([
+			db.query.branches.findFirst({ where: eq(branches.id, branchId) }),
+			customerId !== 'walkin'
+				? db.query.customers.findFirst({ where: eq(customers.id, customerId) })
+				: Promise.resolve(null),
+			orderId
+				? db.query.orders.findFirst({
+						where: eq(orders.id, orderId),
+						with: { items: true },
+					})
+				: Promise.resolve(null),
+		]);
+
+		if (!branchRecord) {
+			return NextResponse.json({ success: false, error: 'Selected branch not found' }, { status: 404 });
+		}
+		if (customerId !== 'walkin' && !customerRecord) {
+			return NextResponse.json({ success: false, error: 'Selected customer not found' }, { status: 404 });
+		}
+
+		const prodIds = Array.from(new Set(items.map((it) => it.productId)));
+		const catalogProducts = await db.select().from(products).where(inArray(products.id, prodIds));
+		const prodMap = new Map(catalogProducts.map((p) => [p.id, p]));
+
+		for (const pid of prodIds) {
+			if (!prodMap.has(pid)) {
+				return NextResponse.json({ success: false, error: `Unknown product ID: ${pid}` }, { status: 400 });
+			}
+		}
+
+		const orderItemRateMap = new Map<string, number>();
+		if (linkedOrder?.items) {
+			for (const oi of linkedOrder.items) {
+				if (oi.productId) {
+					orderItemRateMap.set(oi.productId, Number(oi.unitRate || 0));
+				}
+			}
+		}
+
+		const effectiveReturnDate = parseBackDateInput(returnDate);
+		const returnId = `SR-${crypto.randomUUID().slice(0, 8).toUpperCase()}`;
+		const returnNumber = `SRN-${crypto.randomUUID().slice(0, 6).toUpperCase()}`;
+		const customerName = customerRecord ? customerRecord.name : 'Walk-in Retail Rider';
+
+		let totalQuantity = 0;
+		let totalAmount = 0;
+		const stockAddByProd = new Map<string, number>();
+
+		const returnItemRows = items.map((it, idx) => {
+			const prod = prodMap.get(it.productId)!;
+			const defaultRate =
+				orderItemRateMap.get(prod.id) ?? Number(prod.wholesalePrice || prod.retailPrice || 0);
+			const unitRate = it.unitRate !== undefined ? Number(it.unitRate.toFixed(2)) : defaultRate;
+			const lineTotal = Number((unitRate * it.quantity).toFixed(2));
+
+			totalQuantity += it.quantity;
+			totalAmount = Number((totalAmount + lineTotal).toFixed(2));
+			stockAddByProd.set(prod.id, (stockAddByProd.get(prod.id) || 0) + it.quantity);
+
+			return {
+				id: `SRI-${returnId}-${idx + 1}`,
+				returnId,
+				productId: prod.id,
+				productName: prod.name,
+				sku: prod.sku,
+				bikeModel: prod.bikeModel,
+				unitRate: unitRate.toFixed(2),
+				quantity: it.quantity,
+				lineTotal: lineTotal.toFixed(2),
+			};
+		});
+
+		await getTxDb().transaction(async (tx) => {
+			await tx.insert(saleReturns).values({
+				id: returnId,
+				returnNumber,
+				orderId: linkedOrder ? linkedOrder.id : null,
+				invoiceNumber: linkedOrder ? linkedOrder.invoiceNumber : invoiceNumber || null,
+				customerId: customerRecord ? customerRecord.id : 'walkin',
+				customerName,
+				branchId,
+				refundMode,
+				totalItems: returnItemRows.length,
+				totalQuantity,
+				totalAmount: totalAmount.toFixed(2),
+				reason: reason?.trim() || null,
+				createdByUserId: authCheck.user.email,
+				returnDate: effectiveReturnDate,
+				createdAt: new Date(),
+			});
+
+			await tx.insert(saleReturnItems).values(returnItemRows);
+
+			// Add returned goods back to branch stock & totalStock
+			for (const [prodId, qty] of stockAddByProd.entries()) {
+				const existingBs = await tx.query.productBranchStock.findFirst({
+					where: and(
+						eq(productBranchStock.productId, prodId),
+						eq(productBranchStock.branchId, branchId)
+					),
+				});
+				if (existingBs) {
+					await tx
+						.update(productBranchStock)
+						.set({
+							stockQuantity: sql`${productBranchStock.stockQuantity} + ${qty}`,
+							updatedAt: new Date(),
+						})
+						.where(eq(productBranchStock.id, existingBs.id));
+				} else {
+					await tx.insert(productBranchStock).values({
+						id: `PBS-${crypto.randomUUID().slice(0, 12)}`,
+						productId: prodId,
+						branchId,
+						stockQuantity: qty,
+						updatedAt: new Date(),
+					});
+				}
+
+				await tx
+					.update(products)
+					.set({
+						totalStock: sql`${products.totalStock} + ${qty}`,
+						updatedAt: new Date(),
+					})
+					.where(eq(products.id, prodId));
+			}
+
+			// Credit Customer Khata Ledger if Ledger Credit
+			if (refundMode === 'Ledger Credit' && customerRecord && totalAmount > 0) {
+				await tx.execute(sql`SELECT id FROM customers WHERE id = ${customerRecord.id} FOR UPDATE`);
+
+				const updatedCust = await tx
+					.update(customers)
+					.set({
+						currentBalance: sql`${customers.currentBalance} - ${totalAmount.toFixed(2)}::numeric`,
+					})
+					.where(eq(customers.id, customerRecord.id))
+					.returning({ currentBalance: customers.currentBalance });
+
+				const postBal = Number(updatedCust[0]?.currentBalance ?? 0);
+
+				await tx.insert(customerLedgerTransactions).values({
+					id: `CLT-${crypto.randomUUID().slice(0, 12)}`,
+					customerId: customerRecord.id,
+					orderId: linkedOrder ? linkedOrder.id : null,
+					voucherNumber: returnNumber,
+					transactionType: 'Return Adjustment',
+					description: `Sale Return #${returnNumber}${
+						linkedOrder ? ` (Inv #${linkedOrder.invoiceNumber})` : ''
+					} — ${totalQuantity} pcs returned [by ${authCheck.user.email}]`,
+					debitAmount: '0.00',
+					creditAmount: totalAmount.toFixed(2),
+					runningBalance: postBal.toFixed(2),
+					collectorName: authCheck.user.name || 'Counter Cashier',
+					proofUrl: null,
+					transactionDate: effectiveReturnDate,
+				});
+			}
+
+			await tx.insert(notifications).values({
+				id: `NOTIF-${crypto.randomUUID().slice(0, 12)}`,
+				title: `Sale Return #${returnNumber}`,
+				description: `${totalQuantity} pcs returned by ${customerName} (Rs. ${totalAmount.toLocaleString()})`,
+				notificationType: 'orders',
+				branchId,
+				isRead: false,
+				isUrgent: false,
+				actionUrl: `/dashboard/sale-returns`,
+				actionLabel: 'View Returns',
+				createdAt: new Date(),
+			});
+		});
+
+		return NextResponse.json({
+			success: true,
+			data: {
+				id: returnId,
+				returnNumber,
+				totalAmount,
+				totalQuantity,
+			},
+			message: `Sale Return #${returnNumber} recorded! ${totalQuantity} pieces added back to ${branchRecord.shortName} stock.`,
+		});
+	} catch (error) {
+		console.error('POST /api/sale-returns error:', error);
+		return NextResponse.json(
+			{ success: false, error: 'Failed to record sale return' },
+			{ status: 500 }
+		);
+	}
+}

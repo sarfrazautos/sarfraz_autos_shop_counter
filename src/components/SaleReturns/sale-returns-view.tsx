@@ -1,0 +1,785 @@
+"use client";
+
+import React, { useState, useEffect, useMemo, useCallback } from "react";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Badge } from "@/components/ui/badge";
+import {
+	RotateCcw,
+	Search,
+	Plus,
+	Trash2,
+	Loader2,
+	Printer,
+	MessageCircle,
+	Calendar as CalendarIcon,
+	FileText,
+	RefreshCw,
+} from "lucide-react";
+import { format } from "date-fns";
+import { toast } from "sonner";
+import { Calendar } from "@/components/ui/calendar";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { escapeHtml } from "@/lib/security/html-escape";
+import type { BranchOption } from "@/components/StockTransfers/types";
+import type { ProductItem } from "@/components/Products/types";
+import type { CustomerProfile } from "@/components/Counter/types";
+
+interface ReturnCartItem {
+	productId: string;
+	productName: string;
+	sku: string;
+	bikeModel: string;
+	unitRate: number;
+	quantity: number;
+}
+
+interface SaleReturnRecord {
+	id: string;
+	returnNumber: string;
+	orderId?: string | null;
+	invoiceNumber?: string | null;
+	customerId: string;
+	customerName: string;
+	branchId: string;
+	branchName: string;
+	refundMode: string;
+	totalItems: number;
+	totalQuantity: number;
+	totalAmount: number;
+	reason: string;
+	createdByUserId: string;
+	returnDate: string;
+	items: {
+		id: string;
+		productId: string;
+		productName: string;
+		sku: string;
+		bikeModel: string;
+		unitRate: number;
+		quantity: number;
+		lineTotal: number;
+	}[];
+}
+
+export function SaleReturnsView() {
+	const [branches, setBranches] = useState<BranchOption[]>([]);
+	const [customers, setCustomers] = useState<CustomerProfile[]>([]);
+	const [products, setProducts] = useState<ProductItem[]>([]);
+	const [returns, setReturns] = useState<SaleReturnRecord[]>([]);
+	const [isLoading, setIsLoading] = useState(true);
+
+	// Form state
+	const [invoiceLookup, setInvoiceLookup] = useState("");
+	const [isLookingUpInv, setIsLookingUpInv] = useState(false);
+	const [linkedOrderId, setLinkedOrderId] = useState<string | null>(null);
+	const [linkedInvoiceNo, setLinkedInvoiceNo] = useState<string | null>(null);
+	const [customerId, setCustomerId] = useState<string>("walkin");
+	const [branchId, setBranchId] = useState<string>("main");
+	const [refundMode, setRefundMode] = useState<"Ledger Credit" | "Cash Refund" | "Bank Refund">("Cash Refund");
+	const [returnDate, setReturnDate] = useState<string>("");
+	const [isDatePickerOpen, setIsDatePickerOpen] = useState(false);
+	const [reason, setReason] = useState<string>("");
+	const [productSearch, setProductSearch] = useState<string>("");
+	const [cart, setCart] = useState<ReturnCartItem[]>([]);
+	const [isSubmitting, setIsSubmitting] = useState(false);
+
+	// History search
+	const [historySearch, setHistorySearch] = useState("");
+
+	const selectedReturnDateObj = useMemo(() => {
+		if (!returnDate) return undefined;
+		const [y, m, d] = returnDate.split("-").map(Number);
+		if (!y || !m || !d) return undefined;
+		return new Date(y, m - 1, d);
+	}, [returnDate]);
+
+	const fetchReturns = useCallback(async (search = "") => {
+		const params = new URLSearchParams();
+		if (search.trim()) params.set("search", search.trim());
+		const res = await fetch(`/api/sale-returns?${params.toString()}`);
+		const json = await res.json();
+		if (json.success && Array.isArray(json.data)) {
+			setReturns(json.data);
+		}
+	}, []);
+
+	const loadInvoiceIntoForm = useCallback(async (invOrId: string) => {
+		const key = invOrId.trim().replace(/^#/, "");
+		if (!key) return;
+		setIsLookingUpInv(true);
+		try {
+			const res = await fetch(`/api/orders/${encodeURIComponent(key)}`);
+			const json = await res.json();
+			if (!res.ok || !json.success || !json.data) {
+				toast.error(`Invoice "${key}" not found.`);
+				return;
+			}
+			const ord = json.data;
+			setInvoiceLookup(ord.invoiceNumber || key);
+			setLinkedOrderId(ord.id);
+			setLinkedInvoiceNo(ord.invoiceNumber);
+			if (ord.customerId && ord.customerId !== "walkin") {
+				setCustomerId(ord.customerId);
+				setRefundMode("Ledger Credit");
+			} else {
+				setCustomerId("walkin");
+				setRefundMode("Cash Refund");
+			}
+			if (ord.branchId) setBranchId(ord.branchId);
+			if (Array.isArray(ord.items)) {
+				setCart(
+					ord.items
+						.filter((it: { productId?: string }) => Boolean(it.productId))
+						.map(
+							(it: {
+								productId: string;
+								name?: string;
+								productName?: string;
+								sku?: string;
+								bikeModel?: string;
+								rate?: number;
+								unitRate?: number;
+								quantity?: number;
+							}) => ({
+								productId: it.productId,
+								productName: it.name || it.productName || "Spare Part",
+								sku: it.sku || "SKU",
+								bikeModel: it.bikeModel || "Universal",
+								unitRate: Number(it.rate ?? it.unitRate ?? 0),
+								quantity: Number(it.quantity ?? 1),
+							})
+						)
+				);
+			}
+			toast.success(`Loaded Invoice #${ord.invoiceNumber} items into Sale Return`);
+		} catch {
+			toast.error("Failed to look up invoice.");
+		} finally {
+			setIsLookingUpInv(false);
+		}
+	}, []);
+
+	useEffect(() => {
+		let cancelled = false;
+		Promise.all([
+			fetch("/api/branches").then((r) => r.json()),
+			fetch("/api/customers?all=true").then((r) => r.json()),
+			fetch("/api/products?all=true").then((r) => r.json()),
+			fetch("/api/sale-returns").then((r) => r.json()),
+		])
+			.then(([bJson, cJson, pJson, rJson]) => {
+				if (cancelled) return;
+				const todayPkt = new Date(Date.now() + 5 * 60 * 60 * 1000).toISOString().split("T")[0];
+				setReturnDate((prev) => prev || todayPkt);
+				if (bJson.success && Array.isArray(bJson.data)) {
+					setBranches(bJson.data);
+					if (bJson.data.length > 0) setBranchId(bJson.data[0].id);
+				}
+				const custList = cJson.data || cJson.customers;
+				if (Array.isArray(custList)) setCustomers(custList);
+				const prodList = pJson.data || pJson.products;
+				if (Array.isArray(prodList)) setProducts(prodList);
+				if (rJson.success && Array.isArray(rJson.data)) setReturns(rJson.data);
+			})
+			.catch((err) => console.error("Failed to load sale return metadata:", err))
+			.finally(() => {
+				if (!cancelled) setIsLoading(false);
+			});
+
+		if (typeof window !== "undefined") {
+			const orderIdParam = new URLSearchParams(window.location.search).get("orderId");
+			if (orderIdParam) {
+				Promise.resolve().then(() => {
+					if (!cancelled) loadInvoiceIntoForm(orderIdParam);
+				});
+			}
+		}
+
+		return () => {
+			cancelled = true;
+		};
+	}, [loadInvoiceIntoForm]);
+
+	const matchingProducts = useMemo(() => {
+		const term = productSearch.trim().toLowerCase();
+		if (!term) return [];
+		return products
+			.filter(
+				(p) =>
+					p.name.toLowerCase().includes(term) ||
+					p.sku.toLowerCase().includes(term) ||
+					p.bikeModel.toLowerCase().includes(term)
+			)
+			.slice(0, 12);
+	}, [products, productSearch]);
+
+	const addProductToReturn = (p: ProductItem) => {
+		setCart((prev) => {
+			const existing = prev.find((c) => c.productId === p.id);
+			if (existing) {
+				return prev.map((c) => (c.productId === p.id ? { ...c, quantity: c.quantity + 1 } : c));
+			}
+			return [
+				...prev,
+				{
+					productId: p.id,
+					productName: p.name,
+					sku: p.sku,
+					bikeModel: p.bikeModel,
+					unitRate: Number(p.price || 0),
+					quantity: 1,
+				},
+			];
+		});
+		setProductSearch("");
+	};
+
+	const totalReturnQty = cart.reduce((s, c) => s + c.quantity, 0);
+	const totalReturnAmount = Number(
+		cart.reduce((s, c) => s + c.unitRate * c.quantity, 0).toFixed(2)
+	);
+
+	const handleSubmitReturn = async (e: React.FormEvent) => {
+		e.preventDefault();
+		if (cart.length === 0) {
+			toast.error("Please add at least one returned item.");
+			return;
+		}
+		if (cart.some((c) => !c.quantity || c.quantity <= 0)) {
+			toast.error("All returned item quantities must be greater than 0.");
+			return;
+		}
+		if (refundMode === "Ledger Credit" && customerId === "walkin") {
+			toast.error("Walk-in returns must use Cash Refund or Bank Refund.");
+			return;
+		}
+
+		setIsSubmitting(true);
+		try {
+			const res = await fetch("/api/sale-returns", {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({
+					orderId: linkedOrderId,
+					invoiceNumber: linkedInvoiceNo,
+					customerId,
+					branchId,
+					refundMode,
+					returnDate: returnDate || undefined,
+					reason: reason || undefined,
+					items: cart.map((c) => ({
+						productId: c.productId,
+						quantity: c.quantity,
+						unitRate: c.unitRate,
+					})),
+				}),
+			});
+			const json = await res.json();
+			if (!res.ok || !json.success) {
+				throw new Error(json.error || "Failed to save sale return");
+			}
+			toast.success(json.message || "Sale return recorded!");
+			setCart([]);
+			setReason("");
+			setLinkedOrderId(null);
+			setLinkedInvoiceNo(null);
+			setInvoiceLookup("");
+			await fetchReturns(historySearch);
+		} catch (err: unknown) {
+			toast.error(err instanceof Error ? err.message : "Failed to save sale return");
+		} finally {
+			setIsSubmitting(false);
+		}
+	};
+
+	const handlePrintReturnSlip = (ret: SaleReturnRecord) => {
+		const win = window.open("", "_blank", "width=420,height=640");
+		if (!win) return;
+		const dateStr = new Date(ret.returnDate).toLocaleDateString("en-GB", {
+			day: "2-digit",
+			month: "short",
+			year: "numeric",
+		});
+		const rowsHtml = ret.items
+			.map(
+				(it, idx) => `
+      <tr>
+        <td style="border:1px solid #000;padding:4px;text-align:center;">${idx + 1}</td>
+        <td style="border:1px solid #000;padding:4px;">
+          <strong>${escapeHtml(it.productName)}</strong><br/>
+          <span style="font-size:10px;color:#444;">${escapeHtml(it.sku)} • Rs. ${it.unitRate.toLocaleString()}</span>
+        </td>
+        <td style="border:1px solid #000;padding:4px;text-align:center;font-weight:bold;">${it.quantity}</td>
+        <td style="border:1px solid #000;padding:4px;text-align:right;font-weight:bold;">Rs. ${it.lineTotal.toLocaleString()}</td>
+      </tr>`
+			)
+			.join("");
+
+		win.document.write(`<!DOCTYPE html>
+<html>
+<head>
+  <title>Sale Return ${escapeHtml(ret.returnNumber)}</title>
+  <style>
+    @page { size: 80mm auto; margin: 0mm; }
+    * { box-sizing: border-box; }
+    body { font-family: Arial, sans-serif; width: 68mm; max-width: 68mm; margin: 0; padding: 2mm 3mm 2mm 1.5mm; font-size: 11px; color: #000; }
+    table { width: 100%; border-collapse: collapse; margin-top: 6px; }
+    th { border: 1px solid #000; background: #eee; padding: 4px; font-size: 10px; }
+  </style>
+</head>
+<body>
+  <div style="text-align:center;border-bottom:1.5px solid #000;padding-bottom:4px;">
+    <div style="font-size:15px;font-weight:900;">SARFRAZ AUTOS</div>
+    <div style="font-size:11px;font-weight:bold;">SALE RETURN CREDIT SLIP</div>
+  </div>
+  <div style="margin-top:6px;font-size:11px;line-height:1.4;">
+    <div><strong>Return #:</strong> ${escapeHtml(ret.returnNumber)}</div>
+    <div><strong>Date:</strong> ${escapeHtml(dateStr)}</div>
+    <div><strong>Customer:</strong> ${escapeHtml(ret.customerName)}</div>
+    ${ret.invoiceNumber ? `<div><strong>Orig. Inv #:</strong> ${escapeHtml(ret.invoiceNumber)}</div>` : ""}
+    <div><strong>Branch:</strong> ${escapeHtml(ret.branchName)} • <strong>Mode:</strong> ${escapeHtml(ret.refundMode)}</div>
+    ${ret.reason ? `<div><strong>Reason:</strong> ${escapeHtml(ret.reason)}</div>` : ""}
+  </div>
+  <table>
+    <thead>
+      <tr>
+        <th style="width:22px;">#</th>
+        <th style="text-align:left;">Item</th>
+        <th style="width:32px;">Qty</th>
+        <th style="text-align:right;width:62px;">Amount</th>
+      </tr>
+    </thead>
+    <tbody>${rowsHtml}</tbody>
+    <tfoot>
+      <tr>
+        <td colspan="2" style="border:1px solid #000;padding:4px;font-weight:bold;text-align:right;">Total Returned:</td>
+        <td style="border:1px solid #000;padding:4px;font-weight:900;text-align:center;">${ret.totalQuantity}</td>
+        <td style="border:1px solid #000;padding:4px;font-weight:900;text-align:right;">Rs. ${ret.totalAmount.toLocaleString()}</td>
+      </tr>
+    </tfoot>
+  </table>
+  <script>window.onload = () => { window.print(); };</script>
+</body>
+</html>`);
+		win.document.close();
+	};
+
+	const sendWhatsAppReturn = (ret: SaleReturnRecord) => {
+		const cust = customers.find((c) => c.id === ret.customerId);
+		const rawPhone = (cust?.phone || "").replace(/[^0-9]/g, "");
+		const waPhone = rawPhone.startsWith("0") ? `92${rawPhone.slice(1)}` : rawPhone;
+		const msg =
+			`Assalam-o-Alaikum ${ret.customerName},\n` +
+			`Sale Return Confirmation — Sarfraz Autos:\n` +
+			`• Return #: ${ret.returnNumber}\n` +
+			`• Qty Returned: ${ret.totalQuantity} pcs\n` +
+			`• Return Credit/Refund: Rs. ${ret.totalAmount.toLocaleString()} (${ret.refundMode})\n\n` +
+			`JazakAllah!`;
+		window.open(`https://wa.me/${waPhone}?text=${encodeURIComponent(msg)}`, "_blank");
+	};
+
+	return (
+		<div className="space-y-6 pb-16">
+			{/* Header */}
+			<div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b pb-4">
+				<div>
+					<div className="flex items-center gap-2">
+						<RotateCcw className="size-6 text-primary" />
+						<h1 className="font-heading font-black text-xl text-foreground">
+							Sale Returns & Stock Restoration
+						</h1>
+					</div>
+					<p className="text-xs text-muted-foreground mt-0.5">
+						Process returned spare parts, add quantities back to branch stock, and credit customer Khata
+					</p>
+				</div>
+				<Button
+					type="button"
+					variant="outline"
+					size="sm"
+					onClick={() => fetchReturns(historySearch)}
+					className="h-8 text-xs gap-1.5 cursor-pointer self-start sm:self-auto"
+				>
+					<RefreshCw className="size-3.5" />
+					Refresh
+				</Button>
+			</div>
+
+			{/* New Sale Return Form */}
+			<form onSubmit={handleSubmitReturn} className="rounded-2xl border bg-card p-5 shadow-xs space-y-5">
+				{/* Optional Invoice Lookup */}
+				<div className="flex flex-col sm:flex-row sm:items-center gap-2 pb-4 border-b">
+					<div className="flex items-center gap-2 flex-1 max-w-md">
+						<FileText className="size-4 text-muted-foreground shrink-0" />
+						<Input
+							placeholder="Optional: Enter Invoice # (e.g. SA-12345) to load items..."
+							value={invoiceLookup}
+							onChange={(e) => setInvoiceLookup(e.target.value)}
+							className="h-9 text-xs font-mono"
+						/>
+						<Button
+							type="button"
+							size="sm"
+							variant="outline"
+							disabled={isLookingUpInv || !invoiceLookup.trim()}
+							onClick={() => loadInvoiceIntoForm(invoiceLookup)}
+							className="h-9 text-xs font-semibold cursor-pointer shrink-0"
+						>
+							{isLookingUpInv ? <Loader2 className="size-3.5 animate-spin" /> : "Load Invoice"}
+						</Button>
+					</div>
+					{linkedInvoiceNo && (
+						<Badge variant="secondary" className="text-xs font-mono">
+							Linked Invoice: #{linkedInvoiceNo}
+						</Badge>
+					)}
+				</div>
+
+				{/* Header fields */}
+				<div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3.5">
+					<div className="space-y-1.5">
+						<label className="text-xs font-semibold text-foreground">Customer *</label>
+						<select
+							value={customerId}
+							onChange={(e) => {
+								const val = e.target.value;
+								setCustomerId(val);
+								if (val !== "walkin") setRefundMode("Ledger Credit");
+								else setRefundMode("Cash Refund");
+							}}
+							className="w-full h-9 px-2.5 rounded-lg border text-xs bg-background font-semibold"
+						>
+							<option value="walkin">Walk-in Customer</option>
+							{customers.map((c) => (
+								<option key={c.id} value={c.id}>
+									{c.name} ({c.city})
+								</option>
+							))}
+						</select>
+					</div>
+
+					<div className="space-y-1.5">
+						<label className="text-xs font-semibold text-foreground">Return to Branch *</label>
+						<select
+							value={branchId}
+							onChange={(e) => setBranchId(e.target.value)}
+							className="w-full h-9 px-2.5 rounded-lg border text-xs bg-background font-semibold"
+						>
+							{branches.map((b) => (
+								<option key={b.id} value={b.id}>
+									{b.shortName} — {b.name}
+								</option>
+							))}
+						</select>
+					</div>
+
+					<div className="space-y-1.5">
+						<label className="text-xs font-semibold text-foreground">Refund / Adjustment *</label>
+						<select
+							value={refundMode}
+							onChange={(e) =>
+								setRefundMode(e.target.value as "Ledger Credit" | "Cash Refund" | "Bank Refund")
+							}
+							className="w-full h-9 px-2.5 rounded-lg border text-xs bg-background font-semibold"
+						>
+							{customerId !== "walkin" && (
+								<option value="Ledger Credit">Credit to Customer Khata</option>
+							)}
+							<option value="Cash Refund">Cash Refund</option>
+							<option value="Bank Refund">Bank Refund</option>
+						</select>
+					</div>
+
+					<div className="space-y-1.5">
+						<label className="text-xs font-semibold text-foreground">Return Date</label>
+						<Popover open={isDatePickerOpen} onOpenChange={setIsDatePickerOpen}>
+							<PopoverTrigger
+								render={
+									<Button
+										type="button"
+										variant="outline"
+										data-empty={!selectedReturnDateObj}
+										className="w-full h-9 justify-start text-left text-xs font-mono font-semibold bg-background text-foreground data-[empty=true]:text-muted-foreground cursor-pointer"
+									/>
+								}
+							>
+								<CalendarIcon className="size-3.5 mr-1.5 text-muted-foreground shrink-0" />
+								{selectedReturnDateObj ? format(selectedReturnDateObj, "dd MMM yyyy") : <span>Pick a date</span>}
+							</PopoverTrigger>
+							<PopoverContent className="w-auto p-0" align="start">
+								<Calendar
+									mode="single"
+									selected={selectedReturnDateObj}
+									onSelect={(d) => {
+										if (d) {
+											setReturnDate(format(d, "yyyy-MM-dd"));
+											setIsDatePickerOpen(false);
+										}
+									}}
+									disabled={(d) => d > new Date()}
+								/>
+							</PopoverContent>
+						</Popover>
+					</div>
+
+					<div className="space-y-1.5">
+						<label className="text-xs font-semibold text-foreground">Return Reason / Note</label>
+						<Input
+							placeholder="e.g. Wrong model / damaged box"
+							value={reason}
+							onChange={(e) => setReason(e.target.value)}
+							className="h-9 text-xs"
+						/>
+					</div>
+				</div>
+
+				{/* Product Search */}
+				<div className="relative">
+					<Search className="size-4 absolute left-3 top-2.5 text-muted-foreground" />
+					<Input
+						placeholder="Search spare part by name, SKU, or bike model to add to return..."
+						value={productSearch}
+						onChange={(e) => setProductSearch(e.target.value)}
+						className="pl-9 h-9 text-xs"
+					/>
+					{matchingProducts.length > 0 && (
+						<div className="mt-1 rounded-xl border bg-popover shadow-md max-h-60 overflow-y-auto divide-y">
+							{matchingProducts.map((p) => (
+								<div
+									key={p.id}
+									onClick={() => addProductToReturn(p)}
+									className="p-2.5 hover:bg-muted/50 flex items-center justify-between cursor-pointer text-xs"
+								>
+									<div>
+										<span className="font-semibold text-foreground block">{p.name}</span>
+										<span className="text-[11px] text-muted-foreground">
+											{p.sku} • {p.bikeModel} • Rate: Rs. {p.price}
+										</span>
+									</div>
+									<Button type="button" size="xs" className="h-6 text-[10px] gap-1">
+										<Plus className="size-2.5" /> Add
+									</Button>
+								</div>
+							))}
+						</div>
+					)}
+				</div>
+
+				{/* Return Cart Table */}
+				<div className="rounded-xl border overflow-hidden">
+					<table className="w-full text-xs text-left">
+						<thead className="bg-muted/50 text-muted-foreground font-semibold border-b">
+							<tr>
+								<th className="py-2.5 px-3">Returned Product</th>
+								<th className="py-2.5 px-3 text-right">Return Rate (PKR)</th>
+								<th className="py-2.5 px-3 text-center w-28">Return Qty</th>
+								<th className="py-2.5 px-3 text-right">Line Total</th>
+								<th className="py-2.5 px-2 w-10"></th>
+							</tr>
+						</thead>
+						<tbody className="divide-y">
+							{cart.length === 0 ? (
+								<tr>
+									<td colSpan={5} className="py-8 text-center text-muted-foreground">
+										Load an invoice above or search products to record a Sale Return.
+									</td>
+								</tr>
+							) : (
+								cart.map((item) => (
+									<tr key={item.productId} className="hover:bg-muted/20">
+										<td className="py-2.5 px-3">
+											<div className="font-semibold text-foreground">{item.productName}</div>
+											<div className="text-[10px] text-muted-foreground">
+												{item.sku} • {item.bikeModel}
+											</div>
+										</td>
+										<td className="py-2.5 px-3 text-right">
+											<Input
+												type="text"
+												inputMode="decimal"
+												placeholder="0"
+												value={item.unitRate > 0 ? String(item.unitRate) : ""}
+												onChange={(e) => {
+													const cleaned = e.target.value.replace(/[^0-9.]/g, "");
+													const val = cleaned === "" ? 0 : parseFloat(cleaned) || 0;
+													setCart((prev) =>
+														prev.map((c) =>
+															c.productId === item.productId ? { ...c, unitRate: val } : c
+														)
+													);
+												}}
+												className="h-8 w-24 ml-auto text-right font-mono font-bold text-xs"
+											/>
+										</td>
+										<td className="py-2.5 px-3 text-center">
+											<Input
+												type="text"
+												inputMode="numeric"
+												placeholder="0"
+												value={item.quantity > 0 ? String(item.quantity) : ""}
+												onChange={(e) => {
+													const cleaned = e.target.value.replace(/[^0-9]/g, "");
+													const val = cleaned === "" ? 0 : parseInt(cleaned, 10) || 0;
+													setCart((prev) =>
+														prev.map((c) =>
+															c.productId === item.productId ? { ...c, quantity: val } : c
+														)
+													);
+												}}
+												className={`h-8 w-20 mx-auto text-center font-mono font-bold text-xs ${
+													item.quantity <= 0 ? "border-rose-500" : ""
+												}`}
+											/>
+										</td>
+										<td className="py-2.5 px-3 text-right font-mono font-bold">
+											Rs. {(item.unitRate * item.quantity).toLocaleString()}
+										</td>
+										<td className="py-2.5 px-2 text-center">
+											<button
+												type="button"
+												onClick={() =>
+													setCart((prev) => prev.filter((c) => c.productId !== item.productId))
+												}
+												className="text-muted-foreground hover:text-rose-600 p-1 cursor-pointer"
+											>
+												<Trash2 className="size-3.5" />
+											</button>
+										</td>
+									</tr>
+								))
+							)}
+						</tbody>
+					</table>
+				</div>
+
+				<div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+					<div className="text-xs font-mono text-muted-foreground flex items-center gap-3">
+						<span>Returned Qty: <strong className="text-foreground">{totalReturnQty} pcs</strong></span>
+						<span>•</span>
+						<span>Return Credit/Refund: <strong className="text-emerald-600 text-sm">Rs. {totalReturnAmount.toLocaleString()}</strong></span>
+					</div>
+					<Button
+						type="submit"
+						disabled={isSubmitting || cart.length === 0}
+						className="h-9 px-5 text-xs font-bold gap-2 cursor-pointer"
+					>
+						{isSubmitting ? <Loader2 className="size-3.5 animate-spin" /> : <RotateCcw className="size-3.5" />}
+						Confirm Sale Return & Restore Stock
+					</Button>
+				</div>
+			</form>
+
+			{/* Sale Return History */}
+			<div className="rounded-2xl border bg-card shadow-xs overflow-hidden">
+				<div className="px-5 py-3.5 border-b flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-muted/20">
+					<h2 className="font-heading font-bold text-sm text-foreground">
+						Sale Return History ({returns.length})
+					</h2>
+					<div className="flex items-center gap-2">
+						<Input
+							placeholder="Search return #, customer, invoice #..."
+							value={historySearch}
+							onChange={(e) => setHistorySearch(e.target.value)}
+							className="h-8 w-56 text-xs"
+						/>
+						<Button
+							type="button"
+							size="sm"
+							variant="outline"
+							onClick={() => fetchReturns(historySearch)}
+							className="h-8 text-xs cursor-pointer"
+						>
+							Search
+						</Button>
+					</div>
+				</div>
+
+				{isLoading ? (
+					<div className="py-12 text-center text-xs text-muted-foreground">
+						<Loader2 className="size-5 animate-spin mx-auto mb-2 text-primary" />
+						Loading sale returns...
+					</div>
+				) : returns.length === 0 ? (
+					<div className="py-12 text-center text-xs text-muted-foreground">
+						No sale returns recorded yet.
+					</div>
+				) : (
+					<div className="overflow-x-auto">
+						<table className="w-full text-xs text-left">
+							<thead className="bg-muted/40 text-muted-foreground font-semibold border-b">
+								<tr>
+									<th className="py-2.5 px-4">Return #</th>
+									<th className="py-2.5 px-3">Date</th>
+									<th className="py-2.5 px-3">Customer & Invoice</th>
+									<th className="py-2.5 px-3">Items</th>
+									<th className="py-2.5 px-3 text-center">Qty</th>
+									<th className="py-2.5 px-3 text-right">Amount</th>
+									<th className="py-2.5 px-4 text-right">Actions</th>
+								</tr>
+							</thead>
+							<tbody className="divide-y">
+								{returns.map((ret) => (
+									<tr key={ret.id} className="hover:bg-muted/20">
+										<td className="py-3 px-4 font-mono font-bold text-primary">
+											{ret.returnNumber}
+										</td>
+										<td className="py-3 px-3 text-muted-foreground">
+											{new Date(ret.returnDate).toLocaleDateString("en-GB", {
+												day: "2-digit",
+												month: "short",
+												year: "numeric",
+											})}
+										</td>
+										<td className="py-3 px-3">
+											<div className="font-semibold text-foreground">{ret.customerName}</div>
+											<div className="text-[10px] text-muted-foreground">
+												{ret.branchName} • {ret.refundMode}
+												{ret.invoiceNumber ? ` • Inv #${ret.invoiceNumber}` : ""}
+											</div>
+										</td>
+										<td className="py-3 px-3">
+											<div className="max-w-xs truncate">
+												{ret.items.map((i) => `${i.productName} (${i.quantity})`).join(", ")}
+											</div>
+										</td>
+										<td className="py-3 px-3 text-center font-mono font-bold">
+											{ret.totalQuantity}
+										</td>
+										<td className="py-3 px-3 text-right font-mono font-bold text-emerald-600">
+											Rs. {ret.totalAmount.toLocaleString()}
+										</td>
+										<td className="py-3 px-4 text-right">
+											<div className="inline-flex items-center gap-1.5">
+												<Button
+													type="button"
+													variant="outline"
+													size="xs"
+													onClick={() => handlePrintReturnSlip(ret)}
+													className="h-7 px-2 gap-1 text-[11px] cursor-pointer"
+												>
+													<Printer className="size-3" />
+													Slip
+												</Button>
+												<Button
+													type="button"
+													variant="outline"
+													size="xs"
+													onClick={() => sendWhatsAppReturn(ret)}
+													className="h-7 px-2 gap-1 text-[11px] text-emerald-700 border-emerald-500/30 hover:bg-emerald-500/10 cursor-pointer"
+												>
+													<MessageCircle className="size-3" />
+													WA
+												</Button>
+											</div>
+										</td>
+									</tr>
+								))}
+							</tbody>
+						</table>
+					</div>
+				)}
+			</div>
+		</div>
+	);
+}

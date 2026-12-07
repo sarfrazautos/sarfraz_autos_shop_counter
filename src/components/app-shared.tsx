@@ -28,6 +28,7 @@ import {
 	ArrowLeftRight,
 	Wallet,
 	Receipt,
+	RotateCcw,
 } from "lucide-react";
 
 export type SidebarNavItem = {
@@ -105,6 +106,11 @@ export const navGroups: SidebarNavGroup[] = [
 				title: "Orders & Sales",
 				path: "/dashboard/orders",
 				icon: <ShoppingBag className="size-4" />,
+			},
+			{
+				title: "Sale Returns",
+				path: "/dashboard/sale-returns",
+				icon: <RotateCcw className="size-4" />,
 			},
 			{
 				title: "Top Selling Items",

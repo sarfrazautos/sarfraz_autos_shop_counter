@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import Link from "next/link";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -402,6 +403,24 @@ export function OrderTable({
 															<Pencil className="size-3.5" />
 														</TooltipTrigger>
 														<TooltipContent className="text-xs">Edit Order</TooltipContent>
+													</Tooltip>
+												</TooltipProvider>
+
+												{/* Sale Return Button */}
+												<TooltipProvider>
+													<Tooltip>
+														<TooltipTrigger
+															render={
+																<Link
+																	href={`/dashboard/sale-returns?orderId=${encodeURIComponent(order.invoiceNumber)}`}
+																	aria-label="Sale Return"
+																	className="size-7 rounded-md border border-sky-300 dark:border-sky-800 text-sky-600 hover:text-sky-700 hover:bg-sky-50 dark:hover:bg-sky-950/40 flex items-center justify-center shadow-2xs"
+																/>
+															}
+														>
+															<RotateCcw className="size-3.5" />
+														</TooltipTrigger>
+														<TooltipContent className="text-xs">Process Sale Return</TooltipContent>
 													</Tooltip>
 												</TooltipProvider>
 
