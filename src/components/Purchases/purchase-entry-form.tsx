@@ -455,7 +455,7 @@ export function PurchaseEntryForm() {
 	};
 
 	return (
-		<div className="space-y-6 rounded-2xl bg-rose-50/40 dark:bg-rose-950/10 p-3 sm:p-4">
+		<div className="space-y-6 rounded-2xl bg-rose-200/80 dark:bg-rose-950/50 border-2 border-rose-300 dark:border-rose-800 p-4 sm:p-5">
 			{/* Header */}
 			<div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
 				<div className="flex items-center gap-3">

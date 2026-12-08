@@ -413,7 +413,7 @@ export function SaleReturnsView() {
 	};
 
 	return (
-		<div className="space-y-6 pb-16 rounded-2xl bg-purple-50/40 dark:bg-purple-950/10 p-3 sm:p-4">
+		<div className="space-y-6 pb-16 rounded-2xl bg-purple-200/80 dark:bg-purple-950/50 border-2 border-purple-300 dark:border-purple-800 p-4 sm:p-5">
 			{/* Header */}
 			<div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b pb-4">
 				<div>
