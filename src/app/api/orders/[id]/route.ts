@@ -38,8 +38,10 @@ const patchOrderSchema = z.object({
         id: z.string().trim().max(100).optional(),
         productId: z.string().trim().min(1).max(50),
         pricingTier: z.string().trim().max(50).optional(),
+        unitRate: z.coerce.number().finite().min(0).max(10_000_000).optional(),
         isSchemeApplied: z.boolean().optional(),
         quantity: z.coerce.number().int().min(1).max(100_000),
+        freeQuantity: z.coerce.number().int().min(0).max(100_000).optional(),
       })
     )
     .min(1)
@@ -270,11 +272,17 @@ export async function PATCH(
 
           const wantsScheme = Boolean(it.isSchemeApplied) && Boolean(scheme);
           let effectiveRate = baseRate;
-          let freeQty = 0;
+          let freeQty = typeof it.freeQuantity === 'number' ? it.freeQuantity : 0;
           let schemeRateStr: string | null = null;
           let tierLabel = useRetail ? 'Retail' : 'Wholesale';
 
-          if (wantsScheme && scheme) {
+          if (typeof it.unitRate === 'number' && Number.isFinite(it.unitRate) && it.unitRate > 0) {
+            effectiveRate = Number(it.unitRate.toFixed(2));
+            if (it.pricingTier === 'Net Scheme') {
+              tierLabel = 'Net Scheme';
+              schemeRateStr = effectiveRate.toFixed(2);
+            }
+          } else if (wantsScheme && scheme) {
             if (scheme.schemeType === 'net_rate' && scheme.netSchemeRate) {
               effectiveRate = Number(scheme.netSchemeRate);
               schemeRateStr = effectiveRate.toFixed(2);
@@ -287,7 +295,9 @@ export async function PATCH(
                 schemeRateStr = effectiveRate.toFixed(2);
                 tierLabel = 'Net Scheme';
               } else {
-                freeQty = Math.floor(it.quantity / buyQty) * bonusPerSet;
+                if (it.freeQuantity === undefined) {
+                  freeQty = Math.floor(it.quantity / buyQty) * bonusPerSet;
+                }
                 schemeRateStr = effectiveRate.toFixed(2);
               }
             } else if (scheme.schemeType === 'flat_discount' && scheme.netSchemeRate) {
@@ -312,7 +322,7 @@ export async function PATCH(
             category: dbProd.category,
             unitRate: effectiveRate.toFixed(2),
             pricingTier: tierLabel,
-            isSchemeApplied: wantsScheme,
+            isSchemeApplied: Boolean(it.isSchemeApplied || wantsScheme || freeQty > 0),
             schemeRate: schemeRateStr,
             quantity: it.quantity,
             freeQuantity: freeQty,
