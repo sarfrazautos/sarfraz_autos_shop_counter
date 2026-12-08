@@ -72,10 +72,10 @@ export function expandBillRows(
 		const baseRate = it.originalRate || it.rate;
 		let effectiveRate = it.discountedRate && it.discountedRate > 0 ? it.discountedRate : it.rate;
 		if (freeUnits > 0 && it.quantity > 0) {
-			effectiveRate = Math.round((it.rate * it.quantity) / (it.quantity + freeUnits));
+			effectiveRate = Number(((it.rate * it.quantity) / (it.quantity + freeUnits)).toFixed(2));
 		}
 		if (discountRatio > 0 && !isFixedRateItem) {
-			effectiveRate = Math.round(effectiveRate * (1 - discountRatio) * 10) / 10;
+			effectiveRate = Number((effectiveRate * (1 - discountRatio)).toFixed(2));
 		}
 
 		let rateStr = baseRate.toLocaleString();

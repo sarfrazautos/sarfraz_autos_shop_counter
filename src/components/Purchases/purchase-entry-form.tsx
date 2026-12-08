@@ -169,7 +169,7 @@ export function PurchaseEntryForm() {
 	const filteredProducts = allMatchingProducts.slice(0, searchLimit);
 
 	const handleAddProductToCart = (prod: ProductItem) => {
-		const catalogCost = prod.costPrice ? Number(prod.costPrice) : Math.round(prod.price * 0.85);
+		const catalogCost = prod.costPrice ? Number(prod.costPrice) : Number((prod.price * 0.85).toFixed(2));
 		const newItem: PurchaseItem = {
 			productId: prod.id,
 			productName: prod.name,

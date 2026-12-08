@@ -116,7 +116,7 @@ export function calculateNetRate(
 	// Dynamic scheme formula requested by client: Rate * Buy Qty / (Buy Qty + Free Qty)
 	// e.g. Transmission 14+1: 3398 * 14 / 15 = 3171 (or wholesale 2955 * 14 / 15 = 2758)
 	// Clutch Plate 10+1: 163 * 10 / 11 = 148, 137 * 10 / 11 = 125
-	return Math.round((baseRate * buyQty) / (buyQty + freeQty));
+	return Number(((baseRate * buyQty) / (buyQty + freeQty)).toFixed(2));
 }
 
 export function calculateItemScheme(item: CounterCartItem): ItemSchemeCalculation {
@@ -147,7 +147,7 @@ export function calculateItemScheme(item: CounterCartItem): ItemSchemeCalculatio
 			const freeUnits = item.freeQuantityOverride!;
 			const totalDelivered = qty + freeUnits;
 			const lineSubtotal = item.rate * qty;
-			const effectiveRate = totalDelivered > 0 ? Math.round(lineSubtotal / totalDelivered) : item.rate;
+			const effectiveRate = totalDelivered > 0 ? Number((lineSubtotal / totalDelivered).toFixed(2)) : item.rate;
 			return {
 				hasScheme: true,
 				title: "Custom Spot Deal",
@@ -214,7 +214,7 @@ export function calculateItemScheme(item: CounterCartItem): ItemSchemeCalculatio
 		const nextFreeAt = isCustomOverride ? 0 : (remainder === 0 ? buyQty : buyQty - remainder);
 		const totalDelivered = qty + freeUnits;
 		const lineSubtotal = item.rate * qty;
-		const effectiveRate = totalDelivered > 0 ? Math.round(lineSubtotal / totalDelivered) : item.rate;
+		const effectiveRate = totalDelivered > 0 ? Number((lineSubtotal / totalDelivered).toFixed(2)) : item.rate;
 		const savingsAmount = freeUnits * item.rate;
 		const shortLabel = isCustomOverride ? `${qty} + ${freeUnits} Free` : `${buyQty} + ${freePerTier} Free`;
 
@@ -545,7 +545,7 @@ export function CounterView() {
 		const stock = getBranchStock(product);
 		const rate =
 			selectedPricingTier === "Retail"
-				? Math.round(product.retailPrice || product.price * 1.15)
+				? Number((product.retailPrice || product.price * 1.15).toFixed(2))
 				: product.price;
 		const netSchemeRate = calculateNetRate(rate, product.tradeScheme);
 		const targetModel = selectedBikeModel === "All Models" ? product.bikeModel : selectedBikeModel;
@@ -571,7 +571,7 @@ export function CounterView() {
 				bikeModel: targetModel,
 				category: product.category,
 				rate: rate,
-				retailRate: Math.round(product.retailPrice || product.price * 1.15),
+				retailRate: Number((product.retailPrice || product.price * 1.15).toFixed(2)),
 				wholesaleRate: product.price,
 				schemeRate: netSchemeRate,
 				isSchemeActive: false, // Default to Normal Scheme (10+1 free pieces)
@@ -851,7 +851,7 @@ export function CounterView() {
 		if (discountMode === "percent") {
 			return Math.min(
 				discountableSubtotal,
-				Math.round((discountableSubtotal * Math.max(0, raw)) / 100)
+				Number(((discountableSubtotal * Math.max(0, raw)) / 100).toFixed(2))
 			);
 		}
 		return Math.min(subtotal, Math.max(0, raw));
@@ -1609,7 +1609,7 @@ export function CounterView() {
 											const branchStock = getBranchStock(prod);
 											const displayPrice =
 												selectedPricingTier === "Retail"
-													? Math.round(prod.retailPrice || prod.price * 1.15)
+													? Number((prod.retailPrice || prod.price * 1.15).toFixed(2))
 													: prod.price;
 											const activeCatalogPct =
 												discountMode === "percent"
@@ -1617,7 +1617,7 @@ export function CounterView() {
 													: 0;
 											const discountedDisplayPrice =
 												activeCatalogPct > 0
-													? Math.round(displayPrice * (1 - activeCatalogPct / 100) * 10) / 10
+													? Number((displayPrice * (1 - activeCatalogPct / 100)).toFixed(2))
 													: displayPrice;
 
 											return (
@@ -2015,7 +2015,7 @@ export function CounterView() {
 																	effectiveRate = schemeInfo.effectiveRate;
 																}
 																if (discountRatio > 0) {
-																	effectiveRate = Math.round(effectiveRate * (1 - discountRatio) * 10) / 10;
+																	effectiveRate = Number((effectiveRate * (1 - discountRatio)).toFixed(2));
 																}
 																if (effectiveRate < item.rate) {
 																	return (

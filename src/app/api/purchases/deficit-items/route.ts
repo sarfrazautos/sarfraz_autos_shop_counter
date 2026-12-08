@@ -80,7 +80,7 @@ export async function GET(req: NextRequest) {
       }
 
       if (deficitQty > 0) {
-        const cost = prod.costPrice ? Number(prod.costPrice) : Math.round(Number(prod.wholesalePrice || 0) * 0.85);
+        const cost = prod.costPrice ? Number(prod.costPrice) : Number((Number(prod.wholesalePrice || 0) * 0.85).toFixed(2));
         deficitItems.push({
           productId: prod.id,
           productName: prod.name,

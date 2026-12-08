@@ -178,7 +178,7 @@ export function OrderEditDialog({
 	const discountAmount = useMemo(() => {
 		const raw = parseFloat(discountInput.replace(/[^0-9.]/g, "")) || 0;
 		if (discountMode === "percent") {
-			return Math.min(subtotal, Math.round((subtotal * Math.max(0, raw)) / 100));
+			return Math.min(subtotal, Number(((subtotal * Math.max(0, raw)) / 100).toFixed(2)));
 		}
 		return Math.min(subtotal, Math.max(0, raw));
 	}, [subtotal, discountMode, discountInput]);
