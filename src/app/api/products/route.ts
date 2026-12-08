@@ -30,7 +30,7 @@ export async function GET(req: NextRequest) {
       if (tokens.length > 0) {
         const tokenConditions = tokens.map(
           (t) =>
-            sql`(${products.name} ILIKE ${`%${t}%`} OR ${products.sku} ILIKE ${`%${t}%`} OR ${products.bikeModel} ILIKE ${`%${t}%`} OR ${products.category} ILIKE ${`%${t}%`})`
+            sql`(${products.name} ILIKE ${`%${t}%`} OR ${products.sku} ILIKE ${`%${t}%`} OR ${products.bikeModel} ILIKE ${`%${t}%`})`
         );
         conditions.push(and(...tokenConditions));
       }
