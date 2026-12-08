@@ -81,10 +81,31 @@ function parseNum(val: unknown): number {
 	return Number.isFinite(n) ? n : 0;
 }
 
-const KNOWN_MODEL_TOKENS = /^(CD\s*70|CG\s*125|CB\s*150|CD70[-\w]*|CG125[-\w]*|125[-\w]*|70[-\w]*|EURO[-\w]*|PRIDOR|DELUXE|UNIVERSAL|FIT\s*150|EV|CNG)/i;
+const KNOWN_MODEL_TOKENS = /^(CD\s*-?\s*70\w*|CG\s*-?\s*125\w*|CB\s*-?\s*150\w*|UD\s*70\w*|GS\s*150\w*|YBR\w*|125[-\w]*|70[-\w]*|EURO[-\w]*|PRIDOR|DELUXE|UNIVERSAL|UNI|FIT\s*150|EV|CNG)$/i;
+
+function extractLeadingSkuAndModel(rawDesc: string): { sku: string; productName: string; bikeModel: string } {
+	let desc = rawDesc.trim();
+	let sku = "";
+
+	// Optional leading supplier part code e.g. 20-0204-01, 19-0303-01, AB-1234
+	const skuMatch = desc.match(/^([A-Za-z0-9]{1,8}(?:[-/][A-Za-z0-9]{1,10})+)\s+(.+)$/);
+	if (skuMatch) {
+		sku = skuMatch[1].trim();
+		desc = skuMatch[2].trim();
+	}
+
+	let bikeModel = "Universal";
+	const tokens = desc.split(/\s+/);
+	if (tokens.length > 1 && KNOWN_MODEL_TOKENS.test(tokens[tokens.length - 1])) {
+		bikeModel = tokens.pop() || "Universal";
+		desc = tokens.join(" ");
+	}
+
+	return { sku, productName: desc, bikeModel };
+}
 
 /**
- * Parse raw text extracted from a supplier PDF (e.g. HARR Sale Order or similar auto-parts bills).
+ * Parse raw text extracted from a supplier PDF (HARR Sale Order, TST Sales Order, or similar auto-parts bills).
  */
 export function parsePdfBillText(rawText: string): ParsedBillResult {
 	const lines = rawText
@@ -97,7 +118,7 @@ export function parsePdfBillText(rawText: string): ParsedBillResult {
 	for (const line of lines) {
 		if (!result.invoiceNumber) {
 			const invMatch = line.match(
-				/(?:SO\s*#|Invoice\s*(?:No\.?|#)|Bill\s*(?:No\.?|#))\s*[:.]?\s*([A-Za-z0-9-]+)/i
+				/(?:SO\s*#|Order\s*(?:No\.?|#)|Invoice\s*(?:No\.?|#)|Bill\s*(?:No\.?|#))\s*[:.]?\s*([A-Za-z0-9-]+)/i
 			);
 			if (invMatch && !/^0+$/.test(invMatch[1])) {
 				result.invoiceNumber = invMatch[1].trim();
@@ -106,7 +127,7 @@ export function parsePdfBillText(rawText: string): ParsedBillResult {
 
 		if (!result.purchaseDate) {
 			const dateMatch = line.match(
-				/Date(?:d)?\s*[:.]?\s*(\d{1,2}[-/][A-Za-z]{3,9}[-/]\d{2,4}|\d{1,2}[-/]\d{1,2}[-/]\d{2,4}|\d{4}-\d{2}-\d{2})/i
+				/(?:Order\s*)?Date(?:d)?\s*[:.]?\s*(\d{1,2}[-/][A-Za-z]{3,9}[-/]\d{2,4}|\d{1,2}[-/]\d{1,2}[-/]\d{2,4}|\d{4}-\d{2}-\d{2})/i
 			);
 			if (dateMatch) {
 				result.purchaseDate = normalizeParsedDate(dateMatch[1]);
@@ -135,33 +156,26 @@ export function parsePdfBillText(rawText: string): ParsedBillResult {
 			result.biltyAmount = parseNum(biltyMatch[1]);
 		}
 
-		const netTotalMatch = line.match(/^(?:Net\s*)?Total\s+([\d,]+\.\d+|[\d,]+)$/i);
+		const netTotalMatch = line.match(/^(?:Net\s*Total|Grand\s*Total|Total\s*Amount|Total)\s+(?:\d[\d,]*\s+)?([\d,]+\.\d+|[\d,]+)$/i);
 		if (netTotalMatch) {
 			result.netTotal = parseNum(netTotalMatch[1]);
 		}
 
-		// Line item matching:
 		// Format 1 (HARR): <sr> <name...> <model?> <buyQty> <foc> <totalQty> <rate> <amount>
+		// Must have pure integers (no decimals) for buyQty, foc, totalQty
 		const harrMatch = line.match(
 			/^(\d{1,3})\s+(.+?)\s+(\d[\d,]*)\s+(\d[\d,]*)\s+(\d[\d,]*)\s+([\d,]+\.\d+|[\d,]+)\s+([\d,]+\.\d+|[\d,]+)$/
 		);
 		if (harrMatch) {
-			let desc = harrMatch[2].trim();
+			const { sku, productName, bikeModel } = extractLeadingSkuAndModel(harrMatch[2]);
 			const buyQty = Math.round(parseNum(harrMatch[3]));
 			const foc = Math.round(parseNum(harrMatch[4]));
 			const rate = parseNum(harrMatch[6]);
 			const amount = parseNum(harrMatch[7]);
 
-			let bikeModel = "Universal";
-			const tokens = desc.split(" ");
-			if (tokens.length > 1 && KNOWN_MODEL_TOKENS.test(tokens[tokens.length - 1])) {
-				bikeModel = tokens.pop() || "Universal";
-				desc = tokens.join(" ");
-			}
-
 			result.items.push({
-				productName: desc,
-				sku: "",
+				productName,
+				sku,
 				bikeModel,
 				listPrice: rate,
 				discountPercent: 0,
@@ -173,33 +187,115 @@ export function parsePdfBillText(rawText: string): ParsedBillResult {
 			continue;
 		}
 
-		// Format 2 (4 numeric columns at end): <sr> <name...> <qty> <free> <rate> <amount>
+		// Format 2 (TST Sales Order): <sr> <code?> <name...> <model?> <qty> <price> <disc%> <nRate> <amount>
+		const tstMatch = line.match(
+			/^(\d{1,4})\s+(.+?)\s+(\d[\d,]*)\s+([\d,]+\.\d+|[\d,]+)\s+([\d,]+\.\d+|[\d,]+)\s+([\d,]+\.\d+|[\d,]+)\s+([\d,]+\.\d+|[\d,]+)$/
+		);
+		if (tstMatch) {
+			const { sku, productName, bikeModel } = extractLeadingSkuAndModel(tstMatch[2]);
+			const qty = Math.round(parseNum(tstMatch[3]));
+			const price = parseNum(tstMatch[4]);
+			const discPct = parseNum(tstMatch[5]);
+			const nRate = parseNum(tstMatch[6]);
+			const amount = parseNum(tstMatch[7]);
+			const purchaseRate =
+				nRate > 0
+					? nRate
+					: discPct > 0
+					? Number((price * (1 - discPct / 100)).toFixed(2))
+					: price;
+
+			result.items.push({
+				productName,
+				sku,
+				bikeModel,
+				listPrice: price,
+				discountPercent: discPct,
+				purchaseRate,
+				quantity: qty,
+				freeQuantity: 0,
+				lineTotal: amount > 0 ? amount : Math.round(purchaseRate * qty * 100) / 100,
+			});
+			continue;
+		}
+
+		// Format 2b (TST Sales Order without leading Sr.): <code> <name...> <model?> <qty> <price> <disc%> <nRate> <amount>
+		const tstNoSrMatch = line.match(
+			/^([A-Za-z0-9]{1,8}(?:[-/][A-Za-z0-9]{1,10})+)\s+(.+?)\s+(\d[\d,]*)\s+([\d,]+\.\d+)\s+([\d,]+\.\d+)\s+([\d,]+\.\d+)\s+([\d,]+\.\d+|[\d,]+)$/
+		);
+		if (tstNoSrMatch) {
+			const sku = tstNoSrMatch[1].trim();
+			const { productName, bikeModel } = extractLeadingSkuAndModel(tstNoSrMatch[2]);
+			const qty = Math.round(parseNum(tstNoSrMatch[3]));
+			const price = parseNum(tstNoSrMatch[4]);
+			const discPct = parseNum(tstNoSrMatch[5]);
+			const nRate = parseNum(tstNoSrMatch[6]);
+			const amount = parseNum(tstNoSrMatch[7]);
+			const purchaseRate =
+				nRate > 0
+					? nRate
+					: discPct > 0
+					? Number((price * (1 - discPct / 100)).toFixed(2))
+					: price;
+
+			result.items.push({
+				productName,
+				sku,
+				bikeModel,
+				listPrice: price,
+				discountPercent: discPct,
+				purchaseRate,
+				quantity: qty,
+				freeQuantity: 0,
+				lineTotal: amount > 0 ? amount : Math.round(purchaseRate * qty * 100) / 100,
+			});
+			continue;
+		}
+
+		// Format 3 (4 numeric columns at end): <sr> <name...> <qty> <free> <rate> <amount>
 		const fourColMatch = line.match(
 			/^(\d{1,3})\s+(.+?)\s+(\d[\d,]*)\s+(\d[\d,]*)\s+([\d,]+\.\d+|[\d,]+)\s+([\d,]+\.\d+|[\d,]+)$/
 		);
 		if (fourColMatch) {
-			let desc = fourColMatch[2].trim();
+			const { sku, productName, bikeModel } = extractLeadingSkuAndModel(fourColMatch[2]);
 			const qty = Math.round(parseNum(fourColMatch[3]));
 			const free = Math.round(parseNum(fourColMatch[4]));
 			const rate = parseNum(fourColMatch[5]);
 			const amount = parseNum(fourColMatch[6]);
 
-			let bikeModel = "Universal";
-			const tokens = desc.split(" ");
-			if (tokens.length > 1 && KNOWN_MODEL_TOKENS.test(tokens[tokens.length - 1])) {
-				bikeModel = tokens.pop() || "Universal";
-				desc = tokens.join(" ");
-			}
-
 			result.items.push({
-				productName: desc,
-				sku: "",
+				productName,
+				sku,
 				bikeModel,
 				listPrice: rate,
 				discountPercent: 0,
 				purchaseRate: rate,
 				quantity: qty,
 				freeQuantity: free,
+				lineTotal: amount > 0 ? amount : Math.round(rate * qty * 100) / 100,
+			});
+			continue;
+		}
+
+		// Format 4 (3 numeric columns at end): <sr> <code?> <name...> <qty> <rate> <amount>
+		const threeColMatch = line.match(
+			/^(\d{1,4})\s+(.+?)\s+(\d[\d,]*)\s+([\d,]+\.\d+|[\d,]+)\s+([\d,]+\.\d+|[\d,]+)$/
+		);
+		if (threeColMatch) {
+			const { sku, productName, bikeModel } = extractLeadingSkuAndModel(threeColMatch[2]);
+			const qty = Math.round(parseNum(threeColMatch[3]));
+			const rate = parseNum(threeColMatch[4]);
+			const amount = parseNum(threeColMatch[5]);
+
+			result.items.push({
+				productName,
+				sku,
+				bikeModel,
+				listPrice: rate,
+				discountPercent: 0,
+				purchaseRate: rate,
+				quantity: qty,
+				freeQuantity: 0,
 				lineTotal: amount > 0 ? amount : Math.round(rate * qty * 100) / 100,
 			});
 			continue;
@@ -329,7 +425,8 @@ export function parseExcelMatrix(matrix: unknown[][]): ParsedBillResult {
 	const colModel = findCol(["model", "bike", "vehicle"]);
 	const colBuyQty = findCol(["buy qty", "buyqty", "billed qty", "qty", "quantity", "units"], ["total", "net", "free"]);
 	const colFree = findCol(["foc", "free", "bonus", "scheme"]);
-	const colRate = findCol(["list p", "list price", "rate", "cost", "unit price", "price", "cp"]);
+	const colRate = findCol(["list p", "list price", "rate", "cost", "unit price", "price", "cp"], ["n. rate", "n.rate", "net rate", "net price", "n rate"]);
+	const colNetRate = findCol(["n. rate", "n.rate", "net rate", "net price", "n rate"]);
 	const colDisc = findCol(["d%", "disc%", "disc %", "discount %", "disc"]);
 	const colAmount = findCol(["amount", "line total", "total"], ["qty", "totalqty", "total qty"]);
 
@@ -371,14 +468,17 @@ export function parseExcelMatrix(matrix: unknown[][]): ParsedBillResult {
 		const quantity = colBuyQty >= 0 ? Math.max(0, Math.round(parseNum(row[colBuyQty]))) : 0;
 		const freeQuantity = colFree >= 0 ? Math.max(0, Math.round(parseNum(row[colFree]))) : 0;
 		const listPrice = colRate >= 0 ? parseNum(row[colRate]) : 0;
+		const netRate = colNetRate >= 0 ? parseNum(row[colNetRate]) : 0;
 		const discountPercent = colDisc >= 0 ? parseNum(row[colDisc]) : 0;
 		const effectiveRate =
-			discountPercent > 0
+			netRate > 0
+				? netRate
+				: discountPercent > 0
 				? Number((listPrice * (1 - discountPercent / 100)).toFixed(2))
 				: listPrice;
 		const parsedAmount = colAmount >= 0 ? parseNum(row[colAmount]) : 0;
 		const lineTotal =
-			parsedAmount > 0 && discountPercent === 0
+			parsedAmount > 0
 				? parsedAmount
 				: Number((effectiveRate * quantity).toFixed(2));
 

@@ -7,13 +7,29 @@ import { customers, customerLedgerTransactions } from '@/schema';
 import { sql, and, asc, eq, desc } from 'drizzle-orm';
 import { parseBackDateInput } from '@/lib/date-utils';
 import { isAllowedBlobUrl } from '@/lib/purchases/purchase-validation';
+import { recordBankTransaction } from '@/lib/bank-ledger';
 
 const customerLedgerPostSchema = z.object({
-  transactionType: z.enum(['Cash Recovery', 'Bank Transfer', 'Return Adjustment', 'Manual Debit']).default('Cash Recovery'),
+  transactionType: z
+    .enum([
+      'Cash Recovery',
+      'Bank Transfer',
+      'Cheque Receipt',
+      'Return Adjustment',
+      'Manual Debit',
+      'Cash Payout',
+      'Online Payout',
+      'Cheque Payout',
+    ])
+    .default('Cash Recovery'),
   amount: z.coerce.number().finite().positive('A valid transaction amount greater than zero is required').max(100_000_000),
   description: z.string().trim().max(500).optional(),
   collectorName: z.string().trim().max(100).default('Counter Cashier'),
   paymentMethod: z.string().trim().max(50).default('Cash'),
+  bankAccountId: z.string().trim().max(50).nullable().optional(),
+  chequeNumber: z.string().trim().max(80).nullable().optional(),
+  chequeBank: z.string().trim().max(120).nullable().optional(),
+  chequeDueDate: z.string().trim().max(30).nullable().optional(),
   proofUrl: z.string().trim().max(1000).nullable().optional().refine((v) => isAllowedBlobUrl(v), 'Invalid proof URL host'),
   transactionDate: z.string().trim().max(30).nullable().optional(),
 });
@@ -153,6 +169,10 @@ export async function POST(
       description,
       collectorName,
       paymentMethod,
+      bankAccountId,
+      chequeNumber,
+      chequeBank,
+      chequeDueDate,
       proofUrl,
       transactionDate,
     } = parsed.data;
@@ -179,6 +199,7 @@ export async function POST(
     if (
       transactionType === 'Cash Recovery' ||
       transactionType === 'Bank Transfer' ||
+      transactionType === 'Cheque Receipt' ||
       transactionType === 'Return Adjustment'
     ) {
       // Payment received reduces balance (Credit)
@@ -215,12 +236,19 @@ export async function POST(
 
       newBalance = Number(updatedCust[0]?.currentBalance ?? newBalance);
 
+      const chequeParts = [
+        chequeNumber?.trim() ? `Cheque #${chequeNumber.trim()}` : '',
+        chequeBank?.trim() ? `Bank: ${chequeBank.trim()}` : '',
+        chequeDueDate?.trim() ? `Due: ${chequeDueDate.trim()}` : '',
+      ].filter(Boolean);
+      const chequeTag = chequeParts.length > 0 ? ` [${chequeParts.join(' | ')}]` : '';
+
       await tx.insert(customerLedgerTransactions).values({
         id: txId,
         customerId,
         voucherNumber,
         transactionType,
-        description: `${description || `${transactionType} via ${paymentMethod}`} [by ${authCheck.user.email}]`,
+        description: `${description || `${transactionType} via ${paymentMethod}`}${chequeTag} [by ${authCheck.user.email}]`,
         debitAmount: debitAmount.toFixed(2),
         creditAmount: creditAmount.toFixed(2),
         runningBalance: newBalance.toFixed(2),
@@ -228,6 +256,38 @@ export async function POST(
         proofUrl: proofUrl || null,
         transactionDate: effectiveTxDate,
       });
+
+      if (transactionType === 'Bank Transfer' && bankAccountId && parsedAmount > 0) {
+        await recordBankTransaction(tx, {
+          bankAccountId,
+          sourceType: 'Cash Receiving',
+          referenceId: txId,
+          voucherNumber,
+          partyName: customer.name,
+          description: description
+            ? `Customer Receipt (${customer.name}): ${description}`
+            : `Customer Bank Recovery — ${customer.name}`,
+          inflowAmount: parsedAmount,
+          outflowAmount: 0,
+          createdByUserId: authCheck.user.email,
+          transactionDate: effectiveTxDate,
+        });
+      } else if (transactionType === 'Online Payout' && bankAccountId && parsedAmount > 0) {
+        await recordBankTransaction(tx, {
+          bankAccountId,
+          sourceType: 'Customer Refund',
+          referenceId: txId,
+          voucherNumber,
+          partyName: customer.name,
+          description: description
+            ? `Customer Payout (${customer.name}): ${description}`
+            : `Customer Online Payout — ${customer.name}`,
+          inflowAmount: 0,
+          outflowAmount: parsedAmount,
+          createdByUserId: authCheck.user.email,
+          transactionDate: effectiveTxDate,
+        });
+      }
 
       if (transactionDate) {
         const allTxs = await tx.query.customerLedgerTransactions.findMany({

@@ -94,11 +94,29 @@ export function LedgerView() {
 	const [isInvoiceOpen, setIsInvoiceOpen] = useState(false);
 	const [loadingVoucherId, setLoadingVoucherId] = useState<string | null>(null);
 	const [invoiceLookupError, setInvoiceLookupError] = useState<string | null>(null);
+	const [fallbackVoucherTx, setFallbackVoucherTx] = useState<{
+		id: string;
+		voucherNo: string;
+		date: string;
+		type: string;
+		description?: string;
+		debit: number;
+		credit: number;
+		runningBalance: number;
+		collectorName?: string;
+	} | null>(null);
 
 	const handleViewLedgerInvoice = async (tx: {
 		id: string;
 		voucherNo: string;
 		orderId?: string | null;
+		date?: string;
+		type?: string;
+		description?: string;
+		debit?: number;
+		credit?: number;
+		runningBalance?: number;
+		collectorName?: string;
 	}) => {
 		setInvoiceLookupError(null);
 		setLoadingVoucherId(tx.id);
@@ -107,24 +125,32 @@ export function LedgerView() {
 			const res = await fetch(`/api/orders/${encodeURIComponent(lookupKey)}`);
 			const json = await res.json();
 			if (!res.ok || !json.success || !json.data) {
-				const msg = `Invoice ${tx.voucherNo} was not found in Orders & Sales (it may have been deleted earlier, leaving only this ledger entry).`;
-				setInvoiceLookupError(msg);
-				toast.add({
-					title: "Invoice Record Not Found",
-					description: msg,
-					type: "error",
+				setFallbackVoucherTx({
+					id: tx.id,
+					voucherNo: tx.voucherNo,
+					date: tx.date || "--",
+					type: tx.type || "Legacy Invoice",
+					description: tx.description,
+					debit: Number(tx.debit || 0),
+					credit: Number(tx.credit || 0),
+					runningBalance: Number(tx.runningBalance || 0),
+					collectorName: tx.collectorName,
 				});
 				return;
 			}
 			setInvoiceOrder(json.data);
 			setIsInvoiceOpen(true);
 		} catch {
-			const msg = `Failed to load invoice ${tx.voucherNo}.`;
-			setInvoiceLookupError(msg);
-			toast.add({
-				title: "Lookup Failed",
-				description: msg,
-				type: "error",
+			setFallbackVoucherTx({
+				id: tx.id,
+				voucherNo: tx.voucherNo,
+				date: tx.date || "--",
+				type: tx.type || "Legacy Invoice",
+				description: tx.description,
+				debit: Number(tx.debit || 0),
+				credit: Number(tx.credit || 0),
+				runningBalance: Number(tx.runningBalance || 0),
+				collectorName: tx.collectorName,
 			});
 		} finally {
 			setLoadingVoucherId(null);
@@ -1673,6 +1699,88 @@ export function LedgerView() {
 					setInvoiceOrder(null);
 				}}
 			/>
+
+			{fallbackVoucherTx && (
+				<div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+					<div className="w-full max-w-md rounded-2xl border bg-card p-5 shadow-xl space-y-4">
+						<div className="flex items-start justify-between gap-3 border-b pb-3">
+							<div>
+								<h3 className="font-heading font-bold text-base text-foreground">
+									Ledger Voucher Summary
+								</h3>
+								<p className="text-xs font-mono text-primary font-semibold">
+									{fallbackVoucherTx.voucherNo}
+								</p>
+							</div>
+							<button
+								type="button"
+								onClick={() => setFallbackVoucherTx(null)}
+								className="text-xs font-semibold text-muted-foreground hover:text-foreground cursor-pointer"
+							>
+								Close
+							</button>
+						</div>
+
+						<div className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 text-xs text-amber-800 dark:text-amber-300">
+							Itemized order lines are unavailable because this is a legacy or deleted invoice, so the recorded ledger summary is shown below.
+						</div>
+
+						<div className="space-y-2 text-xs">
+							<div className="flex justify-between py-1 border-b border-border/50">
+								<span className="text-muted-foreground">Date</span>
+								<span className="font-mono font-semibold">{fallbackVoucherTx.date}</span>
+							</div>
+							<div className="flex justify-between py-1 border-b border-border/50">
+								<span className="text-muted-foreground">Type</span>
+								<span className="font-semibold">{fallbackVoucherTx.type}</span>
+							</div>
+							<div className="flex justify-between py-1 border-b border-border/50">
+								<span className="text-muted-foreground">Debit Amount</span>
+								<span className="font-mono font-bold text-rose-600">
+									Rs. {fallbackVoucherTx.debit.toLocaleString()}
+								</span>
+							</div>
+							<div className="flex justify-between py-1 border-b border-border/50">
+								<span className="text-muted-foreground">Credit Amount</span>
+								<span className="font-mono font-bold text-emerald-600">
+									Rs. {fallbackVoucherTx.credit.toLocaleString()}
+								</span>
+							</div>
+							<div className="flex justify-between py-1 border-b border-border/50">
+								<span className="text-muted-foreground">Running Balance</span>
+								<span className="font-mono font-black">
+									Rs. {fallbackVoucherTx.runningBalance.toLocaleString()}
+								</span>
+							</div>
+							{fallbackVoucherTx.collectorName && (
+								<div className="flex justify-between py-1 border-b border-border/50">
+									<span className="text-muted-foreground">Recorded By</span>
+									<span className="font-semibold">{fallbackVoucherTx.collectorName}</span>
+								</div>
+							)}
+							{fallbackVoucherTx.description && (
+								<div className="pt-1">
+									<span className="text-muted-foreground block mb-1">Description</span>
+									<p className="rounded-lg bg-muted/40 p-2 text-foreground">
+										{fallbackVoucherTx.description}
+									</p>
+								</div>
+							)}
+						</div>
+
+						<div className="flex justify-end pt-2">
+							<Button
+								type="button"
+								size="sm"
+								onClick={() => setFallbackVoucherTx(null)}
+								className="h-8 text-xs cursor-pointer"
+							>
+								Done
+							</Button>
+						</div>
+					</div>
+				</div>
+			)}
 				</>
 			)}
 		</div>

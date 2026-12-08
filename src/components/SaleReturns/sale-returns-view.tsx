@@ -15,12 +15,15 @@ import {
 	Calendar as CalendarIcon,
 	FileText,
 	RefreshCw,
+	ShieldAlert,
 } from "lucide-react";
 import { format } from "date-fns";
 import { toast } from "sonner";
 import { Calendar } from "@/components/ui/calendar";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { escapeHtml } from "@/lib/security/html-escape";
+import { CustomerSearchSelect } from "@/components/Counter/customer-search-select";
+import { ClaimManagementPanel } from "./claim-management-panel";
 import type { BranchOption } from "@/components/StockTransfers/types";
 import type { ProductItem } from "@/components/Products/types";
 import type { CustomerProfile } from "@/components/Counter/types";
@@ -43,6 +46,7 @@ interface SaleReturnRecord {
 	customerName: string;
 	branchId: string;
 	branchName: string;
+	returnType?: string;
 	refundMode: string;
 	totalItems: number;
 	totalQuantity: number;
@@ -77,6 +81,9 @@ export function SaleReturnsView() {
 	const [customerId, setCustomerId] = useState<string>("walkin");
 	const [branchId, setBranchId] = useState<string>("main");
 	const [isStaffUser, setIsStaffUser] = useState(false);
+	const [activeTab, setActiveTab] = useState<"returns" | "claims">("returns");
+	const [pendingClaimsCount, setPendingClaimsCount] = useState<number>(0);
+	const [returnType, setReturnType] = useState<"Normal Return" | "Claim">("Normal Return");
 	const [refundMode, setRefundMode] = useState<"Ledger Credit" | "Cash Refund" | "Bank Refund">("Cash Refund");
 	const [returnDate, setReturnDate] = useState<string>("");
 	const [isDatePickerOpen, setIsDatePickerOpen] = useState(false);
@@ -198,6 +205,15 @@ export function SaleReturnsView() {
 				if (!cancelled) setIsLoading(false);
 			});
 
+		fetch("/api/claims?status=Pending")
+			.then((r) => r.json())
+			.then((cData) => {
+				if (!cancelled && cData.success && cData.summary) {
+					setPendingClaimsCount(Number(cData.summary.pendingCount || 0));
+				}
+			})
+			.catch(() => {});
+
 		if (typeof window !== "undefined") {
 			const orderIdParam = new URLSearchParams(window.location.search).get("orderId");
 			if (orderIdParam) {
@@ -276,6 +292,7 @@ export function SaleReturnsView() {
 					invoiceNumber: linkedInvoiceNo,
 					customerId,
 					branchId,
+					returnType,
 					refundMode,
 					returnDate: returnDate || undefined,
 					reason: reason || undefined,
@@ -291,11 +308,16 @@ export function SaleReturnsView() {
 				throw new Error(json.error || "Failed to save sale return");
 			}
 			toast.success(json.message || "Sale return recorded!");
+			const wasClaim = returnType === "Claim";
 			setCart([]);
 			setReason("");
 			setLinkedOrderId(null);
 			setLinkedInvoiceNo(null);
 			setInvoiceLookup("");
+			setReturnType("Normal Return");
+			if (wasClaim) {
+				setPendingClaimsCount((prev) => prev + cart.length);
+			}
 			await fetchReturns(historySearch);
 		} catch (err: unknown) {
 			toast.error(err instanceof Error ? err.message : "Failed to save sale return");
@@ -391,7 +413,7 @@ export function SaleReturnsView() {
 	};
 
 	return (
-		<div className="space-y-6 pb-16">
+		<div className="space-y-6 pb-16 rounded-2xl bg-purple-50/40 dark:bg-purple-950/10 p-3 sm:p-4">
 			{/* Header */}
 			<div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b pb-4">
 				<div>
@@ -402,21 +424,57 @@ export function SaleReturnsView() {
 						</h1>
 					</div>
 					<p className="text-xs text-muted-foreground mt-0.5">
-						Process returned spare parts, add quantities back to branch stock, and credit customer Khata
+						Process returned spare parts, add quantities back to branch stock, or log damaged items to Claim Pool
 					</p>
 				</div>
-				<Button
-					type="button"
-					variant="outline"
-					size="sm"
-					onClick={() => fetchReturns(historySearch)}
-					className="h-8 text-xs gap-1.5 cursor-pointer self-start sm:self-auto"
-				>
-					<RefreshCw className="size-3.5" />
-					Refresh
-				</Button>
+				<div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
+					<div className="flex items-center p-1 bg-muted rounded-xl border">
+						<button
+							type="button"
+							onClick={() => setActiveTab("returns")}
+							className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+								activeTab === "returns"
+									? "bg-background text-foreground shadow-2xs"
+									: "text-muted-foreground hover:text-foreground"
+							}`}
+						>
+							Sale Return &amp; History
+						</button>
+						<button
+							type="button"
+							onClick={() => setActiveTab("claims")}
+							className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
+								activeTab === "claims"
+									? "bg-background text-foreground shadow-2xs"
+									: "text-muted-foreground hover:text-foreground"
+							}`}
+						>
+							<ShieldAlert className="size-3.5 text-amber-600" />
+							Claim Management
+							{pendingClaimsCount > 0 && (
+								<Badge className="bg-amber-500 text-white text-[10px] px-1.5 py-0 h-4">
+									{pendingClaimsCount}
+								</Badge>
+							)}
+						</button>
+					</div>
+					<Button
+						type="button"
+						variant="outline"
+						size="sm"
+						onClick={() => fetchReturns(historySearch)}
+						className="h-8 text-xs gap-1.5 cursor-pointer"
+					>
+						<RefreshCw className="size-3.5" />
+						Refresh
+					</Button>
+				</div>
 			</div>
 
+			{activeTab === "claims" ? (
+				<ClaimManagementPanel onPendingCountChange={setPendingClaimsCount} />
+			) : (
+			<>
 			{/* POS-Style 2-Column Sale Return Workspace: Left Search+Cart (8 cols), Right Customer+Refund+Confirm (4 cols) */}
 			<form onSubmit={handleSubmitReturn} className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
 				{/* LEFT COLUMN: Invoice Lookup + Product Search + Return Cart */}
@@ -577,24 +635,48 @@ export function SaleReturnsView() {
 						</h3>
 						<div className="space-y-2.5">
 							<div className="space-y-1">
+								<label className="text-[11px] font-semibold text-foreground">Return Type *</label>
+								<div className="grid grid-cols-2 gap-1.5 p-1 bg-muted rounded-lg border">
+									<button
+										type="button"
+										onClick={() => setReturnType("Normal Return")}
+										className={`h-8 rounded-md text-[11px] font-bold transition-all cursor-pointer ${
+											returnType === "Normal Return"
+												? "bg-background text-foreground shadow-2xs"
+												: "text-muted-foreground hover:text-foreground"
+										}`}
+									>
+										Normal Return
+									</button>
+									<button
+										type="button"
+										onClick={() => setReturnType("Claim")}
+										className={`h-8 rounded-md text-[11px] font-bold transition-all cursor-pointer ${
+											returnType === "Claim"
+												? "bg-amber-500 text-white shadow-2xs"
+												: "text-muted-foreground hover:text-foreground"
+										}`}
+									>
+										Claim (Damaged)
+									</button>
+								</div>
+								<p className="text-[10px] text-muted-foreground">
+									{returnType === "Claim"
+										? "Logged to Claim Pool for company replacement — sellable stock is NOT increased."
+										: "Restores returned quantities back to branch sellable stock."}
+								</p>
+							</div>
+							<div className="space-y-1">
 								<label className="text-[11px] font-semibold text-foreground">Customer *</label>
-								<select
-									value={customerId}
-									onChange={(e) => {
-										const val = e.target.value;
-										setCustomerId(val);
-										if (val !== "walkin") setRefundMode("Ledger Credit");
+								<CustomerSearchSelect
+									selectedCustomerId={customerId}
+									onSelectCustomer={(customer) => {
+										const nextId = customer.id || "walkin";
+										setCustomerId(nextId);
+										if (nextId !== "walkin") setRefundMode("Ledger Credit");
 										else setRefundMode("Cash Refund");
 									}}
-									className="w-full h-9 px-2.5 rounded-lg border text-xs bg-background font-semibold"
-								>
-									<option value="walkin">Walk-in Customer</option>
-									{customers.map((c) => (
-										<option key={c.id} value={c.id}>
-											{c.name} ({c.city})
-										</option>
-									))}
-								</select>
+								/>
 							</div>
 							<div className="space-y-1">
 								<label className="text-[11px] font-semibold text-foreground">Return to Branch *</label>
@@ -754,7 +836,16 @@ export function SaleReturnsView() {
 								{returns.map((ret) => (
 									<tr key={ret.id} className="hover:bg-muted/20">
 										<td className="py-3 px-4 font-mono font-bold text-primary">
-											{ret.returnNumber}
+											<div>{ret.returnNumber}</div>
+											{ret.returnType === "Claim" ? (
+												<Badge className="mt-0.5 bg-amber-500/15 text-amber-700 border-amber-500/30 text-[9px] px-1.5 py-0">
+													Claim
+												</Badge>
+											) : (
+												<Badge variant="outline" className="mt-0.5 text-[9px] px-1.5 py-0">
+													Normal
+												</Badge>
+											)}
 										</td>
 										<td className="py-3 px-3 text-muted-foreground">
 											{new Date(ret.returnDate).toLocaleDateString("en-GB", {
@@ -812,6 +903,8 @@ export function SaleReturnsView() {
 					</div>
 				)}
 			</div>
+			</>
+			)}
 		</div>
 	);
 }

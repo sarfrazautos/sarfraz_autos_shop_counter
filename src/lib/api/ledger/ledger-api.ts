@@ -83,6 +83,9 @@ export async function addLedgerTransaction(
     collectorName?: string;
     paymentMethod?: string;
     bankAccountId?: string;
+    chequeNumber?: string;
+    chequeBank?: string;
+    chequeDueDate?: string;
     proofUrl?: string;
     transactionDate?: string;
   }

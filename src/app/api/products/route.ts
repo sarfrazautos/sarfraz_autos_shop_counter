@@ -70,6 +70,11 @@ export async function GET(req: NextRequest) {
             WHEN ${products.name} ILIKE ${searchPhrase} OR ${products.sku} ILIKE ${searchPhrase} THEN 2
             ELSE 3
           END`,
+          sql`CASE
+            WHEN ${products.bikeModel} ILIKE '%CD70%' OR ${products.bikeModel} ILIKE '%CD 70%' OR ${products.name} ILIKE '%CD70%' THEN 0
+            WHEN ${products.bikeModel} ILIKE '%CG125%' OR ${products.bikeModel} ILIKE '%CG 125%' OR ${products.name} ILIKE '%CG125%' THEN 1
+            ELSE 2
+          END`,
           desc(soldVolumeExpr),
           products.name,
         ]

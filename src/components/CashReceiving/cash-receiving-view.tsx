@@ -23,10 +23,15 @@ import {
 	RefreshCw,
 	Paperclip,
 	ExternalLink,
+	ArrowDownLeft,
+	ArrowUpRight,
+	FileCheck2,
 } from "lucide-react";
 
 interface ReceiptRow {
 	id: string;
+	direction?: "IN" | "OUT";
+	partyType?: "Customer" | "Vendor";
 	customerId: string;
 	customerName: string;
 	customerPhone: string;
@@ -41,15 +46,30 @@ interface ReceiptRow {
 	transactionDate: string;
 }
 
+interface VendorOption {
+	id: string;
+	name: string;
+	phone?: string;
+	city?: string;
+	currentBalance: number;
+}
+
 export function CashReceivingView() {
 	const queryClient = useQueryClient();
 	const { data: session } = useSession();
 
+	const [direction, setDirection] = useState<"IN" | "OUT">("IN");
+	const [payoutPartyType, setPayoutPartyType] = useState<"Vendor" | "Customer">("Vendor");
+	const [vendorsList, setVendorsList] = useState<VendorOption[]>([]);
+	const [selectedVendorId, setSelectedVendorId] = useState<string>("");
 	const [selectedCustomer, setSelectedCustomer] = useState<CustomerProfile | null>(null);
-	const [paymentMode, setPaymentMode] = useState<"Cash Recovery" | "Bank Transfer">("Cash Recovery");
+	const [paymentMode, setPaymentMode] = useState<"Cash" | "Online / Bank" | "Cheque">("Cash");
 	const [amount, setAmount] = useState<string>("");
 	const [receivingDate, setReceivingDate] = useState<string>("");
 	const [notes, setNotes] = useState<string>("");
+	const [chequeNumber, setChequeNumber] = useState<string>("");
+	const [chequeBank, setChequeBank] = useState<string>("");
+	const [chequeDueDate, setChequeDueDate] = useState<string>("");
 	const [bankAccounts, setBankAccounts] = useState<BankAccountItem[]>([]);
 	const [selectedBankId, setSelectedBankId] = useState<string>("");
 	const [teamStaff, setTeamStaff] = useState<{ id: string; name: string; role: string }[]>([]);
@@ -92,6 +112,24 @@ export function CashReceivingView() {
 				}
 			})
 			.catch(console.error);
+
+		fetch("/api/vendors?limit=200")
+			.then((r) => r.json())
+			.then((vData) => {
+				const list = vData.vendors || vData.data;
+				if (Array.isArray(list)) {
+					setVendorsList(
+						list.map((v: { id: string; name: string; phone?: string; city?: string; currentBalance?: number | string }) => ({
+							id: v.id,
+							name: v.name,
+							phone: v.phone,
+							city: v.city,
+							currentBalance: Number(v.currentBalance || 0),
+						}))
+					);
+				}
+			})
+			.catch(() => {});
 
 		fetch("/api/team")
 			.then((r) => r.json())
@@ -186,40 +224,124 @@ export function CashReceivingView() {
 		e.preventDefault();
 		setNotice(null);
 
-		if (!selectedCustomer?.id || selectedCustomer.id === "walkin") {
-			setNotice({ type: "error", text: "Please select a registered Khata customer." });
-			return;
-		}
 		const amtNum = parseFloat(amount) || 0;
 		if (amtNum <= 0) {
-			setNotice({ type: "error", text: "Please enter a valid receiving amount greater than 0." });
+			setNotice({ type: "error", text: "Please enter a valid amount greater than 0." });
+			return;
+		}
+		if (paymentMode === "Cheque" && !chequeNumber.trim()) {
+			setNotice({ type: "error", text: "Please enter a Cheque Number." });
 			return;
 		}
 
 		const selectedBank = bankAccounts.find((b) => b.id === selectedBankId);
 		const bankTag =
-			paymentMode === "Bank Transfer" && selectedBank
+			paymentMode === "Online / Bank" && selectedBank
 				? ` [${selectedBank.bankName} - ${selectedBank.accountNumber}]`
 				: "";
 		const finalCollector = collectorName.trim() || "Counter Cashier";
+
+		if (direction === "OUT" && payoutPartyType === "Vendor") {
+			const selectedVendor = vendorsList.find((v) => v.id === selectedVendorId);
+			if (!selectedVendor) {
+				setNotice({ type: "error", text: "Please select a Vendor to pay." });
+				return;
+			}
+			setIsSubmitting(true);
+			try {
+				const vRes = await fetch(`/api/vendors/${encodeURIComponent(selectedVendor.id)}/ledger`, {
+					method: "POST",
+					headers: { "Content-Type": "application/json" },
+					body: JSON.stringify({
+						transactionType: "PAYMENT",
+						amount: amtNum,
+						paymentMode,
+						bankAccountId: paymentMode === "Online / Bank" ? selectedBankId || undefined : undefined,
+						chequeNumber: paymentMode === "Cheque" ? chequeNumber.trim() : undefined,
+						chequeBank: paymentMode === "Cheque" ? chequeBank.trim() || undefined : undefined,
+						chequeDueDate: paymentMode === "Cheque" ? chequeDueDate || undefined : undefined,
+						description: notes.trim() ? `${notes.trim()}${bankTag}` : `Vendor payment (${paymentMode})${bankTag}`,
+						proofAttachmentUrl: slipUrl || undefined,
+						transactionDate: receivingDate || undefined,
+					}),
+				});
+				const vJson = await vRes.json();
+				if (!vRes.ok) {
+					throw new Error(vJson.error || "Failed to record vendor payment");
+				}
+				const newBal = Number(vJson.updatedBalance ?? Math.max(0, selectedVendor.currentBalance - amtNum));
+				setVendorsList((prev) =>
+					prev.map((v) => (v.id === selectedVendor.id ? { ...v, currentBalance: newBal } : v))
+				);
+				setAmount("");
+				setNotes("");
+				setSlipUrl("");
+				setChequeNumber("");
+				setChequeBank("");
+				setChequeDueDate("");
+				setNotice({
+					type: "success",
+					text: `Paid Rs. ${amtNum.toLocaleString()} (${paymentMode}) to ${selectedVendor.name}. Remaining Payable: Rs. ${newBal.toLocaleString()}`,
+				});
+				await loadReceipts();
+			} catch (err: unknown) {
+				setNotice({
+					type: "error",
+					text: err instanceof Error ? err.message : "Failed to record vendor payment",
+				});
+			} finally {
+				setIsSubmitting(false);
+			}
+			return;
+		}
+
+		if (!selectedCustomer?.id || selectedCustomer.id === "walkin") {
+			setNotice({ type: "error", text: "Please select a registered Khata customer." });
+			return;
+		}
+
+		const mappedTxType =
+			direction === "IN"
+				? paymentMode === "Cash"
+					? "Cash Recovery"
+					: paymentMode === "Online / Bank"
+					? "Bank Transfer"
+					: "Cheque Receipt"
+				: paymentMode === "Cash"
+				? "Cash Payout"
+				: paymentMode === "Online / Bank"
+				? "Online Payout"
+				: "Cheque Payout";
+
 		const desc = notes.trim()
 			? `${notes.trim()}${bankTag}`
-			: `Payment collected by ${finalCollector}${bankTag}`;
+			: `${direction === "IN" ? "Payment collected" : "Payout issued"} by ${finalCollector}${bankTag}`;
 
 		setIsSubmitting(true);
 		try {
 			const res = await addLedgerTransaction(selectedCustomer.id, {
 				amount: amtNum,
-				transactionType: paymentMode,
+				transactionType: mappedTxType,
+				paymentMethod: paymentMode,
 				description: desc,
 				collectorName: finalCollector,
-				bankAccountId: paymentMode === "Bank Transfer" ? selectedBankId || undefined : undefined,
+				bankAccountId: paymentMode === "Online / Bank" ? selectedBankId || undefined : undefined,
+				chequeNumber: paymentMode === "Cheque" ? chequeNumber.trim() : undefined,
+				chequeBank: paymentMode === "Cheque" ? chequeBank.trim() || undefined : undefined,
+				chequeDueDate: paymentMode === "Cheque" ? chequeDueDate || undefined : undefined,
 				proofUrl: slipUrl || undefined,
 				transactionDate: receivingDate || undefined,
 			});
 
-			const newBal = Number((res as any)?.data?.newBalance ?? Math.max(0, (selectedCustomer.currentBalance || 0) - amtNum));
-			const voucherNo = (res as any)?.data?.voucherNumber || `VCH-${Date.now().toString().slice(-6)}`;
+			const newBal = Number(
+				(res as { data?: { newBalance?: number } })?.data?.newBalance ??
+					(direction === "IN"
+						? Math.max(0, (selectedCustomer.currentBalance || 0) - amtNum)
+						: (selectedCustomer.currentBalance || 0) + amtNum)
+			);
+			const voucherNo =
+				(res as { data?: { voucherNumber?: string } })?.data?.voucherNumber ||
+				`VCH-${Date.now().toString().slice(-6)}`;
 
 			queryClient.invalidateQueries({ queryKey: queryKeys.ledger.all });
 			queryClient.invalidateQueries({ queryKey: queryKeys.customers.all });
@@ -228,10 +350,15 @@ export function CashReceivingView() {
 			setAmount("");
 			setNotes("");
 			setSlipUrl("");
+			setChequeNumber("");
+			setChequeBank("");
+			setChequeDueDate("");
 
 			setNotice({
 				type: "success",
-				text: `Received Rs. ${amtNum.toLocaleString()} (${paymentMode}) from ${selectedCustomer.name}. Remaining Bal: Rs. ${newBal.toLocaleString()}`,
+				text: `${direction === "IN" ? "Received" : "Paid"} Rs. ${amtNum.toLocaleString()} (${paymentMode}) ${
+					direction === "IN" ? "from" : "to"
+				} ${selectedCustomer.name}. Remaining Bal: Rs. ${newBal.toLocaleString()}`,
 			});
 
 			await loadReceipts();
@@ -241,7 +368,7 @@ export function CashReceivingView() {
 				voucherNumber: voucherNo,
 				customerName: selectedCustomer.name,
 				customerPhone: selectedCustomer.phone,
-				transactionType: paymentMode,
+				transactionType: mappedTxType,
 				amount: amtNum,
 				runningBalance: newBal,
 				collectorName: finalCollector,
@@ -255,9 +382,16 @@ export function CashReceivingView() {
 		}
 	};
 
-	const currentBal = Number(selectedCustomer?.currentBalance || 0);
+	const selectedVendor = vendorsList.find((v) => v.id === selectedVendorId);
+	const currentBal =
+		direction === "OUT" && payoutPartyType === "Vendor"
+			? Number(selectedVendor?.currentBalance || 0)
+			: Number(selectedCustomer?.currentBalance || 0);
 	const amtPreview = parseFloat(amount) || 0;
-	const remainingPreview = currentBal - amtPreview;
+	const remainingPreview =
+		direction === "OUT" && payoutPartyType === "Customer"
+			? currentBal + amtPreview
+			: currentBal - amtPreview;
 
 	return (
 		<div className="space-y-6 pb-16">
@@ -267,11 +401,11 @@ export function CashReceivingView() {
 					<div className="flex items-center gap-2">
 						<Receipt className="size-6 text-primary" />
 						<h1 className="font-heading font-bold text-xl text-foreground">
-							Cash &amp; Online Receiving
+							Cash, Online &amp; Cheque Management
 						</h1>
 					</div>
 					<p className="text-xs text-muted-foreground mt-0.5">
-						Record customer Cash or Bank receipts, update Khata &amp; Day-End Cash Register, and print Receipt Slips
+						Receive customer payments or issue Cash, Online Bank, and Cheque payouts to Vendors &amp; Customers
 					</p>
 				</div>
 
@@ -310,63 +444,161 @@ export function CashReceivingView() {
 					onSubmit={handleSubmit}
 					className="lg:col-span-5 rounded-2xl border bg-card p-5 shadow-xs space-y-4"
 				>
-					<h2 className="font-heading font-semibold text-sm text-foreground border-b pb-2.5">
-						New Payment Receipt Entry
-					</h2>
-
-					<div className="space-y-1.5">
-						<label className="text-xs font-semibold text-foreground">
-							Select Customer / Party *
-						</label>
-						<CustomerSearchSelect
-							selectedCustomerId={selectedCustomer?.id}
-							onSelectCustomer={(cust) => setSelectedCustomer(cust)}
-						/>
-						{selectedCustomer && selectedCustomer.id !== "walkin" && (
-							<div className="flex items-center justify-between text-xs px-3 py-2 rounded-lg bg-muted/40 border mt-1.5">
-								<span className="text-muted-foreground">Current Khata Balance:</span>
-								<span className="font-mono font-bold text-rose-600">
-									Rs. {currentBal.toLocaleString()}
-								</span>
-							</div>
-						)}
-					</div>
-
-					{/* Payment Mode */}
-					<div className="space-y-1.5">
-						<label className="text-xs font-semibold text-foreground">Payment Mode *</label>
-						<div className="grid grid-cols-2 gap-2">
+					<div className="flex items-center justify-between border-b pb-2.5">
+						<h2 className="font-heading font-semibold text-sm text-foreground">
+							{direction === "IN" ? "New Payment Receipt (Inflow)" : "New Payout Entry (Outflow)"}
+						</h2>
+						<div className="grid grid-cols-2 gap-1 p-0.5 bg-muted rounded-lg border">
 							<button
 								type="button"
-								onClick={() => setPaymentMode("Cash Recovery")}
-								className={`py-2 px-3 rounded-lg text-xs font-semibold border flex items-center justify-center gap-1.5 cursor-pointer transition-colors ${
-									paymentMode === "Cash Recovery"
-										? "bg-emerald-500/15 border-emerald-500 text-emerald-700 dark:text-emerald-300"
-										: "bg-background text-muted-foreground hover:text-foreground"
+								onClick={() => setDirection("IN")}
+								className={`px-2.5 py-1 rounded-md text-[11px] font-bold flex items-center gap-1 cursor-pointer transition-all ${
+									direction === "IN"
+										? "bg-emerald-600 text-white shadow-2xs"
+										: "text-muted-foreground hover:text-foreground"
 								}`}
 							>
-								<Banknote className="size-4" />
-								Cash Receiving
+								<ArrowDownLeft className="size-3" />
+								Receive
 							</button>
 							<button
 								type="button"
-								onClick={() => setPaymentMode("Bank Transfer")}
-								className={`py-2 px-3 rounded-lg text-xs font-semibold border flex items-center justify-center gap-1.5 cursor-pointer transition-colors ${
-									paymentMode === "Bank Transfer"
-										? "bg-blue-500/15 border-blue-500 text-blue-700 dark:text-blue-300"
-										: "bg-background text-muted-foreground hover:text-foreground"
+								onClick={() => setDirection("OUT")}
+								className={`px-2.5 py-1 rounded-md text-[11px] font-bold flex items-center gap-1 cursor-pointer transition-all ${
+									direction === "OUT"
+										? "bg-rose-600 text-white shadow-2xs"
+										: "text-muted-foreground hover:text-foreground"
 								}`}
 							>
-								<Landmark className="size-4" />
-								Online / Bank
+								<ArrowUpRight className="size-3" />
+								Pay / Out
 							</button>
 						</div>
 					</div>
 
-					{/* Bank Account selector for Bank Transfer */}
-					{paymentMode === "Bank Transfer" && (
+					{direction === "OUT" && (
 						<div className="space-y-1.5">
-							<label className="text-xs font-semibold text-foreground">Receiving Bank Account</label>
+							<label className="text-xs font-semibold text-foreground">Pay To *</label>
+							<div className="grid grid-cols-2 gap-2">
+								<button
+									type="button"
+									onClick={() => setPayoutPartyType("Vendor")}
+									className={`py-1.5 px-3 rounded-lg text-xs font-semibold border cursor-pointer ${
+										payoutPartyType === "Vendor"
+											? "bg-primary/10 border-primary text-primary"
+											: "bg-background text-muted-foreground"
+									}`}
+								>
+									Supplier / Vendor
+								</button>
+								<button
+									type="button"
+									onClick={() => setPayoutPartyType("Customer")}
+									className={`py-1.5 px-3 rounded-lg text-xs font-semibold border cursor-pointer ${
+										payoutPartyType === "Customer"
+											? "bg-primary/10 border-primary text-primary"
+											: "bg-background text-muted-foreground"
+									}`}
+								>
+									Customer Refund
+								</button>
+							</div>
+						</div>
+					)}
+
+					{direction === "OUT" && payoutPartyType === "Vendor" ? (
+						<div className="space-y-1.5">
+							<label className="text-xs font-semibold text-foreground">Select Vendor *</label>
+							<select
+								value={selectedVendorId}
+								onChange={(e) => setSelectedVendorId(e.target.value)}
+								className="w-full h-9 px-2.5 rounded-lg border text-xs bg-background font-semibold"
+							>
+								<option value="">-- Choose Vendor --</option>
+								{vendorsList.map((v) => (
+									<option key={v.id} value={v.id}>
+										{v.name} {v.city ? `(${v.city})` : ""} — Bal: Rs. {v.currentBalance.toLocaleString()}
+									</option>
+								))}
+							</select>
+							{selectedVendor && (
+								<div className="flex items-center justify-between text-xs px-3 py-2 rounded-lg bg-muted/40 border mt-1.5">
+									<span className="text-muted-foreground">Current Vendor Payable:</span>
+									<span className="font-mono font-bold text-rose-600">
+										Rs. {currentBal.toLocaleString()}
+									</span>
+								</div>
+							)}
+						</div>
+					) : (
+						<div className="space-y-1.5">
+							<label className="text-xs font-semibold text-foreground">
+								Select Customer / Party *
+							</label>
+							<CustomerSearchSelect
+								selectedCustomerId={selectedCustomer?.id}
+								onSelectCustomer={(cust) => setSelectedCustomer(cust)}
+							/>
+							{selectedCustomer && selectedCustomer.id !== "walkin" && (
+								<div className="flex items-center justify-between text-xs px-3 py-2 rounded-lg bg-muted/40 border mt-1.5">
+									<span className="text-muted-foreground">Current Khata Balance:</span>
+									<span className="font-mono font-bold text-rose-600">
+										Rs. {currentBal.toLocaleString()}
+									</span>
+								</div>
+							)}
+						</div>
+					)}
+
+					{/* Payment Mode */}
+					<div className="space-y-1.5">
+						<label className="text-xs font-semibold text-foreground">Payment Mode *</label>
+						<div className="grid grid-cols-3 gap-2">
+							<button
+								type="button"
+								onClick={() => setPaymentMode("Cash")}
+								className={`py-2 px-2 rounded-lg text-xs font-semibold border flex items-center justify-center gap-1 cursor-pointer transition-colors ${
+									paymentMode === "Cash"
+										? "bg-emerald-500/15 border-emerald-500 text-emerald-700 dark:text-emerald-300"
+										: "bg-background text-muted-foreground hover:text-foreground"
+								}`}
+							>
+								<Banknote className="size-3.5" />
+								Cash
+							</button>
+							<button
+								type="button"
+								onClick={() => setPaymentMode("Online / Bank")}
+								className={`py-2 px-2 rounded-lg text-xs font-semibold border flex items-center justify-center gap-1 cursor-pointer transition-colors ${
+									paymentMode === "Online / Bank"
+										? "bg-blue-500/15 border-blue-500 text-blue-700 dark:text-blue-300"
+										: "bg-background text-muted-foreground hover:text-foreground"
+								}`}
+							>
+								<Landmark className="size-3.5" />
+								Online
+							</button>
+							<button
+								type="button"
+								onClick={() => setPaymentMode("Cheque")}
+								className={`py-2 px-2 rounded-lg text-xs font-semibold border flex items-center justify-center gap-1 cursor-pointer transition-colors ${
+									paymentMode === "Cheque"
+										? "bg-amber-500/15 border-amber-500 text-amber-700 dark:text-amber-300"
+										: "bg-background text-muted-foreground hover:text-foreground"
+								}`}
+							>
+								<FileCheck2 className="size-3.5" />
+								Cheque
+							</button>
+						</div>
+					</div>
+
+					{/* Bank Account selector for Online / Bank */}
+					{paymentMode === "Online / Bank" && (
+						<div className="space-y-1.5">
+							<label className="text-xs font-semibold text-foreground">
+								{direction === "IN" ? "Receiving Bank Account" : "Paying From Bank Account (Deducts Balance)"}
+							</label>
 							<select
 								value={selectedBankId}
 								onChange={(e) => setSelectedBankId(e.target.value)}
@@ -378,6 +610,40 @@ export function CashReceivingView() {
 									</option>
 								))}
 							</select>
+						</div>
+					)}
+
+					{/* Cheque Details */}
+					{paymentMode === "Cheque" && (
+						<div className="rounded-xl border bg-amber-500/5 border-amber-500/30 p-3 grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+							<div className="space-y-1">
+								<label className="text-[11px] font-semibold text-foreground">Cheque # *</label>
+								<Input
+									placeholder="e.g. 482910"
+									value={chequeNumber}
+									onChange={(e) => setChequeNumber(e.target.value)}
+									className="h-8 text-xs font-mono"
+									required
+								/>
+							</div>
+							<div className="space-y-1">
+								<label className="text-[11px] font-semibold text-foreground">Cheque Bank</label>
+								<Input
+									placeholder="e.g. Meezan / HBL"
+									value={chequeBank}
+									onChange={(e) => setChequeBank(e.target.value)}
+									className="h-8 text-xs"
+								/>
+							</div>
+							<div className="space-y-1">
+								<label className="text-[11px] font-semibold text-foreground">Due / Clearing Date</label>
+								<Input
+									type="date"
+									value={chequeDueDate}
+									onChange={(e) => setChequeDueDate(e.target.value)}
+									className="h-8 text-xs font-mono"
+								/>
+							</div>
 						</div>
 					)}
 
@@ -553,23 +819,41 @@ export function CashReceivingView() {
 												{r.voucherNumber}
 											</td>
 											<td className="py-2.5 px-3">
-												<div className="font-semibold text-foreground">{r.customerName}</div>
+												<div className="font-semibold text-foreground flex items-center gap-1.5">
+													<span>{r.customerName}</span>
+													{r.partyType === "Vendor" && (
+														<Badge variant="outline" className="text-[9px] px-1 py-0">
+															Vendor
+														</Badge>
+													)}
+												</div>
 												<div className="text-[10px] text-muted-foreground">By {r.collectorName}</div>
 											</td>
 											<td className="py-2.5 px-3">
 												<Badge
 													variant="outline"
 													className={
-														r.transactionType === "Cash Recovery"
+														r.direction === "OUT"
+															? "text-[10px] bg-rose-500/10 text-rose-700 border-rose-500/30"
+															: r.transactionType === "Cash Recovery"
 															? "text-[10px] bg-emerald-500/10 text-emerald-700 border-emerald-500/30"
+															: r.transactionType === "Cheque Receipt"
+															? "text-[10px] bg-amber-500/10 text-amber-700 border-amber-500/30"
 															: "text-[10px] bg-blue-500/10 text-blue-700 border-blue-500/30"
 													}
 												>
-													{r.transactionType === "Cash Recovery" ? "Cash" : "Online"}
+													{r.direction === "OUT" ? "OUT • " : ""}
+													{r.transactionType}
 												</Badge>
 											</td>
-											<td className="py-2.5 px-3 text-right font-mono font-bold text-emerald-700 dark:text-emerald-400">
-												Rs. {r.amount.toLocaleString()}
+											<td
+												className={`py-2.5 px-3 text-right font-mono font-bold ${
+													r.direction === "OUT"
+														? "text-rose-700 dark:text-rose-400"
+														: "text-emerald-700 dark:text-emerald-400"
+												}`}
+											>
+												{r.direction === "OUT" ? "- " : "+ "}Rs. {r.amount.toLocaleString()}
 											</td>
 											<td className="py-2.5 px-3 text-right">
 												<Button

@@ -1,11 +1,12 @@
 import crypto from 'node:crypto';
 import { requireAdmin } from '@/lib/session';
 import { NextRequest, NextResponse } from 'next/server';
-import { db } from '@/db';
+import { db, getTxDb } from '@/db';
 import { vendors, vendorLedgerTransactions } from '@/schema';
 import { eq, desc, sql } from 'drizzle-orm';
 import { parseBackDateInput } from '@/lib/date-utils';
 import { vendorLedgerPostSchema } from '@/lib/purchases/purchase-validation';
+import { recordBankTransaction } from '@/lib/bank-ledger';
 
 const vendorLedgerIdempotencyCache = new Map<string, { payload: any; expiresAt: number }>();
 
@@ -103,6 +104,10 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
       amount,
       transactionType,
       paymentMode,
+      bankAccountId,
+      chequeNumber,
+      chequeBank,
+      chequeDueDate,
       referenceNumber,
       description,
       proofAttachmentUrl,
@@ -133,39 +138,68 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     const delta = isReduction ? -cleanAmount : cleanAmount;
     const txId = `VTX-${crypto.randomUUID().slice(0, 12)}`;
     const effectiveTxDate = parseBackDateInput(transactionDate);
+    const chequeParts = [
+      chequeNumber?.trim() ? `Cheque #${chequeNumber.trim()}` : '',
+      chequeBank?.trim() ? `Bank: ${chequeBank.trim()}` : '',
+      chequeDueDate?.trim() ? `Due: ${chequeDueDate.trim()}` : '',
+    ].filter(Boolean);
+    const chequeTag = chequeParts.length > 0 ? ` [${chequeParts.join(' | ')}]` : '';
     const defaultDesc = isReduction
       ? `Payment made to vendor via ${paymentMode}`
       : `Debit adjustment (${transactionType})`;
-    const finalDescription = `${description?.trim() || defaultDesc} [by ${authCheck.user.email}]`;
+    const finalDescription = `${description?.trim() || defaultDesc}${chequeTag} [by ${authCheck.user.email}]`;
+    const finalRefNumber = referenceNumber?.trim() || chequeNumber?.trim() || null;
 
-    // Atomic batch: update vendor balance first, then insert ledger row reading post-update balance
-    const batchResults = await db.batch([
-      db
+    const txResult = await getTxDb().transaction(async (tx) => {
+      await tx.execute(sql`SELECT id FROM vendors WHERE id = ${id} FOR UPDATE`);
+
+      const updatedVendorRows = await tx
         .update(vendors)
         .set({
           currentBalance: sql`${vendors.currentBalance} + ${delta.toFixed(2)}::numeric`,
         })
         .where(eq(vendors.id, id))
-        .returning({ currentBalance: vendors.currentBalance }),
-      db
+        .returning({ currentBalance: vendors.currentBalance });
+
+      const postBalance = parseFloat(updatedVendorRows[0]?.currentBalance || String(currentBal + delta));
+
+      const insertedRows = await tx
         .insert(vendorLedgerTransactions)
         .values({
           id: txId,
           vendorId: id,
           transactionType,
           amount: cleanAmount.toFixed(2),
-          balanceAfter: sql`(SELECT current_balance FROM vendors WHERE id = ${id})`,
+          balanceAfter: postBalance.toFixed(2),
           paymentMode,
-          referenceNumber: referenceNumber?.trim() || null,
+          referenceNumber: finalRefNumber,
           proofAttachmentUrl: proofAttachmentUrl || null,
           description: finalDescription,
           transactionDate: effectiveTxDate,
         })
-        .returning(),
-    ]);
+        .returning();
 
-    const updatedBal = parseFloat(batchResults[0]?.[0]?.currentBalance || String(currentBal + delta));
-    const insertedTx = batchResults[1]?.[0];
+      if (transactionType === 'PAYMENT' && bankAccountId && cleanAmount > 0) {
+        await recordBankTransaction(tx, {
+          bankAccountId,
+          sourceType: 'Vendor Payout',
+          referenceId: txId,
+          voucherNumber: finalRefNumber || txId,
+          partyName: vendor.name,
+          description: description?.trim()
+            ? `Vendor Payout (${vendor.name}): ${description.trim()}`
+            : `Vendor Payment — ${vendor.name}`,
+          inflowAmount: 0,
+          outflowAmount: cleanAmount,
+          createdByUserId: authCheck.user.email,
+          transactionDate: effectiveTxDate,
+        });
+      }
+
+      return { updatedBal: postBalance, insertedTx: insertedRows[0] };
+    });
+
+    const { updatedBal, insertedTx } = txResult;
 
     const responsePayload = {
       transaction: {

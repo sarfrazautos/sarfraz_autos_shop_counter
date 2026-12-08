@@ -18,6 +18,7 @@ import {
 import { sql, and, eq, ilike, desc, inArray } from 'drizzle-orm';
 import { parseBackDateInput } from '@/lib/date-utils';
 import { createOrderSchema } from '@/lib/orders/order-validation';
+import { recordBankTransaction } from '@/lib/bank-ledger';
 
 const orderIdempotencyCache = new Map<string, { payload: Record<string, unknown>; expiresAt: number }>();
 
@@ -546,6 +547,21 @@ export async function POST(req: NextRequest) {
       });
 
       await tx.insert(orderItems).values(itemRecords);
+
+      if (cleanOnline > 0 && bankAccountId) {
+        await recordBankTransaction(tx, {
+          bankAccountId,
+          sourceType: 'POS Sale',
+          referenceId: orderId,
+          voucherNumber: invoiceNumber,
+          partyName: customerName,
+          description: `Counter POS Online Payment — Inv #${invoiceNumber}`,
+          inflowAmount: cleanOnline,
+          outflowAmount: 0,
+          createdByUserId,
+          transactionDate: effectiveOrderDate,
+        });
+      }
 
       if (computedNetBalanceAdded > 0 && existingCust) {
         const updatedCust = await tx

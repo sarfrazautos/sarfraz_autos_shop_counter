@@ -17,7 +17,10 @@ import {
 	CreditCard,
 	ShieldCheck,
 	RotateCw,
+	BookOpen,
+	Wallet,
 } from "lucide-react";
+import { BankLedgerModal } from "./bank-ledger-modal";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -69,6 +72,7 @@ export function BankAccountsView() {
 	// Delete Confirmation state
 	const [deleteTarget, setDeleteTarget] = useState<BankAccountItem | null>(null);
 	const [isDeleting, setIsDeleting] = useState(false);
+	const [ledgerTarget, setLedgerTarget] = useState<BankAccountItem | null>(null);
 
 	// Form values
 	const [formData, setFormData] = useState({
@@ -284,13 +288,16 @@ export function BankAccountsView() {
 
 				<div className="rounded-xl border bg-card p-4 shadow-2xs flex items-center justify-between">
 					<div>
-						<span className="text-xs font-medium text-muted-foreground block">Digital Wallets & QR</span>
-						<span className="text-sm font-bold text-foreground mt-1 block">
-							JazzCash / EasyPaisa
+						<span className="text-xs font-medium text-muted-foreground block">Total Bank Balance</span>
+						<span className="text-2xl font-black font-mono text-emerald-600 mt-0.5 block">
+							Rs.{" "}
+							{accounts
+								.reduce((sum, a) => sum + Number(a.currentBalance || 0), 0)
+								.toLocaleString()}
 						</span>
 					</div>
 					<div className="size-10 rounded-lg bg-amber-500/10 border border-amber-500/30 flex items-center justify-center text-amber-600">
-						<Smartphone className="size-5" />
+						<Wallet className="size-5" />
 					</div>
 				</div>
 			</div>
@@ -399,6 +406,16 @@ export function BankAccountsView() {
 										</button>
 									</div>
 
+									{/* Live Balance Strip */}
+									<div className="rounded-xl bg-emerald-500/10 border border-emerald-500/30 px-3 py-2 flex items-center justify-between">
+										<span className="text-[10px] uppercase font-bold text-emerald-700 dark:text-emerald-300 tracking-wider">
+											Live Balance
+										</span>
+										<span className="font-mono text-sm font-black text-emerald-700 dark:text-emerald-300">
+											Rs. {Number(acc.currentBalance || 0).toLocaleString()}
+										</span>
+									</div>
+
 									{/* Account Details Box */}
 									<div className="rounded-xl bg-muted/40 p-3 border space-y-2">
 										<div>
@@ -454,9 +471,16 @@ export function BankAccountsView() {
 
 								{/* Card Footer Actions */}
 								<div className="flex items-center justify-between pt-3 mt-3 border-t border-border/40">
-									<span className="text-[10px] font-mono text-muted-foreground">
-										ID: {acc.id}
-									</span>
+									<Button
+										type="button"
+										variant="outline"
+										size="xs"
+										onClick={() => setLedgerTarget(acc)}
+										className="h-7 px-2.5 text-[11px] font-semibold gap-1 text-primary border-primary/30 hover:bg-primary/10 cursor-pointer"
+									>
+										<BookOpen className="size-3" />
+										View Bank Ledger
+									</Button>
 									<div className="flex items-center gap-1">
 										<Button
 											variant="ghost"
@@ -687,6 +711,12 @@ export function BankAccountsView() {
 					</DialogFooter>
 				</DialogContent>
 			</Dialog>
+			{/* BANK LEDGER MODAL */}
+			<BankLedgerModal
+				account={ledgerTarget}
+				onClose={() => setLedgerTarget(null)}
+				onBalanceUpdated={loadAccounts}
+			/>
 		</div>
 	);
 }

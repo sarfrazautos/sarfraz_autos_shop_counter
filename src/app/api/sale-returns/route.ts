@@ -6,6 +6,7 @@ import { db, getTxDb } from '@/db';
 import {
 	saleReturns,
 	saleReturnItems,
+	claimItems,
 	orders,
 	products,
 	productBranchStock,
@@ -22,6 +23,7 @@ const createSaleReturnSchema = z.object({
 	invoiceNumber: z.string().trim().max(50).nullable().optional(),
 	customerId: z.string().trim().min(1).max(50).default('walkin'),
 	branchId: z.string().trim().min(1).max(50).default('main'),
+	returnType: z.enum(['Normal Return', 'Claim']).default('Normal Return'),
 	refundMode: z.enum(['Ledger Credit', 'Cash Refund', 'Bank Refund']).default('Ledger Credit'),
 	returnDate: z.string().trim().max(30).nullable().optional(),
 	reason: z.string().trim().max(500).nullable().optional(),
@@ -81,6 +83,7 @@ export async function GET(req: NextRequest) {
 			customerName: r.customerName,
 			branchId: r.branchId,
 			branchName: r.branch?.shortName || r.branch?.name || r.branchId,
+			returnType: r.returnType || 'Normal Return',
 			refundMode: r.refundMode,
 			totalItems: r.totalItems,
 			totalQuantity: r.totalQuantity,
@@ -124,8 +127,17 @@ export async function POST(req: NextRequest) {
 			);
 		}
 
-		const { orderId, invoiceNumber, customerId, branchId: requestedBranchId, refundMode, returnDate, reason, items } =
-			parsed.data;
+		const {
+			orderId,
+			invoiceNumber,
+			customerId,
+			branchId: requestedBranchId,
+			returnType,
+			refundMode,
+			returnDate,
+			reason,
+			items,
+		} = parsed.data;
 
 		const branchId =
 			authCheck.user.userType === 'staff' ? authCheck.user.branchId : requestedBranchId;
@@ -218,6 +230,7 @@ export async function POST(req: NextRequest) {
 				customerId: customerRecord ? customerRecord.id : 'walkin',
 				customerName,
 				branchId,
+				returnType,
 				refundMode,
 				totalItems: returnItemRows.length,
 				totalQuantity,
@@ -230,39 +243,65 @@ export async function POST(req: NextRequest) {
 
 			await tx.insert(saleReturnItems).values(returnItemRows);
 
-			// Add returned goods back to branch stock & totalStock
-			for (const [prodId, qty] of stockAddByProd.entries()) {
-				const existingBs = await tx.query.productBranchStock.findFirst({
-					where: and(
-						eq(productBranchStock.productId, prodId),
-						eq(productBranchStock.branchId, branchId)
-					),
-				});
-				if (existingBs) {
+			if (returnType === 'Claim') {
+				await tx.insert(claimItems).values(
+					returnItemRows.map((row, idx) => ({
+						id: `CLM-${returnId}-${idx + 1}`,
+						returnId,
+						returnNumber,
+						productId: row.productId,
+						productName: row.productName,
+						sku: row.sku,
+						bikeModel: row.bikeModel,
+						customerId: customerRecord ? customerRecord.id : 'walkin',
+						customerName,
+						branchId,
+						quantity: row.quantity,
+						unitRate: row.unitRate,
+						lineTotal: row.lineTotal,
+						reason: reason?.trim() || null,
+						status: 'Pending',
+						sentAt: null,
+						companyNote: null,
+						claimDate: effectiveReturnDate,
+						createdAt: new Date(),
+					}))
+				);
+			} else {
+				// Add returned goods back to branch stock & totalStock
+				for (const [prodId, qty] of stockAddByProd.entries()) {
+					const existingBs = await tx.query.productBranchStock.findFirst({
+						where: and(
+							eq(productBranchStock.productId, prodId),
+							eq(productBranchStock.branchId, branchId)
+						),
+					});
+					if (existingBs) {
+						await tx
+							.update(productBranchStock)
+							.set({
+								stockQuantity: sql`${productBranchStock.stockQuantity} + ${qty}`,
+								updatedAt: new Date(),
+							})
+							.where(eq(productBranchStock.id, existingBs.id));
+					} else {
+						await tx.insert(productBranchStock).values({
+							id: `PBS-${crypto.randomUUID().slice(0, 12)}`,
+							productId: prodId,
+							branchId,
+							stockQuantity: qty,
+							updatedAt: new Date(),
+						});
+					}
+
 					await tx
-						.update(productBranchStock)
+						.update(products)
 						.set({
-							stockQuantity: sql`${productBranchStock.stockQuantity} + ${qty}`,
+							totalStock: sql`${products.totalStock} + ${qty}`,
 							updatedAt: new Date(),
 						})
-						.where(eq(productBranchStock.id, existingBs.id));
-				} else {
-					await tx.insert(productBranchStock).values({
-						id: `PBS-${crypto.randomUUID().slice(0, 12)}`,
-						productId: prodId,
-						branchId,
-						stockQuantity: qty,
-						updatedAt: new Date(),
-					});
+						.where(eq(products.id, prodId));
 				}
-
-				await tx
-					.update(products)
-					.set({
-						totalStock: sql`${products.totalStock} + ${qty}`,
-						updatedAt: new Date(),
-					})
-					.where(eq(products.id, prodId));
 			}
 
 			// Credit Customer Khata Ledger if Ledger Credit
@@ -299,8 +338,14 @@ export async function POST(req: NextRequest) {
 
 			await tx.insert(notifications).values({
 				id: `NOTIF-${crypto.randomUUID().slice(0, 12)}`,
-				title: `Sale Return #${returnNumber}`,
-				description: `${totalQuantity} pcs returned by ${customerName} (Rs. ${totalAmount.toLocaleString()})`,
+				title:
+					returnType === 'Claim'
+						? `Claim Return #${returnNumber}`
+						: `Sale Return #${returnNumber}`,
+				description:
+					returnType === 'Claim'
+						? `${totalQuantity} pcs logged to Claim Pool by ${customerName} (Rs. ${totalAmount.toLocaleString()})`
+						: `${totalQuantity} pcs returned by ${customerName} (Rs. ${totalAmount.toLocaleString()})`,
 				notificationType: 'orders',
 				branchId,
 				isRead: false,
@@ -316,10 +361,14 @@ export async function POST(req: NextRequest) {
 			data: {
 				id: returnId,
 				returnNumber,
+				returnType,
 				totalAmount,
 				totalQuantity,
 			},
-			message: `Sale Return #${returnNumber} recorded! ${totalQuantity} pieces added back to ${branchRecord.shortName} stock.`,
+			message:
+				returnType === 'Claim'
+					? `Claim #${returnNumber} recorded! ${totalQuantity} damaged pieces added to Claim Pool (sellable stock unchanged).`
+					: `Sale Return #${returnNumber} recorded! ${totalQuantity} pieces added back to ${branchRecord.shortName} stock.`,
 		});
 	} catch (error) {
 		console.error('POST /api/sale-returns error:', error);

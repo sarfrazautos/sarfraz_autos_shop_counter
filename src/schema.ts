@@ -389,12 +389,40 @@ export const bankAccounts = pgTable(
     branchName: varchar('branch_name', { length: 150 }), // 'Saddar Branch Karachi'
     iban: varchar('iban', { length: 100 }), // 'PK36MEZN...'
     isActive: boolean('is_active').default(true).notNull(),
+    currentBalance: numeric('current_balance', { precision: 12, scale: 2 }).default('0.00').notNull(),
     notes: text('notes'),
     createdAt: timestamp('created_at').defaultNow().notNull(),
     updatedAt: timestamp('updated_at').defaultNow().notNull(),
   },
   (table) => [
     index('bank_accounts_active_idx').on(table.isActive),
+  ]
+);
+
+// 12b. BANK TRANSACTIONS (PER-BANK LEDGER: INFLOWS & OUTFLOWS)
+export const bankTransactions = pgTable(
+  'bank_transactions',
+  {
+    id: varchar('id', { length: 100 }).primaryKey(),
+    bankAccountId: varchar('bank_account_id', { length: 50 })
+      .notNull()
+      .references(() => bankAccounts.id, { onDelete: 'cascade' }),
+    sourceType: varchar('source_type', { length: 40 }).notNull(), // 'POS Sale' | 'Cash Receiving' | 'Vendor Payout' | 'Customer Refund' | 'Manual Adjustment'
+    referenceId: varchar('reference_id', { length: 100 }),
+    voucherNumber: varchar('voucher_number', { length: 60 }),
+    partyName: varchar('party_name', { length: 255 }),
+    description: text('description').notNull(),
+    inflowAmount: numeric('inflow_amount', { precision: 12, scale: 2 }).default('0.00').notNull(),
+    outflowAmount: numeric('outflow_amount', { precision: 12, scale: 2 }).default('0.00').notNull(),
+    runningBalance: numeric('running_balance', { precision: 12, scale: 2 }).default('0.00').notNull(),
+    createdByUserId: varchar('created_by_user_id', { length: 120 }).default('Admin').notNull(),
+    transactionDate: timestamp('transaction_date').defaultNow().notNull(),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+  },
+  (table) => [
+    index('bank_tx_account_idx').on(table.bankAccountId),
+    index('bank_tx_date_idx').on(table.transactionDate),
+    index('bank_tx_ref_idx').on(table.referenceId),
   ]
 );
 
@@ -445,6 +473,14 @@ export const ordersRelations = relations(orders, ({ one, many }) => ({
 
 export const bankAccountsRelations = relations(bankAccounts, ({ many }) => ({
   orders: many(orders),
+  transactions: many(bankTransactions),
+}));
+
+export const bankTransactionsRelations = relations(bankTransactions, ({ one }) => ({
+  bankAccount: one(bankAccounts, {
+    fields: [bankTransactions.bankAccountId],
+    references: [bankAccounts.id],
+  }),
 }));
 
 export const orderItemsRelations = relations(orderItems, ({ one }) => ({
@@ -886,6 +922,7 @@ export const saleReturns = pgTable(
     branchId: varchar('branch_id', { length: 50 })
       .notNull()
       .references(() => branches.id),
+    returnType: varchar('return_type', { length: 20 }).default('Normal Return').notNull(),
     refundMode: varchar('refund_mode', { length: 40 }).default('Ledger Credit').notNull(),
     totalItems: integer('total_items').default(0).notNull(),
     totalQuantity: integer('total_quantity').default(0).notNull(),
@@ -932,6 +969,7 @@ export const saleReturnsRelations = relations(saleReturns, ({ one, many }) => ({
     references: [orders.id],
   }),
   items: many(saleReturnItems),
+  claims: many(claimItems),
 }));
 
 export const saleReturnItemsRelations = relations(saleReturnItems, ({ one }) => ({
@@ -942,6 +980,59 @@ export const saleReturnItemsRelations = relations(saleReturnItems, ({ one }) => 
   product: one(products, {
     fields: [saleReturnItems.productId],
     references: [products.id],
+  }),
+}));
+
+// 17b. CLAIM ITEMS (Defective / Warranty Returns held separately from sellable stock)
+export const claimItems = pgTable(
+  'claim_items',
+  {
+    id: varchar('id', { length: 100 }).primaryKey(),
+    returnId: varchar('return_id', { length: 50 })
+      .notNull()
+      .references(() => saleReturns.id, { onDelete: 'cascade' }),
+    returnNumber: varchar('return_number', { length: 50 }).notNull(),
+    productId: varchar('product_id', { length: 50 })
+      .notNull()
+      .references(() => products.id),
+    productName: varchar('product_name', { length: 255 }).notNull(),
+    sku: varchar('sku', { length: 100 }).notNull(),
+    bikeModel: varchar('bike_model', { length: 100 }).notNull(),
+    customerId: varchar('customer_id', { length: 50 }).notNull(),
+    customerName: varchar('customer_name', { length: 255 }).notNull(),
+    branchId: varchar('branch_id', { length: 50 })
+      .notNull()
+      .references(() => branches.id),
+    quantity: integer('quantity').notNull(),
+    unitRate: numeric('unit_rate', { precision: 10, scale: 2 }).notNull(),
+    lineTotal: numeric('line_total', { precision: 12, scale: 2 }).notNull(),
+    reason: text('reason'),
+    status: varchar('status', { length: 30 }).default('Pending').notNull(),
+    sentAt: timestamp('sent_at'),
+    companyNote: text('company_note'),
+    claimDate: timestamp('claim_date').defaultNow().notNull(),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+  },
+  (table) => [
+    index('claim_items_status_idx').on(table.status),
+    index('claim_items_branch_idx').on(table.branchId),
+    index('claim_items_date_idx').on(table.claimDate),
+    index('claim_items_return_idx').on(table.returnId),
+  ]
+);
+
+export const claimItemsRelations = relations(claimItems, ({ one }) => ({
+  saleReturn: one(saleReturns, {
+    fields: [claimItems.returnId],
+    references: [saleReturns.id],
+  }),
+  product: one(products, {
+    fields: [claimItems.productId],
+    references: [products.id],
+  }),
+  branch: one(branches, {
+    fields: [claimItems.branchId],
+    references: [branches.id],
   }),
 }));
 

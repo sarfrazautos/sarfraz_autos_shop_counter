@@ -26,7 +26,10 @@ export async function GET(req: NextRequest) {
 
     return NextResponse.json({
       success: true,
-      data: accounts,
+      data: accounts.map((a) => ({
+        ...a,
+        currentBalance: Number(a.currentBalance || 0),
+      })),
     });
   } catch (error) {
     console.error('GET /api/bank-accounts error:', error);

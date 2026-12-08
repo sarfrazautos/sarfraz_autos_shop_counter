@@ -56,6 +56,10 @@ export const vendorLedgerPostSchema = z.object({
 	amount: z.coerce.number().finite().positive("Amount must be greater than 0").max(100_000_000),
 	transactionType: z.enum(VENDOR_LEDGER_TYPES),
 	paymentMode: z.string().trim().min(1).max(50).default("Cash"),
+	bankAccountId: z.string().trim().max(50).nullable().optional(),
+	chequeNumber: z.string().trim().max(80).nullable().optional(),
+	chequeBank: z.string().trim().max(120).nullable().optional(),
+	chequeDueDate: z.string().trim().max(30).nullable().optional(),
 	referenceNumber: z.string().trim().max(100).nullable().optional(),
 	description: z.string().trim().max(500).nullable().optional(),
 	proofAttachmentUrl: z
