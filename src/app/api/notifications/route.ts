@@ -1,8 +1,8 @@
 import { requireAdmin } from '@/lib/session';
 import { NextRequest, NextResponse } from 'next/server';
 import { db } from '@/db';
-import { notifications } from '@/schema';
-import { sql, and, eq, desc } from 'drizzle-orm';
+import { branches, notifications, productBranchStock, products } from '@/schema';
+import { sql, and, eq, desc, asc, lte } from 'drizzle-orm';
 
 export async function GET(req: NextRequest) {
   try {
@@ -45,14 +45,37 @@ export async function GET(req: NextRequest) {
       .where(eq(notifications.isRead, false));
     const unreadCount = Number(unreadCountResult[0]?.count || 0);
 
-    // 12 Items
-    const rows = await db
-      .select()
-      .from(notifications)
-      .where(whereClause)
-      .orderBy(desc(notifications.createdAt))
-      .limit(pageSize)
-      .offset(offset);
+    // 12 Items + Live Minus / Low-Stock Alerts
+    const [rows, stockAlerts] = await Promise.all([
+      db
+        .select()
+        .from(notifications)
+        .where(whereClause)
+        .orderBy(desc(notifications.createdAt))
+        .limit(pageSize)
+        .offset(offset),
+      db
+        .select({
+          id: productBranchStock.id,
+          productId: products.id,
+          productName: products.name,
+          sku: products.sku,
+          bikeModel: products.bikeModel,
+          branchId: productBranchStock.branchId,
+          branchName: branches.name,
+          branchShortName: branches.shortName,
+          stockQuantity: productBranchStock.stockQuantity,
+          lowStockThreshold: products.lowStockThreshold,
+          costPrice: products.costPrice,
+          unit: products.unit,
+        })
+        .from(productBranchStock)
+        .innerJoin(products, eq(productBranchStock.productId, products.id))
+        .innerJoin(branches, eq(productBranchStock.branchId, branches.id))
+        .where(lte(productBranchStock.stockQuantity, products.lowStockThreshold))
+        .orderBy(asc(productBranchStock.stockQuantity), products.name)
+        .limit(60),
+    ]);
 
     const formatted = rows.map((n) => ({
       id: n.id,
@@ -73,6 +96,11 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({
       success: true,
       data: formatted,
+      stockAlerts: stockAlerts.map((sa) => ({
+        ...sa,
+        costPrice: Number(sa.costPrice || 0),
+      })),
+      stockAlertCount: stockAlerts.length,
       unreadCount,
       pagination: {
         page,

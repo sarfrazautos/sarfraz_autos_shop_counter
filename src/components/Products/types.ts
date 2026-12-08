@@ -26,6 +26,7 @@ export interface ProductItem {
 	imageUrl?: string;
 	unit: string; // "Pcs", "Sets", "Box", "Kit"
 	status: "In Stock" | "Low Stock" | "Out of Stock";
+	isPinned?: boolean;
 	updatedAt: string;
 	tradeScheme?: {
 		id: string;

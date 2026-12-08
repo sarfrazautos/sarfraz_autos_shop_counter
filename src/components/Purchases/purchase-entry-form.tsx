@@ -58,6 +58,7 @@ export function PurchaseEntryForm() {
 	const [productSearch, setProductSearch] = useState<string>("");
 	const [isSubmitting, setIsSubmitting] = useState(false);
 	const [isLoadingDeficit, setIsLoadingDeficit] = useState(false);
+	const [isLoadingReorder, setIsLoadingReorder] = useState(false);
 	const [error, setError] = useState<string | null>(null);
 	const [successMsg, setSuccessMsg] = useState<string | null>(null);
 	const [savedBillSummary, setSavedBillSummary] = useState<{
@@ -95,6 +96,39 @@ export function PurchaseEntryForm() {
 				if (Array.isArray(loadedProducts)) {
 					setProductsList(loadedProducts);
 				}
+				if (typeof window !== "undefined" && new URLSearchParams(window.location.search).get("fromReorder") === "true") {
+					const rRes = await fetch("/api/reorder-list");
+					const rData = await rRes.json();
+					if (rRes.ok && rData.success && Array.isArray(rData.data) && rData.data.length > 0) {
+						const mapped: PurchaseItem[] = rData.data.map((it: {
+							productId: string;
+							productName: string;
+							sku: string;
+							bikeModel: string;
+							costPrice: number;
+							requestedQty: number;
+						}) => {
+							const cost = Number(it.costPrice) || 0;
+							const qty = Math.max(1, Number(it.requestedQty) || 1);
+							return {
+								productId: it.productId,
+								productName: it.productName,
+								sku: it.sku,
+								bikeModel: it.bikeModel,
+								listPrice: cost,
+								discountPercent: 0,
+								catalogCost: cost,
+								purchaseRate: cost,
+								quantity: qty,
+								freeQuantity: 0,
+								isNetScheme: false,
+								schemeNote: "From Reorder List",
+								lineTotal: Number((cost * qty).toFixed(2)),
+							};
+						});
+						setItems(mapped);
+					}
+				}
 			} catch (err) {
 				console.error("Failed to load metadata:", err);
 			} finally {
@@ -104,15 +138,33 @@ export function PurchaseEntryForm() {
 		loadData();
 	}, []);
 
-	// Filter products for quick search with Load More pagination
+	// Filter products for quick search with multi-token + name/SKU relevance ranking
 	const [searchLimit, setSearchLimit] = useState(15);
-	const allMatchingProducts = productSearch.trim()
-		? productsList.filter(
-				(p) =>
-					p.name.toLowerCase().includes(productSearch.toLowerCase()) ||
-					p.sku.toLowerCase().includes(productSearch.toLowerCase()) ||
-					p.bikeModel.toLowerCase().includes(productSearch.toLowerCase())
-		  )
+	const trimmedQuery = productSearch.trim().toLowerCase();
+	const searchTokens = trimmedQuery ? trimmedQuery.split(/\s+/).filter(Boolean) : [];
+	const allMatchingProducts = searchTokens.length > 0
+		? productsList
+				.filter((p) => {
+					const name = p.name.toLowerCase();
+					const sku = p.sku.toLowerCase();
+					const bike = p.bikeModel.toLowerCase();
+					const cat = (p.category || "").toLowerCase();
+					return searchTokens.every(
+						(t) => name.includes(t) || sku.includes(t) || bike.includes(t) || cat.includes(t)
+					);
+				})
+				.sort((a, b) => {
+					const score = (p: ProductItem) => {
+						const n = p.name.toLowerCase();
+						const s = p.sku.toLowerCase();
+						if (s === trimmedQuery || n === trimmedQuery) return 0;
+						if (n.startsWith(trimmedQuery) || s.startsWith(trimmedQuery)) return 1;
+						if (n.includes(trimmedQuery) || s.includes(trimmedQuery)) return 2;
+						if (searchTokens.every((t) => n.includes(t) || s.includes(t))) return 3;
+						return 4;
+					};
+					return score(a) - score(b) || a.name.localeCompare(b.name);
+				})
 		: [];
 	const filteredProducts = allMatchingProducts.slice(0, searchLimit);
 
@@ -136,20 +188,35 @@ export function PurchaseEntryForm() {
 		setProductSearch("");
 	};
 
+	const getNormalRate = (item: PurchaseItem): number => {
+		const lp = Number(item.listPrice ?? item.catalogCost ?? item.purchaseRate ?? 0);
+		const dp = Math.max(0, Math.min(100, Number(item.discountPercent ?? 0)));
+		return Number((lp * (1 - dp / 100)).toFixed(2));
+	};
+
 	const handleUpdateItem = (index: number, field: keyof PurchaseItem, val: any) => {
 		setItems((prev) => {
 			const updated = [...prev];
 			const current = { ...updated[index], [field]: val };
 
 			if (field === "listPrice" || field === "discountPercent") {
-				const lp = Number(current.listPrice ?? current.purchaseRate ?? 0);
-				const dp = Math.max(0, Math.min(100, Number(current.discountPercent ?? 0)));
-				current.purchaseRate = Number((lp * (1 - dp / 100)).toFixed(2));
+				const normalRate = getNormalRate(current);
+				if (current.isNetScheme) {
+					const buyQty = Math.max(1, Number(current.quantity) || 10);
+					const freeQty = Math.max(1, Number(current.savedFreeQuantity) || 1);
+					current.purchaseRate = Number(((normalRate * buyQty) / (buyQty + freeQty)).toFixed(2));
+				} else {
+					current.purchaseRate = normalRate;
+				}
 			} else if (field === "purchaseRate") {
-				// Direct net rate edit keeps listPrice if higher, or updates it if none
 				if (!current.listPrice) {
 					current.listPrice = Number(val) || 0;
 				}
+			} else if (field === "quantity" && current.isNetScheme) {
+				const normalRate = getNormalRate(current);
+				const buyQty = Math.max(1, Number(current.quantity) || 10);
+				const freeQty = Math.max(1, Number(current.savedFreeQuantity) || 1);
+				current.purchaseRate = Number(((normalRate * buyQty) / (buyQty + freeQty)).toFixed(2));
 			}
 
 			current.lineTotal = Number((current.purchaseRate * current.quantity).toFixed(2));
@@ -163,28 +230,94 @@ export function PurchaseEntryForm() {
 			const updated = [...prev];
 			const current = updated[index];
 			const nextNet = !current.isNetScheme;
-			const buyQty = current.quantity || 10;
-			const freeQty = current.freeQuantity || 1;
-			let newRate = current.purchaseRate;
+			const normalRate = getNormalRate(current);
+			const buyQty = Math.max(1, Number(current.quantity) || 10);
 
 			if (nextNet) {
-				newRate = Math.round((current.purchaseRate * buyQty) / (buyQty + freeQty));
+				const freeQty = current.freeQuantity > 0 ? current.freeQuantity : (current.savedFreeQuantity || 1);
+				const newRate = Number(((normalRate * buyQty) / (buyQty + freeQty)).toFixed(2));
+				updated[index] = {
+					...current,
+					isNetScheme: true,
+					savedFreeQuantity: freeQty,
+					freeQuantity: 0,
+					purchaseRate: newRate,
+					lineTotal: Number((newRate * current.quantity).toFixed(2)),
+					schemeNote: `Net Scheme (${buyQty}+${freeQty})`,
+				};
+			} else {
+				const restoredFree = current.savedFreeQuantity ?? 0;
+				updated[index] = {
+					...current,
+					isNetScheme: false,
+					freeQuantity: restoredFree,
+					purchaseRate: normalRate,
+					lineTotal: Number((normalRate * current.quantity).toFixed(2)),
+					schemeNote: restoredFree > 0 ? `+${restoredFree} Free` : undefined,
+				};
 			}
-
-			updated[index] = {
-				...current,
-				isNetScheme: nextNet,
-				purchaseRate: newRate,
-				freeQuantity: nextNet ? 0 : freeQty,
-				lineTotal: newRate * current.quantity,
-				schemeNote: nextNet ? "Net Scheme Rate" : freeQty > 0 ? `+${freeQty} Free` : undefined,
-			};
 			return updated;
 		});
 	};
 
 	const handleRemoveItem = (index: number) => {
 		setItems((prev) => prev.filter((_, i) => i !== index));
+	};
+
+	const handleLoadReorderQueue = async () => {
+		setIsLoadingReorder(true);
+		setError(null);
+		try {
+			const res = await fetch("/api/reorder-list");
+			const data = await res.json();
+			if (!res.ok || !data.success) {
+				setError(data.error || "Failed to load reorder list");
+				return;
+			}
+			const rows = data.data || [];
+			if (rows.length === 0) {
+				setError("Your Vendor Reorder List is currently empty. Add items from Stock Alerts or Counter POS.");
+				return;
+			}
+			const existingKeys = new Set(items.map((it) => it.productId));
+			const newItems: PurchaseItem[] = rows
+				.filter((r: { productId: string }) => !existingKeys.has(r.productId))
+				.map((it: {
+					productId: string;
+					productName: string;
+					sku: string;
+					bikeModel: string;
+					costPrice: number;
+					requestedQty: number;
+				}) => {
+					const cost = Number(it.costPrice) || 0;
+					const qty = Math.max(1, Number(it.requestedQty) || 1);
+					return {
+						productId: it.productId,
+						productName: it.productName,
+						sku: it.sku,
+						bikeModel: it.bikeModel,
+						listPrice: cost,
+						discountPercent: 0,
+						catalogCost: cost,
+						purchaseRate: cost,
+						quantity: qty,
+						freeQuantity: 0,
+						isNetScheme: false,
+						schemeNote: "From Reorder List",
+						lineTotal: Number((cost * qty).toFixed(2)),
+					};
+				});
+			if (newItems.length === 0) {
+				setError("All queued reorder items are already in this bill.");
+				return;
+			}
+			setItems((prev) => [...newItems, ...prev]);
+		} catch {
+			setError("Network error loading reorder list");
+		} finally {
+			setIsLoadingReorder(false);
+		}
 	};
 
 	// 1-Click Special Entry: Load all Negative / Unpurchased Sold Stock for active branch
@@ -435,117 +568,51 @@ export function PurchaseEntryForm() {
 						</div>
 					)}
 
-					{/* Purchase Header Settings */}
-					<div className="rounded-2xl border bg-card p-5 shadow-xs space-y-4">
-						<h3 className="font-heading font-bold text-sm text-foreground">
-							Vendor & Invoice Information
-						</h3>
-						<div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3.5">
-							{/* Supplier */}
-							<div className="space-y-1.5">
-								<label className="text-xs font-semibold text-foreground flex items-center gap-1.5">
-									<Building2 className="size-3 text-muted-foreground" />
-									Supplier / Vendor *
-								</label>
-								<select
-									value={selectedVendorId}
-									onChange={(e) => setSelectedVendorId(e.target.value)}
-									className="w-full h-9 px-2 rounded-lg border text-xs bg-background focus:outline-none focus:ring-1 focus:ring-primary"
-								>
-									{vendors.map((v) => (
-										<option key={v.id} value={v.id}>
-											{v.name} ({v.city})
-										</option>
-									))}
-								</select>
-							</div>
-
-							{/* Bill Number */}
-							<div className="space-y-1.5">
-								<label className="text-xs font-semibold text-foreground flex items-center gap-1.5">
-									<FileText className="size-3 text-muted-foreground" />
-									Vendor Bill / Invoice #
-								</label>
-								<Input
-									placeholder="e.g. CRW-9812"
-									value={billNumber}
-									onChange={(e) => setBillNumber(e.target.value)}
-									className="h-9 text-xs font-mono"
-								/>
-							</div>
-
-							{/* Purchase / DC Date */}
-							<div className="space-y-1.5">
-								<label htmlFor="purchase-dc-date" className="text-xs font-semibold text-foreground block">
-									Purchase / DC Date
-								</label>
-								<Input
-									id="purchase-dc-date"
-									type="date"
-									value={purchaseDate}
-									onChange={(e) => setPurchaseDate(e.target.value)}
-									className="h-9 text-xs font-mono font-semibold"
-								/>
-							</div>
-
-							{/* Receiving Branch */}
-							<div className="space-y-1.5">
-								<label className="text-xs font-semibold text-foreground flex items-center gap-1.5">
-									<Store className="size-3 text-muted-foreground" />
-									Receiving Branch *
-								</label>
-								<select
-									value={branchId}
-									onChange={(e) => setBranchId(e.target.value as BranchId)}
-									className="w-full h-9 px-2 rounded-lg border text-xs bg-background focus:outline-none focus:ring-1 focus:ring-primary"
-								>
-									{BRANCHES.map((b) => (
-										<option key={b.id} value={b.id}>
-											{b.name}
-										</option>
-									))}
-								</select>
-							</div>
-
-							{/* Immediate Payment */}
-							<div className="space-y-1.5">
-								<label className="text-xs font-semibold text-foreground">
-									Amount Paid to Vendor (PKR)
-								</label>
-								<Input
-									type="number"
-									placeholder="0 (Unpaid on Credit)"
-									value={paidAmount || ""}
-									onChange={(e) => setPaidAmount(parseFloat(e.target.value) || 0)}
-									className="h-9 text-xs font-mono font-bold"
-								/>
-							</div>
-						</div>
-					</div>
-
-					{/* Search Spare Part from Catalog + 1-Click Load Minus Stock */}
-					<div className="rounded-2xl border bg-card p-5 shadow-xs space-y-3">
+					{/* POS-Style 2-Column Workspace: Left Search+Cart (8 cols), Right Vendor+Bill+Save (4 cols) */}
+					<div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+						{/* LEFT COLUMN: Catalog Search + Purchase Items Cart */}
+						<div className="lg:col-span-8 space-y-4 min-w-0">
+							{/* Search Spare Part from Catalog + 1-Click Load Minus Stock */}
+							<div className="rounded-2xl border bg-card p-5 shadow-xs space-y-3">
 						<div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
 							<h3 className="font-heading font-bold text-sm text-foreground flex items-center gap-2">
 								<Search className="size-4 text-primary" />
 								Search & Add Spare Parts from Catalog
 							</h3>
-							<Button
-								type="button"
-								size="sm"
-								variant="outline"
-								disabled={isLoadingDeficit}
-								onClick={handleLoadDeficitStock}
-								className="h-8 px-3 gap-1.5 text-xs font-bold border-amber-500/40 bg-amber-500/10 text-amber-800 dark:text-amber-300 hover:bg-amber-500/20 cursor-pointer shrink-0"
-								title="Auto-load all items with minus/sold stock in the selected branch"
-							>
-								{isLoadingDeficit ? (
-									<Loader2 className="size-3.5 animate-spin" />
-								) : (
-									<Zap className="size-3.5 text-amber-600 fill-amber-500" />
-								)}
-								Load Minus / Sold Stock (1-Click)
-							</Button>
+							<div className="flex flex-wrap items-center gap-2">
+								<Button
+									type="button"
+									size="sm"
+									variant="outline"
+									disabled={isLoadingReorder}
+									onClick={handleLoadReorderQueue}
+									className="h-8 px-3 gap-1.5 text-xs font-bold border-primary/40 bg-primary/10 text-primary hover:bg-primary/20 cursor-pointer shrink-0"
+									title="Load items queued from Stock Alerts or Counter POS"
+								>
+									{isLoadingReorder ? (
+										<Loader2 className="size-3.5 animate-spin" />
+									) : (
+										<Plus className="size-3.5" />
+									)}
+									Load Reorder List
+								</Button>
+								<Button
+									type="button"
+									size="sm"
+									variant="outline"
+									disabled={isLoadingDeficit}
+									onClick={handleLoadDeficitStock}
+									className="h-8 px-3 gap-1.5 text-xs font-bold border-amber-500/40 bg-amber-500/10 text-amber-800 dark:text-amber-300 hover:bg-amber-500/20 cursor-pointer shrink-0"
+									title="Auto-load all items with minus/sold stock in the selected branch"
+								>
+									{isLoadingDeficit ? (
+										<Loader2 className="size-3.5 animate-spin" />
+									) : (
+										<Zap className="size-3.5 text-amber-600 fill-amber-500" />
+									)}
+									Load Minus / Sold Stock (1-Click)
+								</Button>
+							</div>
 						</div>
 						<div className="relative">
 							<Search className="size-4 absolute left-3 top-2.5 text-muted-foreground" />
@@ -804,46 +871,100 @@ export function PurchaseEntryForm() {
 								</table>
 							</div>
 						)}
+					</div>
+				</div>
 
-						{/* Footer Calculations */}
-						{items.length > 0 && (
-							<div className="p-4 border-t bg-muted/20 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-								<div className="flex items-center gap-4 text-xs flex-wrap">
+						{/* RIGHT COLUMN: Vendor Info + Bill Calculation + Save (POS Style) */}
+						<div className="lg:col-span-4 space-y-4 lg:sticky lg:top-4">
+							{/* Vendor & Invoice Information */}
+							<div className="rounded-2xl border bg-card p-4 shadow-xs space-y-3">
+								<h3 className="font-heading font-bold text-sm text-foreground flex items-center gap-2">
+									<Building2 className="size-4 text-primary" />
+									Vendor &amp; Invoice Details
+								</h3>
+								<div className="space-y-2.5">
+									<div className="space-y-1">
+										<label className="text-[11px] font-semibold text-foreground">Supplier / Vendor *</label>
+										<select
+											value={selectedVendorId}
+											onChange={(e) => setSelectedVendorId(e.target.value)}
+											className="w-full h-9 px-2 rounded-lg border text-xs bg-background focus:outline-none focus:ring-1 focus:ring-primary"
+										>
+											{vendors.map((v) => (
+												<option key={v.id} value={v.id}>
+													{v.name} ({v.city})
+												</option>
+											))}
+										</select>
+									</div>
+									<div className="grid grid-cols-2 gap-2">
+										<div className="space-y-1">
+											<label className="text-[11px] font-semibold text-foreground">Vendor Bill #</label>
+											<Input
+												placeholder="e.g. CRW-9812"
+												value={billNumber}
+												onChange={(e) => setBillNumber(e.target.value)}
+												className="h-9 text-xs font-mono"
+											/>
+										</div>
+										<div className="space-y-1">
+											<label htmlFor="purchase-dc-date" className="text-[11px] font-semibold text-foreground block">
+												Purchase / DC Date
+											</label>
+											<Input
+												id="purchase-dc-date"
+												type="date"
+												value={purchaseDate}
+												onChange={(e) => setPurchaseDate(e.target.value)}
+												className="h-9 text-xs font-mono font-semibold"
+											/>
+										</div>
+									</div>
+									<div className="space-y-1">
+										<label className="text-[11px] font-semibold text-foreground">Receiving Branch *</label>
+										<select
+											value={branchId}
+											onChange={(e) => setBranchId(e.target.value as BranchId)}
+											className="w-full h-9 px-2 rounded-lg border text-xs bg-background focus:outline-none focus:ring-1 focus:ring-primary"
+										>
+											{BRANCHES.map((b) => (
+												<option key={b.id} value={b.id}>
+													{b.name}
+												</option>
+											))}
+										</select>
+									</div>
+								</div>
+							</div>
+
+							{/* Bill Calculation & Payment Summary */}
+							<div className="rounded-2xl border bg-card p-4 shadow-xs space-y-3">
+								<h3 className="font-heading font-bold text-sm text-foreground">
+									Bill Summary &amp; Payment
+								</h3>
+								<div className="grid grid-cols-3 gap-2 text-center p-2.5 rounded-xl bg-muted/40 border text-xs">
 									<div>
-										<span className="text-muted-foreground block text-[11px]">
-											Billed Qty:
-										</span>
-										<strong className="font-mono text-foreground text-sm">
-											{totalBilledQty} units
-										</strong>
+										<span className="text-[10px] text-muted-foreground block">Billed Qty</span>
+										<strong className="font-mono">{totalBilledQty}</strong>
 									</div>
 									<div>
-										<span className="text-muted-foreground block text-[11px]">
-											Free Bonus Units:
-										</span>
-										<strong className="font-mono text-emerald-600 text-sm">
-											+{totalFreeQty} Free
-										</strong>
+										<span className="text-[10px] text-muted-foreground block">Free Bonus</span>
+										<strong className="font-mono text-emerald-600">+{totalFreeQty}</strong>
 									</div>
 									<div>
-										<span className="text-muted-foreground block text-[11px]">
-											Total Stock Inward:
-										</span>
-										<strong className="font-mono text-foreground text-sm">
-											{totalDelivered} pieces
-										</strong>
+										<span className="text-[10px] text-muted-foreground block">Total Inward</span>
+										<strong className="font-mono">{totalDelivered}</strong>
 									</div>
-									<div className="border-l pl-4">
-										<span className="text-muted-foreground block text-[11px]">
-											Gross Subtotal:
-										</span>
-										<strong className="font-mono text-foreground text-sm">
-											Rs. {grossSubtotal.toLocaleString()}
-										</strong>
+								</div>
+
+								<div className="space-y-2 text-xs">
+									<div className="flex items-center justify-between">
+										<span className="text-muted-foreground">Gross Subtotal</span>
+										<span className="font-mono font-bold">Rs. {grossSubtotal.toLocaleString()}</span>
 									</div>
-									<div className="border-l pl-4 space-y-1">
+									<div className="flex items-center justify-between gap-2">
 										<div className="flex items-center gap-1.5">
-											<span className="text-muted-foreground text-[11px]">Bill Discount:</span>
+											<span className="text-muted-foreground">Bill Discount</span>
 											<div className="inline-flex items-center bg-muted p-0.5 rounded border">
 												<button
 													type="button"
@@ -869,58 +990,71 @@ export function PurchaseEntryForm() {
 												</button>
 											</div>
 										</div>
-										<div className="flex items-center gap-1.5">
-											<Input
-												type="text"
-												value={discountInput}
-												onChange={(e) => setDiscountInput(e.target.value)}
-												placeholder={discountMode === "percent" ? "5" : "500"}
-												className="h-7 w-20 text-xs font-mono font-bold text-right bg-background"
-											/>
-											{discountValue > 0 && (
-												<span className="text-[11px] font-mono font-bold text-emerald-600">
-													(-Rs. {discountValue.toLocaleString()})
-												</span>
-											)}
-										</div>
+										<Input
+											type="text"
+											value={discountInput}
+											onChange={(e) => setDiscountInput(e.target.value)}
+											placeholder={discountMode === "percent" ? "5" : "500"}
+											className="h-7 w-20 text-xs font-mono font-bold text-right bg-background"
+										/>
 									</div>
-									<div className="border-l pl-4">
-										<span className="text-muted-foreground block text-[11px]">
-											Net Purchase Bill:
+									{discountValue > 0 && (
+										<div className="flex items-center justify-between text-emerald-600 font-mono font-semibold">
+											<span>Discount Applied</span>
+											<span>-Rs. {discountValue.toLocaleString()}</span>
+										</div>
+									)}
+									<div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/20 flex items-center justify-between">
+										<span className="font-bold text-xs uppercase text-rose-700 dark:text-rose-300">
+											Net Purchase Bill
 										</span>
-										<strong className="font-mono font-black text-rose-600 dark:text-rose-400 text-base">
+										<strong className="font-mono font-black text-rose-600 dark:text-rose-400 text-lg">
 											Rs. {totalBillPKR.toLocaleString()}
 										</strong>
 									</div>
+									<div className="space-y-1 pt-1">
+										<label className="text-[11px] font-semibold text-foreground">
+											Amount Paid to Vendor (PKR)
+										</label>
+										<Input
+											type="number"
+											placeholder="0 (Unpaid on Credit)"
+											value={paidAmount || ""}
+											onChange={(e) => setPaidAmount(parseFloat(e.target.value) || 0)}
+											className="h-9 text-xs font-mono font-bold"
+										/>
+									</div>
 								</div>
 
-								<div className="flex items-center gap-2">
-									<Button
-										type="button"
-										variant="ghost"
-										size="sm"
-										onClick={() => setItems([])}
-										className="text-xs cursor-pointer text-muted-foreground hover:text-rose-600"
-									>
-										Clear Items
-									</Button>
+								<div className="flex flex-col gap-2 pt-2">
 									<Button
 										type="button"
 										size="sm"
 										disabled={isSubmitting || items.length === 0}
 										onClick={handleSubmitManualPurchase}
-										className="text-xs font-bold gap-2 cursor-pointer bg-primary text-primary-foreground shadow-sm h-9 px-4"
+										className="w-full text-xs font-bold gap-2 cursor-pointer bg-primary text-primary-foreground shadow-sm h-10"
 									>
 										{isSubmitting ? (
 											<Loader2 className="size-4 animate-spin" />
 										) : (
 											<CheckCircle2 className="size-4" />
 										)}
-										Save Purchase Bill & Add to Stock
+										Save Purchase Bill &amp; Add to Stock
 									</Button>
+									{items.length > 0 && (
+										<Button
+											type="button"
+											variant="ghost"
+											size="sm"
+											onClick={() => setItems([])}
+											className="w-full text-xs cursor-pointer text-muted-foreground hover:text-rose-600"
+										>
+											Clear Items
+										</Button>
+									)}
 								</div>
 							</div>
-						)}
+						</div>
 					</div>
 				</div>
 			)}

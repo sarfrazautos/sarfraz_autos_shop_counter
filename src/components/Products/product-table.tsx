@@ -2,6 +2,8 @@
 
 import Link from "next/link";
 import Image from "next/image";
+import { useQueryClient } from "@tanstack/react-query";
+import { queryKeys } from "@/lib/query-keys";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -30,6 +32,7 @@ import {
 	AlertCircle,
 	CheckCircle2,
 	PencilLine,
+	Star,
 } from "lucide-react";
 import type { ProductItem } from "./types";
 
@@ -52,6 +55,22 @@ export function ProductTable({
 	onAddStock,
 	onDeleteProduct,
 }: ProductTableProps) {
+	const queryClient = useQueryClient();
+
+	const handleTogglePin = async (product: ProductItem) => {
+		try {
+			const res = await fetch("/api/products/pin", {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({ productId: product.id, isPinned: !product.isPinned }),
+			});
+			if (res.ok) {
+				queryClient.invalidateQueries({ queryKey: queryKeys.products.all });
+			}
+		} catch {
+			// ignore
+		}
+	};
 	const allSelected = products.length > 0 && selectedIds.length === products.length;
 	const someSelected = selectedIds.length > 0 && selectedIds.length < products.length;
 
@@ -338,6 +357,30 @@ export function ProductTable({
 															<TooltipContent className="text-xs">Add Stock / Restock</TooltipContent>
 														</Tooltip>
 													)}
+
+													{/* Pin Priority Star Icon */}
+													<Tooltip>
+														<TooltipTrigger
+															render={
+																<Button
+																	aria-label={product.isPinned ? "Unpin Priority" : "Pin to Top of Search"}
+																	size="icon"
+																	variant="outline"
+																	className={`size-8 rounded-full cursor-pointer ${
+																		product.isPinned
+																			? "text-amber-500 border-amber-400/60 bg-amber-500/10"
+																			: "text-muted-foreground hover:text-amber-500"
+																	}`}
+																	onClick={() => handleTogglePin(product)}
+																/>
+															}
+														>
+															<Star className={`size-3.5 ${product.isPinned ? "fill-amber-500" : ""}`} />
+														</TooltipTrigger>
+														<TooltipContent className="text-xs">
+															{product.isPinned ? "Pinned to Top (Click to Unpin)" : "Pin to Top of Search"}
+														</TooltipContent>
+													</Tooltip>
 
 													{/* 2. View Icon */}
 													<Tooltip>

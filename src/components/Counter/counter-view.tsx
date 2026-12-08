@@ -43,6 +43,7 @@ import {
 	Eye,
 	ExternalLink,
 	ImageIcon,
+	Star,
 	Zap,
 	RotateCcw,
 	Landmark,
@@ -319,6 +320,48 @@ export function CounterView() {
 		setActiveBranchId(newBranchId);
 		try {
 			localStorage.setItem(LOCAL_STORAGE_BRANCH_KEY, newBranchId);
+		} catch {
+			// ignore
+		}
+	};
+
+	const handleTogglePinProduct = async (e: React.MouseEvent, prod: ProductItem) => {
+		e.stopPropagation();
+		try {
+			const res = await fetch("/api/products/pin", {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({ productId: prod.id, isPinned: !prod.isPinned }),
+			});
+			if (res.ok) {
+				queryClient.invalidateQueries({ queryKey: ["products"] });
+				showFlashNotice(
+					!prod.isPinned
+						? `${prod.name} pinned to top of search!`
+						: `${prod.name} unpinned from priority.`
+				);
+			}
+		} catch {
+			// ignore
+		}
+	};
+
+	const handleAddToReorder = async (e: React.MouseEvent, prod: ProductItem) => {
+		e.stopPropagation();
+		try {
+			const res = await fetch("/api/reorder-list", {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({
+					productId: prod.id,
+					branchId: activeBranchId,
+				}),
+			});
+			const json = await res.json();
+			if (res.ok && json.success) {
+				queryClient.invalidateQueries({ queryKey: ["reorder-list"] });
+				showFlashNotice(json.message || `${prod.name} added to Vendor Reorder List.`);
+			}
 		} catch {
 			// ignore
 		}
@@ -1597,9 +1640,28 @@ export function CounterView() {
 
 														<div className="min-w-0 flex-1">
 															<div className="flex items-center gap-2 flex-wrap">
+																{!isStaffUser && (
+																	<button
+																		type="button"
+																		title={prod.isPinned ? "Unpin from top of search" : "Pin to top of search"}
+																		onClick={(e) => handleTogglePinProduct(e, prod)}
+																		className={`p-0.5 rounded transition-colors cursor-pointer shrink-0 ${
+																			prod.isPinned
+																				? "text-amber-500 hover:text-amber-600"
+																				: "text-muted-foreground/40 hover:text-amber-500"
+																		}`}
+																	>
+																		<Star className={`size-3.5 ${prod.isPinned ? "fill-amber-500" : ""}`} />
+																	</button>
+																)}
 																<span className="font-semibold text-xs text-foreground truncate">
 																	{prod.name}
 																</span>
+																{prod.isPinned && (
+																	<Badge className="text-[9px] py-0 px-1.5 bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-500/30 shrink-0">
+																		Priority
+																	</Badge>
+																)}
 																<Badge variant="secondary" className="text-[10px] py-0 px-1.5 shrink-0">
 																	{prod.bikeModel}
 																</Badge>
@@ -1641,27 +1703,44 @@ export function CounterView() {
 														</div>
 													</div>
 
-													<Button
-														size="sm"
-														className={`h-7 px-3 text-xs gap-1 shrink-0 cursor-pointer ${
-															cart.some((ci) => !ci.quantity || ci.quantity <= 0)
-																? "bg-muted text-muted-foreground border opacity-60 cursor-not-allowed"
-																: "bg-primary text-primary-foreground"
-														}`}
-														disabled={cart.some((ci) => !ci.quantity || ci.quantity <= 0)}
-														title={
-															cart.some((ci) => !ci.quantity || ci.quantity <= 0)
-																? "Please enter quantity for pending cart item before adding more"
-																: `Add ${inputQuantity} to cart`
-														}
-														onClick={(e) => {
-															e.stopPropagation();
-															handleAddCatalogItem(prod);
-														}}
-													>
-														<Plus className="size-3" />
-														Add ({inputQuantity})
-													</Button>
+													<div className="flex items-center gap-1.5 shrink-0">
+														<Button
+															type="button"
+															size="sm"
+															variant="outline"
+															onClick={(e) => handleAddToReorder(e, prod)}
+															title="Add to Vendor Reorder List"
+															className={`h-7 px-2 text-[11px] gap-1 shrink-0 cursor-pointer ${
+																branchStock <= (prod.lowStockThreshold || 15)
+																	? "border-rose-500/40 text-rose-600 hover:bg-rose-500/10"
+																	: "text-muted-foreground hover:text-foreground"
+															}`}
+														>
+															<Flame className="size-3" />
+															Reorder
+														</Button>
+														<Button
+															size="sm"
+															className={`h-7 px-3 text-xs gap-1 shrink-0 cursor-pointer ${
+																cart.some((ci) => !ci.quantity || ci.quantity <= 0)
+																	? "bg-muted text-muted-foreground border opacity-60 cursor-not-allowed"
+																	: "bg-primary text-primary-foreground"
+															}`}
+															disabled={cart.some((ci) => !ci.quantity || ci.quantity <= 0)}
+															title={
+																cart.some((ci) => !ci.quantity || ci.quantity <= 0)
+																	? "Please enter quantity for pending cart item before adding more"
+																	: `Add ${inputQuantity} to cart`
+															}
+															onClick={(e) => {
+																e.stopPropagation();
+																handleAddCatalogItem(prod);
+															}}
+														>
+															<Plus className="size-3" />
+															Add ({inputQuantity})
+														</Button>
+													</div>
 												</div>
 											);
 										})

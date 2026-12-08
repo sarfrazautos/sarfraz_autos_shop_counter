@@ -60,6 +60,7 @@ export const products = pgTable(
     unit: varchar('unit', { length: 30 }).default('Pcs').notNull(),
     imageUrl: text('image_url').default('/logo.png').notNull(),
     status: varchar('status', { length: 30 }).default('In Stock').notNull(), // 'In Stock' | 'Low Stock' | 'Out of Stock'
+    isPinned: boolean('is_pinned').default(false).notNull(),
     createdAt: timestamp('created_at').defaultNow().notNull(),
     updatedAt: timestamp('updated_at').defaultNow().notNull(),
   },
@@ -980,6 +981,42 @@ export const staffAccountsRelations = relations(staffAccounts, ({ one }) => ({
   }),
   branch: one(branches, {
     fields: [staffAccounts.branchId],
+    references: [branches.id],
+  }),
+}));
+
+// --------------------------------------------------------------------------
+// 19. VENDOR REORDER QUEUE (1-Click Add to Reorder from POS / Stock Alerts)
+// --------------------------------------------------------------------------
+export const reorderQueue = pgTable(
+  'reorder_queue',
+  {
+    id: varchar('id', { length: 60 }).primaryKey(),
+    productId: varchar('product_id', { length: 50 })
+      .notNull()
+      .references(() => products.id, { onDelete: 'cascade' }),
+    branchId: varchar('branch_id', { length: 50 })
+      .notNull()
+      .references(() => branches.id, { onDelete: 'cascade' }),
+    requestedQty: integer('requested_qty').default(10).notNull(),
+    note: text('note'),
+    status: varchar('status', { length: 20 }).default('pending').notNull(), // 'pending' | 'ordered'
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+    updatedAt: timestamp('updated_at').defaultNow().notNull(),
+  },
+  (table) => [
+    index('reorder_queue_product_branch_idx').on(table.productId, table.branchId),
+    index('reorder_queue_status_idx').on(table.status),
+  ]
+);
+
+export const reorderQueueRelations = relations(reorderQueue, ({ one }) => ({
+  product: one(products, {
+    fields: [reorderQueue.productId],
+    references: [products.id],
+  }),
+  branch: one(branches, {
+    fields: [reorderQueue.branchId],
     references: [branches.id],
   }),
 }));

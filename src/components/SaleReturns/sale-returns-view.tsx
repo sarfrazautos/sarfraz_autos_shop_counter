@@ -417,168 +417,69 @@ export function SaleReturnsView() {
 				</Button>
 			</div>
 
-			{/* New Sale Return Form */}
-			<form onSubmit={handleSubmitReturn} className="rounded-2xl border bg-card p-5 shadow-xs space-y-5">
-				{/* Optional Invoice Lookup */}
-				<div className="flex flex-col sm:flex-row sm:items-center gap-2 pb-4 border-b">
-					<div className="flex items-center gap-2 flex-1 max-w-md">
-						<FileText className="size-4 text-muted-foreground shrink-0" />
-						<Input
-							placeholder="Optional: Enter Invoice # (e.g. SA-12345) to load items..."
-							value={invoiceLookup}
-							onChange={(e) => setInvoiceLookup(e.target.value)}
-							className="h-9 text-xs font-mono"
-						/>
-						<Button
-							type="button"
-							size="sm"
-							variant="outline"
-							disabled={isLookingUpInv || !invoiceLookup.trim()}
-							onClick={() => loadInvoiceIntoForm(invoiceLookup)}
-							className="h-9 text-xs font-semibold cursor-pointer shrink-0"
-						>
-							{isLookingUpInv ? <Loader2 className="size-3.5 animate-spin" /> : "Load Invoice"}
-						</Button>
-					</div>
-					{linkedInvoiceNo && (
-						<Badge variant="secondary" className="text-xs font-mono">
-							Linked Invoice: #{linkedInvoiceNo}
-						</Badge>
-					)}
-				</div>
-
-				{/* Header fields */}
-				<div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3.5">
-					<div className="space-y-1.5">
-						<label className="text-xs font-semibold text-foreground">Customer *</label>
-						<select
-							value={customerId}
-							onChange={(e) => {
-								const val = e.target.value;
-								setCustomerId(val);
-								if (val !== "walkin") setRefundMode("Ledger Credit");
-								else setRefundMode("Cash Refund");
-							}}
-							className="w-full h-9 px-2.5 rounded-lg border text-xs bg-background font-semibold"
-						>
-							<option value="walkin">Walk-in Customer</option>
-							{customers.map((c) => (
-								<option key={c.id} value={c.id}>
-									{c.name} ({c.city})
-								</option>
-							))}
-						</select>
-					</div>
-
-					<div className="space-y-1.5">
-						<label className="text-xs font-semibold text-foreground">Return to Branch *</label>
-						<select
-							value={branchId}
-							disabled={isStaffUser}
-							onChange={(e) => {
-								if (!isStaffUser) setBranchId(e.target.value);
-							}}
-							className="w-full h-9 px-2.5 rounded-lg border text-xs bg-background font-semibold disabled:opacity-70"
-						>
-							{branches.map((b) => (
-								<option key={b.id} value={b.id}>
-									{b.shortName} — {b.name}
-								</option>
-							))}
-						</select>
-					</div>
-
-					<div className="space-y-1.5">
-						<label className="text-xs font-semibold text-foreground">Refund / Adjustment *</label>
-						<select
-							value={refundMode}
-							onChange={(e) =>
-								setRefundMode(e.target.value as "Ledger Credit" | "Cash Refund" | "Bank Refund")
-							}
-							className="w-full h-9 px-2.5 rounded-lg border text-xs bg-background font-semibold"
-						>
-							{customerId !== "walkin" && (
-								<option value="Ledger Credit">Credit to Customer Khata</option>
-							)}
-							<option value="Cash Refund">Cash Refund</option>
-							<option value="Bank Refund">Bank Refund</option>
-						</select>
-					</div>
-
-					<div className="space-y-1.5">
-						<label className="text-xs font-semibold text-foreground">Return Date</label>
-						<Popover open={isDatePickerOpen} onOpenChange={setIsDatePickerOpen}>
-							<PopoverTrigger
-								render={
-									<Button
-										type="button"
-										variant="outline"
-										data-empty={!selectedReturnDateObj}
-										className="w-full h-9 justify-start text-left text-xs font-mono font-semibold bg-background text-foreground data-[empty=true]:text-muted-foreground cursor-pointer"
-									/>
-								}
+			{/* POS-Style 2-Column Sale Return Workspace: Left Search+Cart (8 cols), Right Customer+Refund+Confirm (4 cols) */}
+			<form onSubmit={handleSubmitReturn} className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+				{/* LEFT COLUMN: Invoice Lookup + Product Search + Return Cart */}
+				<div className="lg:col-span-8 space-y-4 rounded-2xl border bg-card p-5 shadow-xs min-w-0">
+					{/* Optional Invoice Lookup */}
+					<div className="flex flex-col sm:flex-row sm:items-center gap-2 pb-4 border-b">
+						<div className="flex items-center gap-2 flex-1 max-w-md">
+							<FileText className="size-4 text-muted-foreground shrink-0" />
+							<Input
+								placeholder="Optional: Enter Invoice # (e.g. SA-12345) to load items..."
+								value={invoiceLookup}
+								onChange={(e) => setInvoiceLookup(e.target.value)}
+								className="h-9 text-xs font-mono"
+							/>
+							<Button
+								type="button"
+								size="sm"
+								variant="outline"
+								disabled={isLookingUpInv || !invoiceLookup.trim()}
+								onClick={() => loadInvoiceIntoForm(invoiceLookup)}
+								className="h-9 text-xs font-semibold cursor-pointer shrink-0"
 							>
-								<CalendarIcon className="size-3.5 mr-1.5 text-muted-foreground shrink-0" />
-								{selectedReturnDateObj ? format(selectedReturnDateObj, "dd MMM yyyy") : <span>Pick a date</span>}
-							</PopoverTrigger>
-							<PopoverContent className="w-auto p-0" align="start">
-								<Calendar
-									mode="single"
-									selected={selectedReturnDateObj}
-									onSelect={(d) => {
-										if (d) {
-											setReturnDate(format(d, "yyyy-MM-dd"));
-											setIsDatePickerOpen(false);
-										}
-									}}
-									disabled={(d) => d > new Date()}
-								/>
-							</PopoverContent>
-						</Popover>
-					</div>
-
-					<div className="space-y-1.5">
-						<label className="text-xs font-semibold text-foreground">Return Reason / Note</label>
-						<Input
-							placeholder="e.g. Wrong model / damaged box"
-							value={reason}
-							onChange={(e) => setReason(e.target.value)}
-							className="h-9 text-xs"
-						/>
-					</div>
-				</div>
-
-				{/* Product Search */}
-				<div className="relative">
-					<Search className="size-4 absolute left-3 top-2.5 text-muted-foreground" />
-					<Input
-						placeholder="Search spare part by name, SKU, or bike model to add to return..."
-						value={productSearch}
-						onChange={(e) => setProductSearch(e.target.value)}
-						className="pl-9 h-9 text-xs"
-					/>
-					{matchingProducts.length > 0 && (
-						<div className="mt-1 rounded-xl border bg-popover shadow-md max-h-60 overflow-y-auto divide-y">
-							{matchingProducts.map((p) => (
-								<div
-									key={p.id}
-									onClick={() => addProductToReturn(p)}
-									className="p-2.5 hover:bg-muted/50 flex items-center justify-between cursor-pointer text-xs"
-								>
-									<div>
-										<span className="font-semibold text-foreground block">{p.name}</span>
-										<span className="text-[11px] text-muted-foreground">
-											{p.sku} • {p.bikeModel} • Rate: Rs. {p.price}
-										</span>
-									</div>
-									<Button type="button" size="xs" className="h-6 text-[10px] gap-1">
-										<Plus className="size-2.5" /> Add
-									</Button>
-								</div>
-							))}
+								{isLookingUpInv ? <Loader2 className="size-3.5 animate-spin" /> : "Load Invoice"}
+							</Button>
 						</div>
-					)}
-				</div>
+						{linkedInvoiceNo && (
+							<Badge variant="secondary" className="text-xs font-mono">
+								Linked Invoice: #{linkedInvoiceNo}
+							</Badge>
+						)}
+					</div>
+
+					{/* Product Search */}
+					<div className="relative">
+						<Search className="size-4 absolute left-3 top-2.5 text-muted-foreground" />
+						<Input
+							placeholder="Search spare part by name, SKU, or bike model to add to return..."
+							value={productSearch}
+							onChange={(e) => setProductSearch(e.target.value)}
+							className="pl-9 h-9 text-xs"
+						/>
+						{matchingProducts.length > 0 && (
+							<div className="mt-1 rounded-xl border bg-popover shadow-md max-h-60 overflow-y-auto divide-y">
+								{matchingProducts.map((p) => (
+									<div
+										key={p.id}
+										onClick={() => addProductToReturn(p)}
+										className="p-2.5 hover:bg-muted/50 flex items-center justify-between cursor-pointer text-xs"
+									>
+										<div>
+											<span className="font-semibold text-foreground block">{p.name}</span>
+											<span className="text-[11px] text-muted-foreground">
+												{p.sku} • {p.bikeModel} • Rate: Rs. {p.price}
+											</span>
+										</div>
+										<Button type="button" size="xs" className="h-6 text-[10px] gap-1">
+											<Plus className="size-2.5" /> Add
+										</Button>
+									</div>
+								))}
+							</div>
+						)}
+					</div>
 
 				{/* Return Cart Table */}
 				<div className="rounded-xl border overflow-hidden">
@@ -666,21 +567,138 @@ export function SaleReturnsView() {
 						</tbody>
 					</table>
 				</div>
+				</div>
 
-				<div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-					<div className="text-xs font-mono text-muted-foreground flex items-center gap-3">
-						<span>Returned Qty: <strong className="text-foreground">{totalReturnQty} pcs</strong></span>
-						<span>•</span>
-						<span>Return Credit/Refund: <strong className="text-emerald-600 text-sm">Rs. {totalReturnAmount.toLocaleString()}</strong></span>
+				{/* RIGHT COLUMN: Customer & Branch + Refund Summary + Confirm (POS Style) */}
+				<div className="lg:col-span-4 space-y-4 lg:sticky lg:top-4">
+					<div className="rounded-2xl border bg-card p-4 shadow-xs space-y-3">
+						<h3 className="font-heading font-bold text-sm text-foreground">
+							Customer &amp; Return Details
+						</h3>
+						<div className="space-y-2.5">
+							<div className="space-y-1">
+								<label className="text-[11px] font-semibold text-foreground">Customer *</label>
+								<select
+									value={customerId}
+									onChange={(e) => {
+										const val = e.target.value;
+										setCustomerId(val);
+										if (val !== "walkin") setRefundMode("Ledger Credit");
+										else setRefundMode("Cash Refund");
+									}}
+									className="w-full h-9 px-2.5 rounded-lg border text-xs bg-background font-semibold"
+								>
+									<option value="walkin">Walk-in Customer</option>
+									{customers.map((c) => (
+										<option key={c.id} value={c.id}>
+											{c.name} ({c.city})
+										</option>
+									))}
+								</select>
+							</div>
+							<div className="space-y-1">
+								<label className="text-[11px] font-semibold text-foreground">Return to Branch *</label>
+								<select
+									value={branchId}
+									disabled={isStaffUser}
+									onChange={(e) => {
+										if (!isStaffUser) setBranchId(e.target.value);
+									}}
+									className="w-full h-9 px-2.5 rounded-lg border text-xs bg-background font-semibold disabled:opacity-70"
+								>
+									{branches.map((b) => (
+										<option key={b.id} value={b.id}>
+											{b.shortName} — {b.name}
+										</option>
+									))}
+								</select>
+							</div>
+							<div className="space-y-1">
+								<label className="text-[11px] font-semibold text-foreground">Return Date</label>
+								<Popover open={isDatePickerOpen} onOpenChange={setIsDatePickerOpen}>
+									<PopoverTrigger
+										render={
+											<Button
+												type="button"
+												variant="outline"
+												data-empty={!selectedReturnDateObj}
+												className="w-full h-9 justify-start text-left text-xs font-mono font-semibold bg-background text-foreground data-[empty=true]:text-muted-foreground cursor-pointer"
+											/>
+										}
+									>
+										<CalendarIcon className="size-3.5 mr-1.5 text-muted-foreground shrink-0" />
+										{selectedReturnDateObj ? format(selectedReturnDateObj, "dd MMM yyyy") : <span>Pick a date</span>}
+									</PopoverTrigger>
+									<PopoverContent className="w-auto p-0" align="start">
+										<Calendar
+											mode="single"
+											selected={selectedReturnDateObj}
+											onSelect={(d) => {
+												if (d) {
+													setReturnDate(format(d, "yyyy-MM-dd"));
+													setIsDatePickerOpen(false);
+												}
+											}}
+											disabled={(d) => d > new Date()}
+										/>
+									</PopoverContent>
+								</Popover>
+							</div>
+							<div className="space-y-1">
+								<label className="text-[11px] font-semibold text-foreground">Return Reason / Note</label>
+								<Input
+									placeholder="e.g. Wrong model / damaged box"
+									value={reason}
+									onChange={(e) => setReason(e.target.value)}
+									className="h-9 text-xs"
+								/>
+							</div>
+						</div>
 					</div>
-					<Button
-						type="submit"
-						disabled={isSubmitting || cart.length === 0}
-						className="h-9 px-5 text-xs font-bold gap-2 cursor-pointer"
-					>
-						{isSubmitting ? <Loader2 className="size-3.5 animate-spin" /> : <RotateCcw className="size-3.5" />}
-						Confirm Sale Return & Restore Stock
-					</Button>
+
+					<div className="rounded-2xl border bg-card p-4 shadow-xs space-y-3">
+						<h3 className="font-heading font-bold text-sm text-foreground">
+							Refund Summary &amp; Action
+						</h3>
+						<div className="space-y-1">
+							<label className="text-[11px] font-semibold text-foreground">Refund / Adjustment *</label>
+							<select
+								value={refundMode}
+								onChange={(e) =>
+									setRefundMode(e.target.value as "Ledger Credit" | "Cash Refund" | "Bank Refund")
+								}
+								className="w-full h-9 px-2.5 rounded-lg border text-xs bg-background font-semibold"
+							>
+								{customerId !== "walkin" && (
+									<option value="Ledger Credit">Credit to Customer Khata</option>
+								)}
+								<option value="Cash Refund">Cash Refund</option>
+								<option value="Bank Refund">Bank Refund</option>
+							</select>
+						</div>
+						<div className="p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/20 space-y-1">
+							<div className="flex items-center justify-between text-xs text-muted-foreground">
+								<span>Returned Qty</span>
+								<strong className="font-mono text-foreground">{totalReturnQty} pcs</strong>
+							</div>
+							<div className="flex items-center justify-between">
+								<span className="font-bold text-xs uppercase text-emerald-700 dark:text-emerald-400">
+									Return Credit / Refund
+								</span>
+								<strong className="font-mono font-black text-emerald-600 text-lg">
+									Rs. {totalReturnAmount.toLocaleString()}
+								</strong>
+							</div>
+						</div>
+						<Button
+							type="submit"
+							disabled={isSubmitting || cart.length === 0}
+							className="w-full h-10 text-xs font-bold gap-2 cursor-pointer"
+						>
+							{isSubmitting ? <Loader2 className="size-3.5 animate-spin" /> : <RotateCcw className="size-3.5" />}
+							Confirm Sale Return &amp; Restore Stock
+						</Button>
+					</div>
 				</div>
 			</form>
 

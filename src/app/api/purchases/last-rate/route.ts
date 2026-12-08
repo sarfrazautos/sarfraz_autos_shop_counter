@@ -38,13 +38,20 @@ export async function GET(req: NextRequest) {
     }
 
     const record = lastItem[0];
+    const computedSchemeNote =
+      record.freeQuantity > 0
+        ? `${record.quantity}+${record.freeQuantity} Free`
+        : record.isNetScheme
+          ? record.schemeNote || 'Net Scheme'
+          : record.schemeNote || 'Standard Rate';
+
     return NextResponse.json({
       hasHistory: true,
       lastRate: parseFloat(record.purchaseRate || '0'),
       quantity: record.quantity,
       freeQuantity: record.freeQuantity,
       isNetScheme: record.isNetScheme,
-      schemeNote: record.schemeNote || (record.freeQuantity > 0 ? `${record.quantity}+${record.freeQuantity} Free` : record.isNetScheme ? 'Net Scheme' : 'Standard Rate'),
+      schemeNote: computedSchemeNote,
       vendorName: record.vendorName,
       invoiceNumber: record.invoiceNumber,
       purchaseDate: record.purchaseDate,

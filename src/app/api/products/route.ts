@@ -60,17 +60,20 @@ export async function GET(req: NextRequest) {
     const totalPages = Math.ceil(totalCount / pageSize);
 
     const searchPhrase = search ? `%${search}%` : null;
+    const soldVolumeExpr = sql`COALESCE((SELECT SUM(oi.quantity) FROM order_items oi WHERE oi.product_id = ${products.id}), 0)`;
     const searchOrder = searchPhrase
       ? [
+          desc(products.isPinned),
           sql`CASE
             WHEN ${products.sku} ILIKE ${search} OR ${products.name} ILIKE ${search} THEN 0
             WHEN ${products.name} ILIKE ${`${search}%`} OR ${products.sku} ILIKE ${`${search}%`} THEN 1
             WHEN ${products.name} ILIKE ${searchPhrase} OR ${products.sku} ILIKE ${searchPhrase} THEN 2
             ELSE 3
           END`,
+          desc(soldVolumeExpr),
           products.name,
         ]
-      : [desc(products.createdAt)];
+      : [desc(products.isPinned), desc(products.createdAt)];
 
     // 2. Fetch items for current page with branch stocks, ranked by name/SKU relevance when searching
     const productRows = await db.query.products.findMany({
@@ -131,6 +134,7 @@ export async function GET(req: NextRequest) {
           unit: p.unit,
           imageUrl: p.imageUrl || '/logo.png',
           status: p.status,
+          isPinned: Boolean(p.isPinned),
           updatedAt: p.updatedAt ? new Date(p.updatedAt).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }) : 'Recent',
           branches: branchStockList,
           tradeScheme: activeScheme,
@@ -152,6 +156,7 @@ export async function GET(req: NextRequest) {
         unit: p.unit,
         imageUrl: p.imageUrl || '/logo.png',
         status: p.status,
+        isPinned: Boolean(p.isPinned),
         updatedAt: p.updatedAt ? new Date(p.updatedAt).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }) : 'Recent',
         branches: branchStockList,
         tradeScheme: activeScheme,

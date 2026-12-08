@@ -26,9 +26,43 @@ import {
 	Filter,
 	Sparkles,
 	PackageCheck,
+	Plus,
+	ShoppingCart,
+	Copy,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
+import { Input } from "@/components/ui/input";
+import { toast } from "@/components/ui/toast";
+
+interface LiveStockAlert {
+	id: string;
+	productId: string;
+	productName: string;
+	sku: string;
+	bikeModel: string;
+	branchId: string;
+	branchName: string;
+	branchShortName: string;
+	stockQuantity: number;
+	lowStockThreshold: number;
+	costPrice: number;
+	unit: string;
+}
+
+interface ReorderQueueItem {
+	id: string;
+	productId: string;
+	branchId: string;
+	requestedQty: number;
+	productName: string;
+	sku: string;
+	bikeModel: string;
+	costPrice: number;
+	currentBranchStock: number;
+	branchShortName: string;
+	unit: string;
+}
 
 export type NotificationType = "orders" | "stock" | "attendance" | "pricing" | "system";
 
@@ -209,6 +243,73 @@ export function NotificationsView() {
 
 	// Unread count
 	const unreadCount = notifData?.unreadCount ?? notifications.filter((n) => !n.read).length;
+	const stockAlerts: LiveStockAlert[] = (notifData as { stockAlerts?: LiveStockAlert[] })?.stockAlerts || [];
+
+	const { data: reorderData } = useQuery({
+		queryKey: ["reorder-list"],
+		queryFn: async () => {
+			const res = await fetch("/api/reorder-list");
+			return res.json();
+		},
+		staleTime: 1000 * 30,
+	});
+	const reorderList: ReorderQueueItem[] = reorderData?.data || [];
+	const reorderKeySet = useMemo(
+		() => new Set(reorderList.map((r) => `${r.productId}:${r.branchId}`)),
+		[reorderList]
+	);
+
+	const handleAddToReorder = async (alertItem: LiveStockAlert) => {
+		const suggestedQty = alertItem.stockQuantity < 0
+			? Math.abs(alertItem.stockQuantity) + Math.max(10, alertItem.lowStockThreshold || 10)
+			: Math.max(10, (alertItem.lowStockThreshold || 15) - alertItem.stockQuantity);
+		try {
+			const res = await fetch("/api/reorder-list", {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({
+					productId: alertItem.productId,
+					branchId: alertItem.branchId,
+					requestedQty: suggestedQty,
+				}),
+			});
+			const json = await res.json();
+			if (res.ok && json.success) {
+				queryClient.invalidateQueries({ queryKey: ["reorder-list"] });
+				toast.add({
+					title: json.alreadyQueued ? "Already in Reorder List" : "Added to Vendor Reorder",
+					description: json.message,
+					type: "success",
+				});
+			}
+		} catch {
+			toast.add({ title: "Error", description: "Failed to add to reorder list.", type: "error" });
+		}
+	};
+
+	const handleUpdateReorderQty = async (id: string, qty: number) => {
+		if (qty < 1) return;
+		await fetch("/api/reorder-list", {
+			method: "PATCH",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify({ id, requestedQty: qty }),
+		});
+		queryClient.invalidateQueries({ queryKey: ["reorder-list"] });
+	};
+
+	const handleRemoveReorderItem = async (id: string) => {
+		await fetch(`/api/reorder-list?id=${encodeURIComponent(id)}`, { method: "DELETE" });
+		queryClient.invalidateQueries({ queryKey: ["reorder-list"] });
+	};
+
+	const handleCopyReorderForVendor = async () => {
+		const lines = reorderList.map(
+			(item, i) => `${i + 1}. ${item.productName} (${item.sku}) — Qty: ${item.requestedQty} ${item.unit} [${item.branchShortName}]`
+		);
+		const text = `Vendor Reorder List (${reorderList.length} items):\n` + lines.join("\n");
+		await navigator.clipboard.writeText(text);
+		toast.add({ title: "Copied", description: "Vendor reorder list copied for WhatsApp.", type: "success" });
+	};
 
 	// Filter notifications
 	const filteredNotifications = useMemo(() => {
@@ -297,7 +398,11 @@ export function NotificationsView() {
 				</div>
 
 				{/* Top Global Actions */}
-				<div className="flex items-center gap-2">
+				<div className="flex flex-wrap items-center gap-2">
+					<Badge variant="outline" className="gap-1.5 py-1 px-2.5 bg-rose-500/10 text-rose-700 dark:text-rose-400 border-rose-500/20">
+						<AlertTriangle className="size-3.5" />
+						{stockAlerts.length} Low / Minus Stock
+					</Badge>
 					<Button
 						variant="outline"
 						size="sm"
@@ -362,6 +467,7 @@ export function NotificationsView() {
 				>
 					<AlertTriangle className="size-3 text-amber-500" />
 					<span>Stock Alerts</span>
+					<span className="font-mono text-[10px] opacity-80">({stockAlerts.length})</span>
 				</button>
 
 				<button
@@ -404,9 +510,131 @@ export function NotificationsView() {
 				</button>
 			</div>
 
+			{/* Vendor Reorder Queue Panel */}
+			{reorderList.length > 0 && (
+				<div className="rounded-xl border border-primary/30 bg-primary/5 p-4 space-y-3">
+					<div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+						<div>
+							<h3 className="text-sm font-bold text-foreground flex items-center gap-2">
+								<ShoppingCart className="size-4 text-primary" />
+								Vendor Reorder List ({reorderList.length} items)
+							</h3>
+							<p className="text-xs text-muted-foreground">
+								Adjust quantities and convert directly into an Inward Purchase Bill or copy for WhatsApp.
+							</p>
+						</div>
+						<div className="flex flex-wrap items-center gap-2">
+							<Button size="sm" variant="outline" onClick={handleCopyReorderForVendor} className="h-8 text-xs gap-1.5 cursor-pointer">
+								<Copy className="size-3.5" />
+								Copy for Vendor
+							</Button>
+							<Button
+								size="sm"
+								className="h-8 text-xs gap-1.5 cursor-pointer"
+								render={<Link href="/dashboard/purchases?fromReorder=true" />}
+								nativeButton={false}
+							>
+								<ShoppingCart className="size-3.5" />
+								Create Purchase Bill
+							</Button>
+						</div>
+					</div>
+					<div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+						{reorderList.map((r) => (
+							<div key={r.id} className="flex items-center justify-between gap-2 p-2.5 rounded-lg border bg-card text-xs">
+								<div className="min-w-0 flex-1">
+									<div className="font-semibold truncate">{r.productName}</div>
+									<div className="text-[11px] text-muted-foreground flex items-center gap-2">
+										<span>{r.branchShortName}</span>
+										<span>•</span>
+										<span className={r.currentBranchStock <= 0 ? "text-rose-600 font-bold" : "text-amber-600 font-semibold"}>
+											Stock: {r.currentBranchStock} {r.unit}
+										</span>
+										<span>•</span>
+										<span>Est. Rs. {r.costPrice.toLocaleString()}</span>
+									</div>
+								</div>
+								<div className="flex items-center gap-1.5 shrink-0">
+									<Input
+										type="number"
+										min={1}
+										defaultValue={r.requestedQty}
+										onBlur={(e) => handleUpdateReorderQty(r.id, Number(e.target.value) || 1)}
+										className="w-16 h-7 text-xs text-center font-mono"
+									/>
+									<button
+										type="button"
+										onClick={() => handleRemoveReorderItem(r.id)}
+										className="p-1 text-muted-foreground hover:text-rose-600 cursor-pointer"
+										title="Remove from Reorder List"
+									>
+										<Trash2 className="size-3.5" />
+									</button>
+								</div>
+							</div>
+						))}
+					</div>
+				</div>
+			)}
+
 			{/* Notifications List */}
 			<div className="flex flex-col gap-2.5">
-				{filteredNotifications.length > 0 ? (
+				{selectedTab === "stock" ? (
+					stockAlerts.length > 0 ? (
+						stockAlerts.map((sa) => {
+							const isMinus = sa.stockQuantity <= 0;
+							const alreadyQueued = reorderKeySet.has(`${sa.productId}:${sa.branchId}`);
+							return (
+								<div
+									key={sa.id}
+									className={`p-4 rounded-xl border flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
+										isMinus
+											? "bg-rose-500/5 border-rose-500/30"
+											: "bg-amber-500/5 border-amber-500/25"
+									}`}
+								>
+									<div className="flex items-start gap-3 min-w-0 flex-1">
+										<div className={`size-9 rounded-lg flex items-center justify-center shrink-0 ${isMinus ? "bg-rose-500/15 text-rose-600" : "bg-amber-500/15 text-amber-600"}`}>
+											<AlertTriangle className="size-4" />
+										</div>
+										<div className="min-w-0 space-y-1">
+											<div className="flex flex-wrap items-center gap-2">
+												<Badge variant={isMinus ? "destructive" : "outline"} className="text-[10px]">
+													{isMinus ? (sa.stockQuantity < 0 ? "Minus Stock" : "Out of Stock") : "Low Stock"}
+												</Badge>
+												<span className="text-[11px] text-muted-foreground flex items-center gap-1">
+													<Store className="size-3" />
+													{sa.branchShortName || sa.branchName}
+												</span>
+												<span className="font-mono text-[10px] text-muted-foreground">{sa.sku}</span>
+											</div>
+											<h4 className="text-sm font-semibold text-foreground truncate">{sa.productName}</h4>
+											<p className="text-xs text-muted-foreground">
+												Current Stock: <strong className={isMinus ? "text-rose-600" : "text-amber-600"}>{sa.stockQuantity} {sa.unit}</strong> • Threshold: {sa.lowStockThreshold} • Cost: Rs. {sa.costPrice.toLocaleString()}
+											</p>
+										</div>
+									</div>
+									<div className="flex items-center gap-2 shrink-0">
+										<Button
+											size="sm"
+											variant={alreadyQueued ? "outline" : "default"}
+											onClick={() => handleAddToReorder(sa)}
+											className="h-8 text-xs gap-1.5 cursor-pointer"
+										>
+											{alreadyQueued ? <Check className="size-3.5 text-emerald-600" /> : <Plus className="size-3.5" />}
+											{alreadyQueued ? "Queued" : "Add to Reorder"}
+										</Button>
+									</div>
+								</div>
+							);
+						})
+					) : (
+						<div className="rounded-xl border border-dashed bg-card/40 p-12 text-center flex flex-col items-center justify-center gap-3">
+							<PackageCheck className="size-8 text-emerald-600" />
+							<p className="text-sm font-semibold">All branches have healthy stock!</p>
+						</div>
+					)
+				) : filteredNotifications.length > 0 ? (
 					filteredNotifications.map((item) => (
 						<div
 							key={item.id}

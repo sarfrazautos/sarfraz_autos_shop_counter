@@ -44,6 +44,7 @@ import { CustomerLedgerSkeleton } from "@/components/Skeletons";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
+import { toast } from "@/components/ui/toast";
 import {
 	Select,
 	SelectContent,
@@ -106,15 +107,25 @@ export function LedgerView() {
 			const res = await fetch(`/api/orders/${encodeURIComponent(lookupKey)}`);
 			const json = await res.json();
 			if (!res.ok || !json.success || !json.data) {
-				setInvoiceLookupError(
-					`Invoice ${tx.voucherNo} was not found in Orders & Sales (it may have been deleted earlier, leaving only this ledger entry).`
-				);
+				const msg = `Invoice ${tx.voucherNo} was not found in Orders & Sales (it may have been deleted earlier, leaving only this ledger entry).`;
+				setInvoiceLookupError(msg);
+				toast.add({
+					title: "Invoice Record Not Found",
+					description: msg,
+					type: "error",
+				});
 				return;
 			}
 			setInvoiceOrder(json.data);
 			setIsInvoiceOpen(true);
 		} catch {
-			setInvoiceLookupError(`Failed to load invoice ${tx.voucherNo}.`);
+			const msg = `Failed to load invoice ${tx.voucherNo}.`;
+			setInvoiceLookupError(msg);
+			toast.add({
+				title: "Lookup Failed",
+				description: msg,
+				type: "error",
+			});
 		} finally {
 			setLoadingVoucherId(null);
 		}
