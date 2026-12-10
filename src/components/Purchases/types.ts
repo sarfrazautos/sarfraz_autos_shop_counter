@@ -11,6 +11,8 @@ export interface PurchaseItem {
 	quantity: number;
 	freeQuantity: number;
 	savedFreeQuantity?: number;
+	savedPurchaseRate?: number;
+	savedQuantity?: number;
 	isNetScheme: boolean;
 	schemeNote?: string | null;
 	lineTotal: number;
@@ -62,6 +64,8 @@ export interface ExcelImportRow {
 	quantity: number;
 	freeQuantity: number;
 	savedFreeQuantity?: number;
+	savedPurchaseRate?: number;
+	savedQuantity?: number;
 	isNetScheme: boolean;
 	schemeNote?: string;
 	lineTotal: number;

@@ -372,12 +372,17 @@ export async function POST(req: NextRequest) {
         );
       }
 
+      const billDiscountRatio = subtotal > 0 ? computedDiscount / subtotal : 0;
+      const effectiveLandedCost = Number(
+        (Number(agg.latestRate) * (1 - billDiscountRatio)).toFixed(2)
+      ).toFixed(2);
+
       batchStatements.push(
         db
           .update(products)
           .set({
             totalStock: sql`${products.totalStock} + ${agg.totalQty}`,
-            costPrice: agg.latestRate,
+            costPrice: effectiveLandedCost,
             updatedAt: new Date(),
           })
           .where(eq(products.id, prodId))

@@ -77,6 +77,10 @@ export function ExcelPurchaseImport({
 	const fileInputRef = useRef<HTMLInputElement | null>(null);
 
 	const [catalogProducts, setCatalogProducts] = useState<ProductItem[]>(propProducts || []);
+	const [tradeSchemesMap, setTradeSchemesMap] = useState<
+		Map<string, { schemeType: string; buyQuantity: number; freeQuantity: number; netSchemeRate: number }>
+	>(new Map());
+	const [draftInputs, setDraftInputs] = useState<Record<string, string>>({});
 	const [isDragging, setIsDragging] = useState(false);
 	const [fileName, setFileName] = useState<string | null>(null);
 	const [rows, setRows] = useState<ExcelImportRow[]>([]);
@@ -122,6 +126,29 @@ export function ExcelPurchaseImport({
 				if (Array.isArray(list)) setCatalogProducts(list);
 			})
 			.catch((err) => console.error("Failed to fetch catalog products:", err));
+		fetch("/api/trade-schemes")
+			.then((r) => r.json())
+			.then((d) => {
+				const list = d.data || d.schemes;
+				if (Array.isArray(list)) {
+					const map = new Map<
+						string,
+						{ schemeType: string; buyQuantity: number; freeQuantity: number; netSchemeRate: number }
+					>();
+					for (const s of list) {
+						if (s.productId && s.isActive !== false && !map.has(s.productId)) {
+							map.set(s.productId, {
+								schemeType: s.schemeType,
+								buyQuantity: Number(s.buyQuantity || 0),
+								freeQuantity: Number(s.freeQuantity || 0),
+								netSchemeRate: Number(s.netSchemeRate || 0),
+							});
+						}
+					}
+					setTradeSchemesMap(map);
+				}
+			})
+			.catch(() => {});
 	}, [propProducts]);
 
 	useEffect(() => {
@@ -173,6 +200,7 @@ export function ExcelPurchaseImport({
 		});
 
 		setRows(mapped);
+		setDraftInputs({});
 		toast.success(`Parsed ${mapped.length} items from ${uploadedName}`);
 	};
 
@@ -220,6 +248,11 @@ export function ExcelPurchaseImport({
 					const lp = Number(updated.listPrice ?? updated.purchaseRate ?? 0);
 					const dp = Math.max(0, Math.min(100, Number(updated.discountPercent ?? 0)));
 					updated.purchaseRate = Number((lp * (1 - dp / 100)).toFixed(2));
+					setDraftInputs((d) => {
+						const copy = { ...d };
+						delete copy[`${id}:purchaseRate`];
+						return copy;
+					});
 				}
 
 				updated.lineTotal = Number((updated.purchaseRate * updated.quantity).toFixed(2));
@@ -227,6 +260,31 @@ export function ExcelPurchaseImport({
 				return updated;
 			})
 		);
+	};
+
+	const setDecimalDraftAndRow = (
+		rowId: string,
+		field: "listPrice" | "discountPercent" | "purchaseRate",
+		rawValue: string
+	) => {
+		const cleaned = rawValue.replace(/[^0-9.]/g, "");
+		const firstDot = cleaned.indexOf(".");
+		const normalized =
+			firstDot >= 0
+				? `${cleaned.slice(0, firstDot + 1)}${cleaned.slice(firstDot + 1).replace(/\./g, "")}`
+				: cleaned;
+		setDraftInputs((prev) => ({ ...prev, [`${rowId}:${field}`]: normalized }));
+		const num = normalized === "" || normalized === "." ? 0 : parseFloat(normalized) || 0;
+		handleRowChange(rowId, field, num);
+	};
+
+	const clearDecimalDraft = (rowId: string, field: "listPrice" | "discountPercent" | "purchaseRate") => {
+		setDraftInputs((prev) => {
+			if (!(`${rowId}:${field}` in prev)) return prev;
+			const copy = { ...prev };
+			delete copy[`${rowId}:${field}`];
+			return copy;
+		});
 	};
 
 	const handleAssignCatalogProduct = (rowId: string, productId: string) => {
@@ -248,27 +306,90 @@ export function ExcelPurchaseImport({
 		);
 	};
 
-	const toggleNetScheme = (id: string) => {
-		setRows((prev) =>
-			prev.map((r) => {
-				if (r.id !== id) return r;
-				const nextNet = !r.isNetScheme;
-				const buyQty = r.quantity || 10;
-				const freeQty = r.freeQuantity || 1;
-				let newRate = r.purchaseRate;
-				if (nextNet) {
-					newRate = Number(((r.purchaseRate * buyQty) / (buyQty + freeQty)).toFixed(2));
+	const applyNetSchemeToRow = (r: ExcelImportRow, nextNet: boolean): ExcelImportRow => {
+		if (nextNet) {
+			if (r.isNetScheme) return r;
+			const origRate = r.purchaseRate;
+			const origBuyQty = r.quantity;
+			const origFreeQty = r.freeQuantity || 0;
+
+			if (origFreeQty > 0 && origBuyQty > 0) {
+				const totalUnits = origBuyQty + origFreeQty;
+				const billedTotal = Number((origRate * origBuyQty).toFixed(2));
+				const newRate = Number((billedTotal / totalUnits).toFixed(2));
+				return {
+					...r,
+					isNetScheme: true,
+					savedPurchaseRate: origRate,
+					savedQuantity: origBuyQty,
+					savedFreeQuantity: origFreeQty,
+					purchaseRate: newRate,
+					quantity: totalUnits,
+					freeQuantity: 0,
+					lineTotal: billedTotal,
+					schemeNote: `Net Scheme (${origBuyQty}+${origFreeQty})`,
+				};
+			}
+
+			const scheme = r.productId ? tradeSchemesMap.get(r.productId) : undefined;
+			if (scheme) {
+				let newRate = origRate;
+				if ((scheme.schemeType === "net_rate" || scheme.schemeType === "flat_discount") && scheme.netSchemeRate > 0) {
+					newRate = Number(scheme.netSchemeRate.toFixed(2));
+				} else if (scheme.schemeType === "buy_x_get_y" && scheme.buyQuantity > 0 && scheme.freeQuantity > 0) {
+					newRate = Number(((origRate * scheme.buyQuantity) / (scheme.buyQuantity + scheme.freeQuantity)).toFixed(2));
 				}
 				return {
 					...r,
-					isNetScheme: nextNet,
+					isNetScheme: true,
+					savedPurchaseRate: origRate,
+					savedQuantity: origBuyQty,
+					savedFreeQuantity: origFreeQty,
 					purchaseRate: newRate,
-					freeQuantity: nextNet ? 0 : freeQty,
-					lineTotal: Number((newRate * r.quantity).toFixed(2)),
-					schemeNote: nextNet ? "Net Scheme Rate" : freeQty > 0 ? `+${freeQty} Free` : undefined,
+					lineTotal: Number((newRate * origBuyQty).toFixed(2)),
+					schemeNote: "Catalog Net Scheme",
 				};
-			})
-		);
+			}
+
+			return {
+				...r,
+				isNetScheme: true,
+				savedPurchaseRate: origRate,
+				savedQuantity: origBuyQty,
+				savedFreeQuantity: origFreeQty,
+				schemeNote: "Net Rate",
+			};
+		}
+
+		if (!r.isNetScheme) return r;
+		const restoredRate = r.savedPurchaseRate ?? r.purchaseRate;
+		const restoredQty = r.savedQuantity ?? r.quantity;
+		const restoredFree = r.savedFreeQuantity ?? r.freeQuantity;
+		return {
+			...r,
+			isNetScheme: false,
+			purchaseRate: restoredRate,
+			quantity: restoredQty,
+			freeQuantity: restoredFree,
+			lineTotal: Number((restoredRate * restoredQty).toFixed(2)),
+			schemeNote: restoredFree > 0 ? `+${restoredFree} Free` : undefined,
+		};
+	};
+
+	const toggleNetScheme = (id: string) => {
+		setDraftInputs((prev) => {
+			const copy = { ...prev };
+			delete copy[`${id}:purchaseRate`];
+			return copy;
+		});
+		setRows((prev) => prev.map((r) => (r.id === id ? applyNetSchemeToRow(r, !r.isNetScheme) : r)));
+	};
+
+	const allNetScheme = rows.length > 0 && rows.every((r) => r.isNetScheme);
+	const toggleAllNetScheme = () => {
+		const targetState = !allNetScheme;
+		setDraftInputs({});
+		setRows((prev) => prev.map((r) => applyNetSchemeToRow(r, targetState)));
 	};
 
 	const removeRow = (id: string) => {
@@ -589,7 +710,21 @@ export function ExcelPurchaseImport({
 										<th className="py-2 px-3 w-28 text-right">Net Cost</th>
 										<th className="py-2 px-3 w-28 text-center">Buy Qty</th>
 										<th className="py-2 px-3 w-24 text-center">FOC / Free</th>
-										<th className="py-2 px-3 w-24 text-center">Net Scheme</th>
+										<th className="py-2 px-3 w-28 text-center">
+											<button
+												type="button"
+												onClick={toggleAllNetScheme}
+												className={`inline-flex items-center gap-1 px-2 py-0.5 rounded border text-[10px] font-bold cursor-pointer transition-colors ${
+													allNetScheme
+														? "bg-amber-500/20 border-amber-500 text-amber-700 dark:text-amber-300"
+														: "bg-background hover:bg-muted text-foreground border-border"
+												}`}
+												title="Apply or reset Net Scheme for all rows"
+											>
+												<Zap className="size-2.5" />
+												{allNetScheme ? "All Net" : "Net Scheme"}
+											</button>
+										</th>
 										<th className="py-2 px-3 w-28 text-right">Total (PKR)</th>
 										<th className="py-2 px-2 w-8 text-center"></th>
 									</tr>
@@ -638,15 +773,14 @@ export function ExcelPurchaseImport({
 													type="text"
 													inputMode="decimal"
 													placeholder="0"
-													value={(row.listPrice ?? row.purchaseRate) > 0 ? String(row.listPrice ?? row.purchaseRate) : ""}
-													onChange={(e) => {
-														const cleaned = e.target.value.replace(/[^0-9.]/g, "");
-														handleRowChange(
-															row.id,
-															"listPrice",
-															cleaned === "" ? 0 : parseFloat(cleaned) || 0
-														);
-													}}
+													value={
+														draftInputs[`${row.id}:listPrice`] ??
+														((row.listPrice ?? row.purchaseRate) > 0
+															? String(row.listPrice ?? row.purchaseRate)
+															: "")
+													}
+													onChange={(e) => setDecimalDraftAndRow(row.id, "listPrice", e.target.value)}
+													onBlur={() => clearDecimalDraft(row.id, "listPrice")}
 													className="h-8 w-24 ml-auto text-xs font-mono text-right"
 												/>
 											</td>
@@ -655,15 +789,12 @@ export function ExcelPurchaseImport({
 													type="text"
 													inputMode="decimal"
 													placeholder="0"
-													value={(row.discountPercent ?? 0) > 0 ? String(row.discountPercent) : ""}
-													onChange={(e) => {
-														const cleaned = e.target.value.replace(/[^0-9.]/g, "");
-														handleRowChange(
-															row.id,
-															"discountPercent",
-															cleaned === "" ? 0 : parseFloat(cleaned) || 0
-														);
-													}}
+													value={
+														draftInputs[`${row.id}:discountPercent`] ??
+														((row.discountPercent ?? 0) > 0 ? String(row.discountPercent) : "")
+													}
+													onChange={(e) => setDecimalDraftAndRow(row.id, "discountPercent", e.target.value)}
+													onBlur={() => clearDecimalDraft(row.id, "discountPercent")}
 													className="h-8 w-16 mx-auto text-xs font-mono text-center"
 												/>
 											</td>
@@ -672,15 +803,12 @@ export function ExcelPurchaseImport({
 													type="text"
 													inputMode="decimal"
 													placeholder="0"
-													value={row.purchaseRate > 0 ? String(row.purchaseRate) : ""}
-													onChange={(e) => {
-														const cleaned = e.target.value.replace(/[^0-9.]/g, "");
-														handleRowChange(
-															row.id,
-															"purchaseRate",
-															cleaned === "" ? 0 : parseFloat(cleaned) || 0
-														);
-													}}
+													value={
+														draftInputs[`${row.id}:purchaseRate`] ??
+														(row.purchaseRate > 0 ? String(row.purchaseRate) : "")
+													}
+													onChange={(e) => setDecimalDraftAndRow(row.id, "purchaseRate", e.target.value)}
+													onBlur={() => clearDecimalDraft(row.id, "purchaseRate")}
 													className="h-8 w-24 ml-auto text-xs font-mono font-bold text-right"
 												/>
 											</td>
