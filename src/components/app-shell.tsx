@@ -1,10 +1,12 @@
 import { Suspense } from "react";
+import { connection } from "next/server";
 import { SidebarInset, SidebarProvider } from "@/components/ui/sidebar";
 import { AppHeader } from "@/components/app-header";
 import { AppSidebar } from "@/components/app-sidebar";
 import { getAdminSession } from "@/lib/session";
 
 async function AppSidebarWithSession({ pathname }: { pathname?: string }) {
+	await connection();
 	const sessionUser = await getAdminSession();
 	return <AppSidebar pathname={pathname} sessionUser={sessionUser} />;
 }

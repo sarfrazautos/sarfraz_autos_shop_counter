@@ -4,13 +4,45 @@ import { NextRequest, NextResponse } from "next/server";
 import { db, getTxDb } from "@/db";
 import {
 	purchases,
+	purchaseItems,
 	products,
 	productBranchStock,
+	branches,
 	vendors,
 	vendorLedgerTransactions,
 	notifications,
 } from "@/schema";
-import { and, eq, or, sql } from "drizzle-orm";
+import { and, eq, inArray, or, sql } from "drizzle-orm";
+import { z } from "zod";
+import { parseBackDateInput } from "@/lib/date-utils";
+
+const patchPurchaseSchema = z.object({
+	vendorId: z.string().trim().min(1, "Vendor is required").max(50),
+	invoiceNumber: z.string().trim().min(1, "Invoice / Bill # is required").max(100),
+	purchaseDate: z.string().trim().max(30).nullable().optional(),
+	branchId: z.string().trim().min(1).max(50).default("main"),
+	paidAmount: z.coerce.number().finite().min(0).max(100_000_000).default(0),
+	discountMode: z.enum(["percent", "fixed"]).default("percent"),
+	discountInput: z.coerce.number().finite().min(0).max(100_000_000).default(0),
+	discountAmount: z.coerce.number().finite().min(0).max(100_000_000).optional(),
+	remarks: z.string().trim().max(1000).nullable().optional(),
+	items: z
+		.array(
+			z.object({
+				productId: z.string().trim().min(1).max(50),
+				productName: z.string().trim().max(255).optional(),
+				sku: z.string().trim().max(100).optional(),
+				bikeModel: z.string().trim().max(100).optional(),
+				purchaseRate: z.coerce.number().finite().min(0).max(10_000_000),
+				quantity: z.coerce.number().int().min(1).max(1_000_000),
+				freeQuantity: z.coerce.number().int().min(0).max(1_000_000).default(0),
+				isNetScheme: z.boolean().default(false),
+				schemeNote: z.string().trim().max(255).nullable().optional(),
+			})
+		)
+		.min(1, "At least 1 item is required")
+		.max(500),
+});
 
 export async function GET(
 	_req: NextRequest,
@@ -195,6 +227,353 @@ export async function DELETE(
 		console.error("Error deleting purchase bill:", error);
 		return NextResponse.json(
 			{ success: false, error: error instanceof Error ? error.message : "Failed to delete purchase bill" },
+			{ status: 500 }
+		);
+	}
+}
+
+export async function PATCH(
+	req: NextRequest,
+	{ params }: { params: Promise<{ id: string }> }
+) {
+	try {
+		const authCheck = await requireAdmin(req);
+		if (authCheck.errorResponse) return authCheck.errorResponse;
+
+		const { id } = await params;
+		const key = String(id || "").trim();
+		if (!key) {
+			return NextResponse.json({ success: false, error: "Purchase ID is required" }, { status: 400 });
+		}
+
+		const body = await req.json();
+		const parsed = patchPurchaseSchema.safeParse(body);
+		if (!parsed.success) {
+			return NextResponse.json(
+				{ success: false, error: parsed.error.issues[0]?.message || "Invalid purchase edit payload" },
+				{ status: 400 }
+			);
+		}
+
+		const {
+			vendorId,
+			invoiceNumber,
+			purchaseDate,
+			branchId,
+			paidAmount,
+			discountMode,
+			discountInput,
+			discountAmount,
+			remarks,
+			items,
+		} = parsed.data;
+
+		const [vendorRecord, branchRecord] = await Promise.all([
+			db.query.vendors.findFirst({ where: eq(vendors.id, vendorId) }),
+			db.query.branches.findFirst({ where: eq(branches.id, branchId) }),
+		]);
+
+		if (!vendorRecord) {
+			return NextResponse.json({ success: false, error: "Selected vendor not found" }, { status: 404 });
+		}
+		if (!branchRecord) {
+			return NextResponse.json({ success: false, error: "Selected branch not found" }, { status: 404 });
+		}
+
+		const newProdIds = Array.from(new Set(items.map((it) => it.productId)));
+		const catalogProducts = await db.select().from(products).where(inArray(products.id, newProdIds));
+		const prodMap = new Map(catalogProducts.map((p) => [p.id, p]));
+		for (const pid of newProdIds) {
+			if (!prodMap.has(pid)) {
+				return NextResponse.json({ success: false, error: `Unknown product ID: ${pid}` }, { status: 400 });
+			}
+		}
+
+		let subtotal = 0;
+		const newStockAgg = new Map<string, { totalQty: number; latestRate: string }>();
+		const newItemRows = items.map((it, idx) => {
+			const prod = prodMap.get(it.productId)!;
+			const rate = Number(it.purchaseRate.toFixed(2));
+			const qty = Math.round(it.quantity);
+			const freeQty = Math.round(it.freeQuantity || 0);
+			const lineTotal = Number((rate * qty).toFixed(2));
+			subtotal = Number((subtotal + lineTotal).toFixed(2));
+
+			const prevAgg = newStockAgg.get(prod.id);
+			newStockAgg.set(prod.id, {
+				totalQty: (prevAgg?.totalQty || 0) + qty + freeQty,
+				latestRate: rate.toFixed(2),
+			});
+
+			return {
+				id: `PI-${crypto.randomUUID().slice(0, 10)}-${idx + 1}`,
+				productId: prod.id,
+				productName: prod.name,
+				sku: prod.sku,
+				bikeModel: prod.bikeModel,
+				purchaseRate: rate.toFixed(2),
+				quantity: qty,
+				freeQuantity: freeQty,
+				isNetScheme: Boolean(it.isNetScheme),
+				schemeNote: it.schemeNote?.trim() || null,
+				lineTotal: lineTotal.toFixed(2),
+			};
+		});
+
+		const computedDiscount =
+			discountAmount !== undefined
+				? Math.min(subtotal, Math.max(0, Number(discountAmount.toFixed(2))))
+				: discountMode === "percent"
+				? Math.min(subtotal, Number(((subtotal * Math.max(0, discountInput)) / 100).toFixed(2)))
+				: Math.min(subtotal, Math.max(0, Number(discountInput.toFixed(2))));
+
+		const netTotal = Math.max(0, Number((subtotal - computedDiscount).toFixed(2)));
+		const cleanPaid = Math.min(netTotal, Math.max(0, Number(paidAmount.toFixed(2))));
+		const balanceDue = Math.max(0, Number((netTotal - cleanPaid).toFixed(2)));
+		const paymentStatus = cleanPaid >= netTotal ? "Paid" : cleanPaid > 0 ? "Partial" : "Unpaid";
+		const effectiveDate = parseBackDateInput(purchaseDate);
+
+		const updated = await getTxDb().transaction(async (tx) => {
+			const existing = await tx.query.purchases.findFirst({
+				where: or(eq(purchases.id, key), eq(purchases.invoiceNumber, key)),
+				with: { items: true },
+			});
+			if (!existing) return null;
+
+			// 1. Reverse old stock from existing.branchId
+			const oldQtyByProd = new Map<string, number>();
+			for (const oldIt of existing.items || []) {
+				if (!oldIt.productId) continue;
+				const q = Number(oldIt.quantity || 0) + Number(oldIt.freeQuantity || 0);
+				if (q > 0) oldQtyByProd.set(oldIt.productId, (oldQtyByProd.get(oldIt.productId) || 0) + q);
+			}
+			for (const [pid, q] of oldQtyByProd.entries()) {
+				await tx
+					.update(productBranchStock)
+					.set({
+						stockQuantity: sql`GREATEST(0, ${productBranchStock.stockQuantity} - ${q})`,
+						updatedAt: new Date(),
+					})
+					.where(
+						and(
+							eq(productBranchStock.productId, pid),
+							eq(productBranchStock.branchId, existing.branchId)
+						)
+					);
+				await tx
+					.update(products)
+					.set({
+						totalStock: sql`GREATEST(0, ${products.totalStock} - ${q})`,
+						updatedAt: new Date(),
+					})
+					.where(eq(products.id, pid));
+			}
+
+			// 2. Apply new stock to branchId
+			const existingBranchRows = await tx
+				.select({ productId: productBranchStock.productId })
+				.from(productBranchStock)
+				.where(
+					and(
+						inArray(productBranchStock.productId, newProdIds),
+						eq(productBranchStock.branchId, branchId)
+					)
+				);
+			const existingBranchSet = new Set(existingBranchRows.map((r) => r.productId));
+
+			for (const [pid, agg] of newStockAgg.entries()) {
+				if (existingBranchSet.has(pid)) {
+					await tx
+						.update(productBranchStock)
+						.set({
+							stockQuantity: sql`${productBranchStock.stockQuantity} + ${agg.totalQty}`,
+							updatedAt: new Date(),
+						})
+						.where(and(eq(productBranchStock.productId, pid), eq(productBranchStock.branchId, branchId)));
+				} else {
+					await tx.insert(productBranchStock).values({
+						id: `stk-${crypto.randomUUID().slice(0, 12)}`,
+						productId: pid,
+						branchId,
+						stockQuantity: agg.totalQty,
+					});
+				}
+				await tx
+					.update(products)
+					.set({
+						totalStock: sql`${products.totalStock} + ${agg.totalQty}`,
+						costPrice: agg.latestRate,
+						updatedAt: new Date(),
+					})
+					.where(eq(products.id, pid));
+			}
+
+			// 3. Adjust Vendor Khata (supports transferring between vendors)
+			const oldNetImpact = Number(
+				(parseFloat(existing.totalAmount || "0") - parseFloat(existing.paidAmount || "0")).toFixed(2)
+			);
+			const newNetImpact = Number((netTotal - cleanPaid).toFixed(2));
+
+			await tx.delete(vendorLedgerTransactions).where(eq(vendorLedgerTransactions.purchaseId, existing.id));
+
+			if (existing.vendorId === vendorId) {
+				await tx.execute(sql`SELECT id FROM vendors WHERE id = ${vendorId} FOR UPDATE`);
+				const delta = Number((newNetImpact - oldNetImpact).toFixed(2));
+				const updVendor = await tx
+					.update(vendors)
+					.set({
+						currentBalance: sql`${vendors.currentBalance} + ${delta.toFixed(2)}::numeric`,
+					})
+					.where(eq(vendors.id, vendorId))
+					.returning({ currentBalance: vendors.currentBalance });
+				const postBal = parseFloat(updVendor[0]?.currentBalance || "0");
+				const balAfterBill = Number((postBal + cleanPaid).toFixed(2));
+
+				await tx.insert(vendorLedgerTransactions).values({
+					id: `VTX-${crypto.randomUUID().slice(0, 12)}`,
+					vendorId,
+					purchaseId: existing.id,
+					transactionType: "BILL",
+					amount: netTotal.toFixed(2),
+					balanceAfter: balAfterBill.toFixed(2),
+					paymentMode: "On Bill Credit",
+					referenceNumber: invoiceNumber,
+					proofAttachmentUrl: existing.billAttachmentUrl || null,
+					description: `Purchase Bill #${invoiceNumber} (Edited, ${newItemRows.length} items) [by ${authCheck.user.email}]`,
+					transactionDate: effectiveDate,
+				});
+				if (cleanPaid > 0) {
+					await tx.insert(vendorLedgerTransactions).values({
+						id: `VTX-${crypto.randomUUID().slice(0, 12)}`,
+						vendorId,
+						purchaseId: existing.id,
+						transactionType: "PAYMENT",
+						amount: cleanPaid.toFixed(2),
+						balanceAfter: postBal.toFixed(2),
+						paymentMode: "Cash / Bank",
+						referenceNumber: `PAY-${invoiceNumber}`,
+						proofAttachmentUrl: null,
+						description: `Payment against Bill #${invoiceNumber} [by ${authCheck.user.email}]`,
+						transactionDate: effectiveDate,
+					});
+				}
+			} else {
+				await tx.execute(sql`SELECT id FROM vendors WHERE id = ${existing.vendorId} FOR UPDATE`);
+				await tx.execute(sql`SELECT id FROM vendors WHERE id = ${vendorId} FOR UPDATE`);
+
+				if (oldNetImpact !== 0) {
+					await tx
+						.update(vendors)
+						.set({
+							currentBalance: sql`${vendors.currentBalance} - ${oldNetImpact.toFixed(2)}::numeric`,
+						})
+						.where(eq(vendors.id, existing.vendorId));
+				}
+
+				const updNewVendor = await tx
+					.update(vendors)
+					.set({
+						currentBalance: sql`${vendors.currentBalance} + ${newNetImpact.toFixed(2)}::numeric`,
+					})
+					.where(eq(vendors.id, vendorId))
+					.returning({ currentBalance: vendors.currentBalance });
+				const postBal = parseFloat(updNewVendor[0]?.currentBalance || "0");
+				const balAfterBill = Number((postBal + cleanPaid).toFixed(2));
+
+				await tx.insert(vendorLedgerTransactions).values({
+					id: `VTX-${crypto.randomUUID().slice(0, 12)}`,
+					vendorId,
+					purchaseId: existing.id,
+					transactionType: "BILL",
+					amount: netTotal.toFixed(2),
+					balanceAfter: balAfterBill.toFixed(2),
+					paymentMode: "On Bill Credit",
+					referenceNumber: invoiceNumber,
+					proofAttachmentUrl: existing.billAttachmentUrl || null,
+					description: `Purchase Bill #${invoiceNumber} (Transferred from ${existing.vendorName}) [by ${authCheck.user.email}]`,
+					transactionDate: effectiveDate,
+				});
+				if (cleanPaid > 0) {
+					await tx.insert(vendorLedgerTransactions).values({
+						id: `VTX-${crypto.randomUUID().slice(0, 12)}`,
+						vendorId,
+						purchaseId: existing.id,
+						transactionType: "PAYMENT",
+						amount: cleanPaid.toFixed(2),
+						balanceAfter: postBal.toFixed(2),
+						paymentMode: "Cash / Bank",
+						referenceNumber: `PAY-${invoiceNumber}`,
+						proofAttachmentUrl: null,
+						description: `Payment against Bill #${invoiceNumber} [by ${authCheck.user.email}]`,
+						transactionDate: effectiveDate,
+					});
+				}
+			}
+
+			// 4. Update purchase & replace items
+			await tx
+				.update(purchases)
+				.set({
+					invoiceNumber,
+					vendorId,
+					vendorName: vendorRecord.name,
+					branchId,
+					subtotalAmount: subtotal.toFixed(2),
+					discountMode,
+					discountAmount: computedDiscount.toFixed(2),
+					totalAmount: netTotal.toFixed(2),
+					paidAmount: cleanPaid.toFixed(2),
+					balanceDue: balanceDue.toFixed(2),
+					paymentStatus,
+					remarks: remarks?.trim() || null,
+					purchaseDate: effectiveDate,
+				})
+				.where(eq(purchases.id, existing.id));
+
+			await tx.delete(purchaseItems).where(eq(purchaseItems.purchaseId, existing.id));
+			await tx.insert(purchaseItems).values(
+				newItemRows.map((row) => ({
+					...row,
+					purchaseId: existing.id,
+				}))
+			);
+
+			await tx.insert(notifications).values({
+				id: `NOTIF-${crypto.randomUUID().slice(0, 12)}`,
+				title: `Purchase Bill #${invoiceNumber} Updated`,
+				description: `Updated purchase (${vendorRecord.name}, Rs. ${netTotal.toLocaleString()}) [by ${authCheck.user.email}]`,
+				notificationType: "orders",
+				branchId,
+				isRead: false,
+				isUrgent: false,
+				actionUrl: "/dashboard/purchases",
+				actionLabel: "View Purchases",
+				createdAt: new Date(),
+			});
+
+			return {
+				id: existing.id,
+				invoiceNumber,
+				vendorName: vendorRecord.name,
+				totalAmount: netTotal,
+				paidAmount: cleanPaid,
+				balanceDue,
+			};
+		});
+
+		if (!updated) {
+			return NextResponse.json({ success: false, error: "Purchase bill not found" }, { status: 404 });
+		}
+
+		return NextResponse.json({
+			success: true,
+			message: `Purchase Bill #${updated.invoiceNumber} updated successfully!`,
+			purchase: updated,
+		});
+	} catch (error: unknown) {
+		console.error("Error updating purchase bill:", error);
+		return NextResponse.json(
+			{ success: false, error: error instanceof Error ? error.message : "Failed to update purchase bill" },
 			{ status: 500 }
 		);
 	}

@@ -31,11 +31,16 @@ import type { VendorProfile } from "@/components/Vendors/types";
 import type { ProductItem } from "@/components/Products/types";
 import { BRANCHES, type BranchId } from "@/components/Counter/types";
 
-export function PurchaseEntryForm() {
+interface PurchaseEntryFormProps {
+	editPurchaseId?: string;
+}
+
+export function PurchaseEntryForm({ editPurchaseId }: PurchaseEntryFormProps = {}) {
+	const isEditMode = Boolean(editPurchaseId);
 	const router = useRouter();
 
 	// Tabs
-	const [activeTab, setActiveTab] = useState<"excel" | "manual">("excel");
+	const [activeTab, setActiveTab] = useState<"excel" | "manual">(isEditMode ? "manual" : "excel");
 
 	// Vendors & Products
 	const [vendors, setVendors] = useState<VendorProfile[]>([]);
@@ -88,7 +93,7 @@ export function PurchaseEntryForm() {
 
 				if (vData.vendors) {
 					setVendors(vData.vendors);
-					if (vData.vendors.length > 0) {
+					if (!editPurchaseId && vData.vendors.length > 0) {
 						setSelectedVendorId(vData.vendors[0].id);
 					}
 				}
@@ -96,7 +101,63 @@ export function PurchaseEntryForm() {
 				if (Array.isArray(loadedProducts)) {
 					setProductsList(loadedProducts);
 				}
-				if (typeof window !== "undefined" && new URLSearchParams(window.location.search).get("fromReorder") === "true") {
+
+				if (editPurchaseId) {
+					const editRes = await fetch(`/api/purchases/${encodeURIComponent(editPurchaseId)}`);
+					const editJson = await editRes.json();
+					if (!editRes.ok || !editJson.success || !editJson.data) {
+						throw new Error(editJson.error || "Purchase bill not found");
+					}
+					const p = editJson.data;
+					setSelectedVendorId(p.vendorId || "");
+					setBillNumber(p.invoiceNumber || "");
+					if (p.purchaseDate) {
+						setPurchaseDate(new Date(p.purchaseDate).toISOString().split("T")[0]);
+					}
+					if (p.branchId) setBranchId(p.branchId as BranchId);
+					setPaidAmount(Number(p.paidAmount || 0));
+					const mode = p.discountMode === "fixed" ? "fixed" : "percent";
+					setDiscountMode(mode);
+					const sub = Number(p.subtotalAmount || 0);
+					const discAmt = Number(p.discountAmount || 0);
+					if (mode === "percent" && sub > 0 && discAmt > 0) {
+						setDiscountInput(String(Number(((discAmt / sub) * 100).toFixed(2))));
+					} else {
+						setDiscountInput(String(discAmt || 0));
+					}
+					setBillAttachmentUrl(p.billAttachmentUrl || null);
+					setRemarks(p.remarks || "");
+					if (Array.isArray(p.items)) {
+						setItems(
+							p.items.map((it: {
+								productId: string;
+								productName: string;
+								sku: string;
+								bikeModel: string;
+								purchaseRate: number;
+								quantity: number;
+								freeQuantity: number;
+								isNetScheme?: boolean;
+								schemeNote?: string | null;
+								lineTotal: number;
+							}) => ({
+								productId: it.productId,
+								productName: it.productName,
+								sku: it.sku,
+								bikeModel: it.bikeModel,
+								listPrice: Number(it.purchaseRate || 0),
+								discountPercent: 0,
+								catalogCost: Number(it.purchaseRate || 0),
+								purchaseRate: Number(it.purchaseRate || 0),
+								quantity: Number(it.quantity || 1),
+								freeQuantity: Number(it.freeQuantity || 0),
+								isNetScheme: Boolean(it.isNetScheme),
+								schemeNote: it.schemeNote || undefined,
+								lineTotal: Number(it.lineTotal || 0),
+							}))
+						);
+					}
+				} else if (typeof window !== "undefined" && new URLSearchParams(window.location.search).get("fromReorder") === "true") {
 					const rRes = await fetch("/api/reorder-list");
 					const rData = await rRes.json();
 					if (rRes.ok && rData.success && Array.isArray(rData.data) && rData.data.length > 0) {
@@ -136,7 +197,7 @@ export function PurchaseEntryForm() {
 			}
 		};
 		loadData();
-	}, []);
+	}, [editPurchaseId]);
 
 	// Filter products for quick search with multi-token + name/SKU relevance ranking
 	const [searchLimit, setSearchLimit] = useState(15);
@@ -409,11 +470,14 @@ export function PurchaseEntryForm() {
 		const vendor = vendors.find((v) => v.id === selectedVendorId);
 
 		try {
-			const res = await fetch("/api/purchases", {
-				method: "POST",
+			const endpoint = isEditMode && editPurchaseId
+				? `/api/purchases/${encodeURIComponent(editPurchaseId)}`
+				: "/api/purchases";
+			const res = await fetch(endpoint, {
+				method: isEditMode ? "PATCH" : "POST",
 				headers: {
 					"Content-Type": "application/json",
-					"Idempotency-Key": crypto.randomUUID(),
+					...(isEditMode ? {} : { "Idempotency-Key": crypto.randomUUID() }),
 				},
 				body: JSON.stringify({
 					vendorId: selectedVendorId,
@@ -425,13 +489,19 @@ export function PurchaseEntryForm() {
 					discountInput: rawDiscountVal,
 					discountAmount: discountValue,
 					billAttachmentUrl,
-					remarks: remarks || "Manual purchase entry",
+					remarks: remarks || (isEditMode ? "Edited purchase bill" : "Manual purchase entry"),
 					items,
 				}),
 			});
 
 			const data = await res.json();
 			if (!res.ok) throw new Error(data.error || "Failed to record purchase bill");
+
+			if (isEditMode) {
+				toast.success(data.message || "Purchase bill updated successfully!");
+				router.push("/dashboard/purchases");
+				return;
+			}
 
 			const okMsg = `Purchase bill #${data.purchase.invoiceNumber} recorded successfully! Stock added to inventory.`;
 			setSuccessMsg(okMsg);
@@ -467,15 +537,20 @@ export function PurchaseEntryForm() {
 					<div>
 						<h1 className="font-heading font-black text-xl text-foreground flex items-center gap-2">
 							<ShoppingCart className="size-5 text-primary" />
-							Enter Purchase Bill & Inward Stock
+							{isEditMode
+								? `Edit Purchase Bill ${billNumber ? `#${billNumber}` : ""}`
+								: "Enter Purchase Bill & Inward Stock"}
 						</h1>
 						<p className="text-xs text-muted-foreground mt-0.5">
-							Record vendor invoices, upload factory spreadsheets, and automatically update warehouse inventory
+							{isEditMode
+								? "Update vendor, discount, branch, or line items — stock & vendor Khata sync automatically"
+								: "Record vendor invoices, upload factory spreadsheets, and automatically update warehouse inventory"}
 						</p>
 					</div>
 				</div>
 
 				{/* Tab Switcher */}
+				{!isEditMode && (
 				<div className="flex items-center p-1 bg-muted rounded-xl border">
 					<button
 						type="button"
@@ -502,6 +577,7 @@ export function PurchaseEntryForm() {
 						Manual Item Entry
 					</button>
 				</div>
+				)}
 			</div>
 
 			{/* TAB 1: PDF / EXCEL BILL UPLOAD */}
@@ -1039,7 +1115,7 @@ export function PurchaseEntryForm() {
 										) : (
 											<CheckCircle2 className="size-4" />
 										)}
-										Save Purchase Bill &amp; Add to Stock
+										{isEditMode ? "Save Purchase Changes" : "Save Purchase Bill & Add to Stock"}
 									</Button>
 									{items.length > 0 && (
 										<Button

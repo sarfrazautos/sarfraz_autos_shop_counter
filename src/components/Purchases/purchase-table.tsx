@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState } from "react";
+import Link from "next/link";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -9,6 +10,7 @@ import {
 	Store,
 	FileText,
 	Eye,
+	Edit2,
 	Paperclip,
 	CheckCircle2,
 	Clock,
@@ -174,6 +176,18 @@ export function PurchaseTable({
 											<Eye className="size-3" />
 											View Bill
 										</Button>
+										<Link href={`/dashboard/purchases/edit/${encodeURIComponent(p.id)}`}>
+											<Button
+												type="button"
+												variant="outline"
+												size="xs"
+												className="h-7 px-2 text-[11px] gap-1 cursor-pointer font-semibold text-blue-600 border-blue-500/30 hover:bg-blue-500/10 hover:text-blue-700"
+												title="Edit Purchase Bill"
+											>
+												<Edit2 className="size-3" />
+												Edit
+											</Button>
+										</Link>
 										{onDeletePurchase && (
 											<Button
 												type="button"
