@@ -16,6 +16,7 @@ import {
 	ExternalLink,
 	Zap,
 	Gift,
+	Trash2,
 } from "lucide-react";
 import type { PurchaseRecord } from "./types";
 
@@ -23,9 +24,15 @@ interface PurchaseTableProps {
 	purchases: PurchaseRecord[];
 	isLoading: boolean;
 	onViewDetails: (purchase: PurchaseRecord) => void;
+	onDeletePurchase?: (purchase: PurchaseRecord) => void;
 }
 
-export function PurchaseTable({ purchases, isLoading, onViewDetails }: PurchaseTableProps) {
+export function PurchaseTable({
+	purchases,
+	isLoading,
+	onViewDetails,
+	onDeletePurchase,
+}: PurchaseTableProps) {
 	if (isLoading) {
 		return (
 			<div className="py-20 text-center text-xs text-muted-foreground space-y-2">
@@ -167,6 +174,19 @@ export function PurchaseTable({ purchases, isLoading, onViewDetails }: PurchaseT
 											<Eye className="size-3" />
 											View Bill
 										</Button>
+										{onDeletePurchase && (
+											<Button
+												type="button"
+												variant="outline"
+												size="xs"
+												onClick={() => onDeletePurchase(p)}
+												className="h-7 px-2 text-[11px] gap-1 cursor-pointer font-semibold text-rose-600 border-rose-500/30 hover:bg-rose-500/10 hover:text-rose-700"
+												title="Delete Purchase Bill & Reverse Stock"
+											>
+												<Trash2 className="size-3" />
+												Delete
+											</Button>
+										)}
 									</div>
 								</td>
 							</tr>

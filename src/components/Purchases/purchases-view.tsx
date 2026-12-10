@@ -18,7 +18,11 @@ import {
 	Zap,
 	Gift,
 	PackagePlus,
+	Trash2,
+	Loader2,
+	AlertTriangle,
 } from "lucide-react";
+import { toast } from "sonner";
 import Link from "next/link";
 import { PurchaseTable } from "./purchase-table";
 import type { PurchaseRecord } from "./types";
@@ -31,8 +35,32 @@ export function PurchasesView() {
 	const [selectedBranch, setSelectedBranch] = useState("all");
 	const [selectedStatus, setSelectedStatus] = useState("all");
 
-	// Detail Modal
+	// Detail Modal & Delete State
 	const [activePurchase, setActivePurchase] = useState<PurchaseRecord | null>(null);
+	const [deleteTarget, setDeleteTarget] = useState<PurchaseRecord | null>(null);
+	const [isDeleting, setIsDeleting] = useState(false);
+
+	const handleConfirmDelete = async () => {
+		if (!deleteTarget) return;
+		setIsDeleting(true);
+		try {
+			const res = await fetch(`/api/purchases/${encodeURIComponent(deleteTarget.id)}`, {
+				method: "DELETE",
+			});
+			const json = await res.json();
+			if (!res.ok || !json.success) {
+				throw new Error(json.error || "Failed to delete purchase bill");
+			}
+			toast.success(json.message || "Purchase bill deleted!");
+			setDeleteTarget(null);
+			if (activePurchase?.id === deleteTarget.id) setActivePurchase(null);
+			await fetchPurchases();
+		} catch (err: unknown) {
+			toast.error(err instanceof Error ? err.message : "Failed to delete purchase bill");
+		} finally {
+			setIsDeleting(false);
+		}
+	};
 
 	const fetchPurchases = async () => {
 		setIsLoading(true);
@@ -199,6 +227,7 @@ export function PurchasesView() {
 					purchases={purchases}
 					isLoading={isLoading}
 					onViewDetails={(p) => setActivePurchase(p)}
+					onDeletePurchase={(p) => setDeleteTarget(p)}
 				/>
 			</div>
 
@@ -363,6 +392,63 @@ export function PurchasesView() {
 								className="h-8 text-xs cursor-pointer"
 							>
 								Close
+							</Button>
+						</div>
+					</div>
+				</div>
+			)}
+
+			{/* Delete Confirmation Modal */}
+			{deleteTarget && (
+				<div
+					className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4"
+					onClick={() => !isDeleting && setDeleteTarget(null)}
+				>
+					<div
+						className="bg-card border rounded-2xl max-w-md w-full p-5 shadow-2xl space-y-4"
+						onClick={(e) => e.stopPropagation()}
+					>
+						<div className="flex items-start gap-3">
+							<div className="size-10 rounded-xl bg-rose-500/10 text-rose-600 flex items-center justify-center shrink-0">
+								<AlertTriangle className="size-5" />
+							</div>
+							<div>
+								<h3 className="font-heading font-bold text-base text-foreground">
+									Delete Purchase Bill #{deleteTarget.invoiceNumber}?
+								</h3>
+								<p className="text-xs text-muted-foreground mt-1">
+									Vendor: <strong>{deleteTarget.vendorName}</strong> • Total:{" "}
+									<strong>Rs. {deleteTarget.totalAmount.toLocaleString()}</strong>
+								</p>
+							</div>
+						</div>
+
+						<div className="rounded-xl border border-rose-500/30 bg-rose-500/10 p-3 text-xs text-rose-700 dark:text-rose-300">
+							This will permanently delete this purchase bill, deduct its received stock quantities from{" "}
+							<strong>{deleteTarget.branchShortName || deleteTarget.branchId}</strong>, and reverse the vendor&apos;s Khata balance.
+						</div>
+
+						<div className="flex items-center justify-end gap-2 pt-2">
+							<Button
+								type="button"
+								variant="outline"
+								size="sm"
+								disabled={isDeleting}
+								onClick={() => setDeleteTarget(null)}
+								className="h-8 text-xs cursor-pointer"
+							>
+								Cancel
+							</Button>
+							<Button
+								type="button"
+								variant="destructive"
+								size="sm"
+								disabled={isDeleting}
+								onClick={handleConfirmDelete}
+								className="h-8 text-xs font-bold gap-1.5 cursor-pointer"
+							>
+								{isDeleting ? <Loader2 className="size-3.5 animate-spin" /> : <Trash2 className="size-3.5" />}
+								{isDeleting ? "Deleting..." : "Yes, Delete Bill"}
 							</Button>
 						</div>
 					</div>
