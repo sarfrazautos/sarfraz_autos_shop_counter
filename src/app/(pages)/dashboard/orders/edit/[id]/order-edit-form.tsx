@@ -27,11 +27,18 @@ import {
 	AlertTriangle,
 	Loader2,
 	FileText,
+	Search,
+	Plus,
 } from "lucide-react";
 import type { OrderStatus, OrderType } from "@/components/Orders/types";
+import { CustomerSearchSelect } from "@/components/Counter/customer-search-select";
+import { fetchBankAccounts, type BankAccountItem } from "@/lib/api/bank-accounts/bank-accounts-api";
+import { fetchProducts } from "@/lib/api/products/products-api";
+import type { ProductItem } from "@/components/Products/types";
 
 interface EditableOrderItem {
 	id?: string;
+	productId: string;
 	name: string;
 	subLabel?: string;
 	quantity: number;
@@ -52,13 +59,19 @@ export function OrderEditForm({ orderId }: { orderId: string }) {
 
 	const order = data?.data;
 
+	const [customerId, setCustomerId] = useState("walkin");
 	const [customerName, setCustomerName] = useState("");
 	const [customerPhone, setCustomerPhone] = useState("");
 	const [customerCity, setCustomerCity] = useState("Karachi");
 	const [orderType, setOrderType] = useState<OrderType>("Wholesale");
 	const [orderStatus, setOrderStatus] = useState<OrderStatus>("Completed");
 	const [paymentMethod, setPaymentMethod] = useState("Cash on Counter");
+	const [bankAccounts, setBankAccounts] = useState<BankAccountItem[]>([]);
+	const [bankAccountId, setBankAccountId] = useState("");
 	const [items, setItems] = useState<EditableOrderItem[]>([]);
+	const [productSearch, setProductSearch] = useState("");
+	const [productSuggestions, setProductSuggestions] = useState<ProductItem[]>([]);
+	const [isSearchingProducts, setIsSearchingProducts] = useState(false);
 	const [discountMode, setDiscountMode] = useState<"fixed" | "percent">("fixed");
 	const [discountInput, setDiscountInput] = useState<string>("0");
 	const [shippingCharges, setShippingCharges] = useState(0);
@@ -69,13 +82,51 @@ export function OrderEditForm({ orderId }: { orderId: string }) {
 	const [feedbackMsg, setFeedbackMsg] = useState<{ type: "success" | "error"; text: string } | null>(null);
 
 	useEffect(() => {
+		fetchBankAccounts(true)
+			.then((res) => {
+				if (res.success && Array.isArray(res.data)) {
+					setBankAccounts(res.data);
+				}
+			})
+			.catch(() => {});
+	}, []);
+
+	useEffect(() => {
+		const term = productSearch.trim();
+		if (!term) {
+			setProductSuggestions([]);
+			return;
+		}
+		let cancelled = false;
+		const timer = setTimeout(async () => {
+			setIsSearchingProducts(true);
+			try {
+				const res = await fetchProducts({ search: term, limit: 15 });
+				if (!cancelled && res?.data) {
+					setProductSuggestions(res.data);
+				}
+			} catch {
+				// ignore search errors
+			} finally {
+				if (!cancelled) setIsSearchingProducts(false);
+			}
+		}, 220);
+		return () => {
+			cancelled = true;
+			clearTimeout(timer);
+		};
+	}, [productSearch]);
+
+	useEffect(() => {
 		if (order) {
+			setCustomerId(order.customerId || "walkin");
 			setCustomerName(order.customerName || "");
 			setCustomerPhone(order.customerPhone === "N/A" ? "" : order.customerPhone || "");
 			setCustomerCity(order.customerCity || "Karachi");
 			setOrderType(order.type || "Wholesale");
 			setOrderStatus(order.status || "Completed");
 			setPaymentMethod(order.paymentMethod || "Cash on Counter");
+			setBankAccountId(order.bankAccountId || "");
 			const initialDiscount = Number(order.discountAmount) || 0;
 			setDiscountMode("fixed");
 			setDiscountInput(initialDiscount > 0 ? String(initialDiscount) : "0");
@@ -88,6 +139,7 @@ export function OrderEditForm({ orderId }: { orderId: string }) {
 				setItems(
 					order.items.map((it: any) => ({
 						id: it.id,
+						productId: it.productId || "",
 						name: it.name || "Item",
 						subLabel: it.subLabel || "",
 						quantity: Number(it.quantity) || 1,
@@ -180,6 +232,41 @@ export function OrderEditForm({ orderId }: { orderId: string }) {
 		setItems((prev) => prev.filter((_, i) => i !== index));
 	};
 
+	const handleAddProduct = (prod: ProductItem) => {
+		const rate =
+			orderType === "Retail"
+				? Number(prod.retailPrice || prod.price || 0)
+				: Number(prod.price || prod.retailPrice || 0);
+		setItems((prev) => {
+			const existingIdx = prev.findIndex((i) => i.productId === prod.id);
+			if (existingIdx >= 0) {
+				const copy = [...prev];
+				const nextQty = copy[existingIdx].quantity + 1;
+				copy[existingIdx] = {
+					...copy[existingIdx],
+					quantity: nextQty,
+					total: Number((nextQty * copy[existingIdx].rate).toFixed(2)),
+				};
+				return copy;
+			}
+			return [
+				...prev,
+				{
+					productId: prod.id,
+					name: prod.name,
+					subLabel: `${prod.sku} • ${prod.bikeModel}`,
+					quantity: 1,
+					freeQuantity: 0,
+					isSchemeApplied: false,
+					rate,
+					total: rate,
+				},
+			];
+		});
+		setProductSearch("");
+		setProductSuggestions([]);
+	};
+
 	const handleSubmit = async (e: React.FormEvent) => {
 		e.preventDefault();
 		if (!order) return;
@@ -187,8 +274,11 @@ export function OrderEditForm({ orderId }: { orderId: string }) {
 		setIsSubmitting(true);
 		setFeedbackMsg(null);
 
+		const selectedBank = bankAccounts.find((b) => b.id === bankAccountId);
+
 		try {
 			await updateOrder(order.id, {
+				customerId,
 				customerName: customerName.trim() || "Walk-in Retail Customer",
 				customerPhone: customerPhone.trim(),
 				customerCity: customerCity.trim() || "Karachi",
@@ -201,22 +291,31 @@ export function OrderEditForm({ orderId }: { orderId: string }) {
 				totalAmount: netBill,
 				cashReceived,
 				onlineReceived,
+				bankAccountId: onlineReceived > 0 ? bankAccountId || null : null,
+				bankAccountName:
+					onlineReceived > 0 && selectedBank
+						? `${selectedBank.bankName} (${selectedBank.accountNumber})`
+						: null,
 				changeReturned: totalReceived > netBill ? totalReceived - netBill : 0,
 				netBalanceAdded: balanceDue,
 				remarks: remarks.trim(),
 				items: items.map((it) => ({
 					id: it.id,
+					productId: it.productId,
 					name: it.name,
 					quantity: it.quantity,
 					freeQuantity: it.freeQuantity || 0,
 					isSchemeApplied: Boolean(it.isSchemeApplied || (it.freeQuantity || 0) > 0),
+					unitRate: it.rate,
 					rate: it.rate,
 					lineTotal: it.quantity * it.rate,
 				})),
-			});
+			} as any);
 
 			queryClient.invalidateQueries({ queryKey: queryKeys.orders.all });
 			queryClient.invalidateQueries({ queryKey: ["order", orderId] });
+			queryClient.invalidateQueries({ queryKey: queryKeys.customers.all });
+			queryClient.invalidateQueries({ queryKey: queryKeys.ledger.all });
 			setFeedbackMsg({ type: "success", text: "Order updated successfully! Redirecting to orders..." });
 
 			setTimeout(() => {
@@ -332,6 +431,22 @@ export function OrderEditForm({ orderId }: { orderId: string }) {
 						<User className="size-4 text-primary" />
 						Customer & Delivery Information
 					</h3>
+					<div className="space-y-3">
+						<div className="space-y-1">
+							<label className="text-xs font-semibold text-muted-foreground">
+								Switch / Select Customer (Khata or Walk-in):
+							</label>
+							<CustomerSearchSelect
+								selectedCustomerId={customerId}
+								onSelectCustomer={(cust) => {
+									const nextId = cust.id || "walkin";
+									setCustomerId(nextId);
+									setCustomerName(cust.name || "Walk-in Retail Rider");
+									setCustomerPhone(cust.phone === "--" ? "" : cust.phone || "");
+									setCustomerCity(cust.city === "--" ? "Karachi" : cust.city || "Karachi");
+								}}
+							/>
+						</div>
 					<div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-3.5">
 						<div className="space-y-1 sm:col-span-2">
 							<label className="text-xs font-semibold text-muted-foreground">
@@ -365,6 +480,7 @@ export function OrderEditForm({ orderId }: { orderId: string }) {
 								className="h-9 text-xs bg-background"
 							/>
 						</div>
+					</div>
 					</div>
 				</div>
 
@@ -472,6 +588,43 @@ export function OrderEditForm({ orderId }: { orderId: string }) {
 								</span>
 							)}
 						</span>
+					</div>
+
+					{/* Add New Product to Order */}
+					<div className="relative">
+						<Search className="size-3.5 text-muted-foreground absolute left-3 top-1/2 -translate-y-1/2" />
+						<Input
+							value={productSearch}
+							onChange={(e) => setProductSearch(e.target.value)}
+							placeholder="Search and add spare part to this order (name, SKU, model)..."
+							className="h-9 pl-9 text-xs bg-background"
+						/>
+						{isSearchingProducts && (
+							<Loader2 className="size-3.5 animate-spin text-primary absolute right-3 top-1/2 -translate-y-1/2" />
+						)}
+						{productSuggestions.length > 0 && (
+							<div className="absolute z-30 left-0 right-0 mt-1 rounded-xl border bg-popover shadow-lg max-h-56 overflow-y-auto divide-y">
+								{productSuggestions.map((p) => (
+									<button
+										key={p.id}
+										type="button"
+										onClick={() => handleAddProduct(p)}
+										className="w-full px-3 py-2 text-left text-xs hover:bg-accent flex items-center justify-between gap-2 cursor-pointer"
+									>
+										<div className="min-w-0">
+											<div className="font-semibold text-foreground truncate">{p.name}</div>
+											<div className="text-[10px] text-muted-foreground font-mono">
+												{p.sku} • {p.bikeModel} • Stock: {p.totalStock ?? 0}
+											</div>
+										</div>
+										<span className="font-mono font-bold text-primary shrink-0 flex items-center gap-1">
+											<Plus className="size-3" />
+											Rs. {Number(orderType === "Retail" ? p.retailPrice : p.price || p.retailPrice).toLocaleString()}
+										</span>
+									</button>
+								))}
+							</div>
+						)}
 					</div>
 
 					<div className="overflow-x-auto rounded-xl border">
@@ -678,6 +831,20 @@ export function OrderEditForm({ orderId }: { orderId: string }) {
 								onChange={(e) => setOnlineReceived(Math.max(0, parseFloat(e.target.value) || 0))}
 								className="h-9 text-xs font-mono font-bold bg-background"
 							/>
+							{onlineReceived > 0 && bankAccounts.length > 0 && (
+								<select
+									value={bankAccountId}
+									onChange={(e) => setBankAccountId(e.target.value)}
+									className="w-full h-8 px-2 mt-1.5 rounded-lg border text-[11px] bg-background font-semibold"
+								>
+									<option value="">-- Select Bank Account --</option>
+									{bankAccounts.map((b) => (
+										<option key={b.id} value={b.id}>
+											{b.bankName} — {b.accountNumber}
+										</option>
+									))}
+								</select>
+							)}
 						</div>
 
 						<div className="space-y-1">

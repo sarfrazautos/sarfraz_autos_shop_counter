@@ -17,6 +17,7 @@ import {
 import { and, asc, eq, inArray, or, sql } from 'drizzle-orm';
 import type { OrderRecord } from '@/components/Orders/types';
 import { isAllowedBlobUrl } from '@/lib/purchases/purchase-validation';
+import { recordBankTransaction, reverseBankTransactionsByReference } from '@/lib/bank-ledger';
 
 const patchOrderSchema = z.object({
   customerId: z.string().trim().max(50).optional(),
@@ -494,6 +495,25 @@ export async function PATCH(
             transactionDate: new Date(),
           });
         }
+      }
+
+      // 4. Synchronize Bank Ledger for Online / Split payments
+      await reverseBankTransactionsByReference(tx, existing.id);
+      const effectiveBankId =
+        patch.bankAccountId !== undefined ? patch.bankAccountId : existing.bankAccountId;
+      if (cleanOnline > 0 && effectiveBankId) {
+        await recordBankTransaction(tx, {
+          bankAccountId: effectiveBankId,
+          sourceType: 'POS Sale',
+          referenceId: existing.id,
+          voucherNumber: existing.invoiceNumber,
+          partyName: targetCust ? targetCust.name : 'Walk-in Retail Rider',
+          description: `Counter POS Online Payment — Inv #${existing.invoiceNumber}`,
+          inflowAmount: cleanOnline,
+          outflowAmount: 0,
+          createdByUserId: authCheck.user.email,
+          transactionDate: existing.createdAt,
+        });
       }
     });
 
