@@ -303,11 +303,16 @@ export async function POST(req: NextRequest) {
     const paymentStatus = balanceDue <= 0 ? 'Paid' : paid > 0 ? 'Partial' : 'Unpaid';
 
     // Aggregate per-product stock additions in case same product appears on multiple lines
-    const stockAgg = new Map<string, { totalQty: number; latestRate: string }>();
+    const stockAgg = new Map<
+      string,
+      { totalQty: number; paidQty: number; billAmount: number; latestRate: string }
+    >();
     for (const it of cleanItems) {
       const prev = stockAgg.get(it.productId);
       stockAgg.set(it.productId, {
         totalQty: (prev?.totalQty || 0) + it.totalReceivedQty,
+        paidQty: (prev?.paidQty || 0) + it.quantity,
+        billAmount: (prev?.billAmount || 0) + Number(it.purchaseRate) * it.quantity,
         latestRate: it.purchaseRate,
       });
     }
@@ -372,9 +377,18 @@ export async function POST(req: NextRequest) {
         );
       }
 
+      // Landed cost per piece = money actually paid for this product (after the bill
+      // discount) spread over every piece received, including the free/bonus units.
+      // The bill discount is applied once here only.
       const billDiscountRatio = subtotal > 0 ? computedDiscount / subtotal : 0;
+      const paidForProduct = agg.billAmount;
+      const totalPieces = agg.totalQty;
+      const unitCostBeforeDiscount =
+        totalPieces > 0 && paidForProduct > 0
+          ? paidForProduct / totalPieces
+          : Number(agg.latestRate);
       const effectiveLandedCost = Number(
-        (Number(agg.latestRate) * (1 - billDiscountRatio)).toFixed(2)
+        (unitCostBeforeDiscount * (1 - billDiscountRatio)).toFixed(2)
       ).toFixed(2);
 
       batchStatements.push(

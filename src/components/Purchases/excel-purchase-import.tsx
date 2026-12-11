@@ -15,6 +15,7 @@ import {
 	FileText,
 	MessageCircle,
 	Calendar,
+	AlertTriangle,
 } from "lucide-react";
 import { toast } from "sonner";
 import type { ExcelImportRow } from "./types";
@@ -29,44 +30,99 @@ interface ExcelPurchaseImportProps {
 	onSuccess: () => void;
 }
 
+// Words that appear on almost every spare-part line, so they must not decide a match
+// (otherwise "Clutch Plate" would happily match "Pressure Plate").
+const MATCH_STOP_WORDS = new Set([
+	"crown",
+	"set",
+	"kit",
+	"pcs",
+	"pc",
+	"with",
+	"for",
+	"and",
+	"the",
+	"of",
+	"new",
+	"honda",
+	"yamaha",
+	"suzuki",
+	"tvs",
+	"universal",
+	"uni",
+	"type",
+	"model",
+	"auto",
+	"parts",
+	"spare",
+	"genuine",
+	"oem",
+	"no",
+	"crlf",
+]);
+
+function normalizePartName(value: string): string {
+	return value
+		.toLowerCase()
+		.replace(/[^a-z0-9]+/g, " ")
+		.trim();
+}
+
+function significantTokens(value: string): string[] {
+	return normalizePartName(value)
+		.split(" ")
+		.filter((t) => t.length >= 2 && !MATCH_STOP_WORDS.has(t));
+}
+
+/**
+ * Match a bill line to a catalog product.
+ *
+ * Only exact SKU / exact name, or a *full* token containment in one direction is accepted.
+ * This stops two different parts (e.g. clutch plate vs pressure plate) from silently
+ * being linked to the same catalog product - which used to overwrite one cost price with
+ * the other item's rate.
+ */
 function matchCatalogProduct(
 	item: { productName: string; sku?: string; bikeModel?: string },
 	catalog: ProductItem[]
 ): ProductItem | undefined {
 	if (!catalog || catalog.length === 0) return undefined;
 	const skuClean = (item.sku || "").trim().toLowerCase();
-	const nameClean = (item.productName || "").trim().toLowerCase();
-
 	if (skuClean) {
 		const bySku = catalog.find((p) => p.sku.toLowerCase() === skuClean);
 		if (bySku) return bySku;
 	}
-	if (nameClean) {
-		const exactName = catalog.find((p) => p.name.toLowerCase() === nameClean);
-		if (exactName) return exactName;
 
-		const partial = catalog.find(
-			(p) => p.name.toLowerCase().includes(nameClean) || nameClean.includes(p.name.toLowerCase())
-		);
-		if (partial) return partial;
+	const nameClean = normalizePartName(item.productName || "");
+	if (!nameClean) return undefined;
 
-		// Token overlap match (helpful when PDF strips spaces or appends model)
-		const tokens = nameClean.split(/\s+/).filter((t) => t.length >= 3);
-		if (tokens.length > 0) {
-			let bestMatch: ProductItem | undefined;
-			let bestScore = 0;
-			for (const p of catalog) {
-				const pLower = `${p.name} ${p.bikeModel}`.toLowerCase();
-				const score = tokens.filter((t) => pLower.includes(t)).length;
-				if (score > bestScore && score >= Math.max(1, Math.floor(tokens.length * 0.6))) {
-					bestScore = score;
-					bestMatch = p;
-				}
-			}
-			return bestMatch;
+	const exactName = catalog.find((p) => normalizePartName(p.name) === nameClean);
+	if (exactName) return exactName;
+
+	const itemTokens = significantTokens(item.productName || "");
+	if (itemTokens.length === 0) return undefined;
+
+	let bestMatch: ProductItem | undefined;
+	let bestScore = 0;
+
+	for (const p of catalog) {
+		const productTokens = significantTokens(`${p.name} ${p.bikeModel || ""}`);
+		if (productTokens.length === 0) continue;
+
+		const everyItemWordOnProduct = itemTokens.every((t) => productTokens.includes(t));
+		const everyProductWordOnBill =
+			productTokens.length >= 2 && productTokens.every((t) => itemTokens.includes(t));
+
+		if (!everyItemWordOnProduct && !everyProductWordOnBill) continue;
+
+		const score = itemTokens.filter((t) => productTokens.includes(t)).length;
+		if (score > bestScore) {
+			bestScore = score;
+			bestMatch = p;
 		}
 	}
-	return undefined;
+
+	return bestScore > 0 ? bestMatch : undefined;
 }
 
 export function ExcelPurchaseImport({
@@ -108,6 +164,7 @@ export function ExcelPurchaseImport({
 	const [discountMode, setDiscountMode] = useState<"percent" | "fixed">("percent");
 	const [discountInput, setDiscountInput] = useState<string>("0");
 	const [remarks, setRemarks] = useState<string>("");
+	const [billTotals, setBillTotals] = useState<{ gross?: number; discount?: number; net?: number }>({});
 
 	useEffect(() => {
 		const todayPkt = new Date(Date.now() + 5 * 60 * 60 * 1000).toISOString().split("T")[0];
@@ -117,15 +174,17 @@ export function ExcelPurchaseImport({
 	useEffect(() => {
 		if (propProducts && propProducts.length > 0) {
 			setCatalogProducts(propProducts);
-			return;
+		} else {
+			fetch("/api/products?all=true")
+				.then((r) => r.json())
+				.then((d) => {
+					const list = d.data || d.products;
+					if (Array.isArray(list)) setCatalogProducts(list);
+				})
+				.catch((err) => console.error("Failed to fetch catalog products:", err));
 		}
-		fetch("/api/products?all=true")
-			.then((r) => r.json())
-			.then((d) => {
-				const list = d.data || d.products;
-				if (Array.isArray(list)) setCatalogProducts(list);
-			})
-			.catch((err) => console.error("Failed to fetch catalog products:", err));
+		// Trade schemes are always needed for the Net Scheme button, even when the
+		// catalog itself was passed in as a prop.
 		fetch("/api/trade-schemes")
 			.then((r) => r.json())
 			.then((d) => {
@@ -136,7 +195,8 @@ export function ExcelPurchaseImport({
 						{ schemeType: string; buyQuantity: number; freeQuantity: number; netSchemeRate: number }
 					>();
 					for (const s of list) {
-						if (s.productId && s.isActive !== false && !map.has(s.productId)) {
+						// Only live schemes may change a bill rate
+						if (s.productId && s.status === "Active" && !map.has(s.productId)) {
 							map.set(s.productId, {
 								schemeType: s.schemeType,
 								buyQuantity: Number(s.buyQuantity || 0),
@@ -179,14 +239,30 @@ export function ExcelPurchaseImport({
 			setDiscountInput("0");
 		}
 
+		setBillTotals({
+			gross: parsed.grossTotal,
+			discount: parsed.discountAmount,
+			net: parsed.netTotal,
+		});
+
+		const usedProductIds = new Set<string>();
+
 		const mapped: ExcelImportRow[] = parsed.items.map((item, idx) => {
 			const matched = matchCatalogProduct(item, catalogProducts);
+
+			// A catalog product may only be filled by one bill line. If a product would be
+			// used twice (same part billed on two lines), leave the later line unlinked so
+			// the admin links it explicitly instead of silently merging two costs together.
+			const alreadyUsed = matched ? usedProductIds.has(matched.id) : false;
+			if (matched && !alreadyUsed) usedProductIds.add(matched.id);
+			const linkedProduct = alreadyUsed ? undefined : matched;
+
 			return {
 				id: `row-${idx}-${Date.now()}`,
-				productId: matched?.id,
-				productName: matched?.name || item.productName,
-				sku: matched?.sku || item.sku || `SKU-${idx + 101}`,
-				bikeModel: matched?.bikeModel || item.bikeModel || "Universal",
+				productId: linkedProduct?.id,
+				productName: linkedProduct?.name || item.productName,
+				sku: linkedProduct?.sku || item.sku || `SKU-${idx + 101}`,
+				bikeModel: linkedProduct?.bikeModel || item.bikeModel || "Universal",
 				listPrice: item.listPrice,
 				discountPercent: item.discountPercent || 0,
 				purchaseRate: item.purchaseRate,
@@ -195,7 +271,7 @@ export function ExcelPurchaseImport({
 				isNetScheme: false,
 				schemeNote: item.freeQuantity > 0 ? `+${item.freeQuantity} Free` : undefined,
 				lineTotal: item.lineTotal,
-				needsReview: item.needsReview || !matched,
+				needsReview: item.needsReview || !linkedProduct,
 			};
 		});
 
@@ -247,7 +323,19 @@ export function ExcelPurchaseImport({
 				if (field === "listPrice" || field === "discountPercent") {
 					const lp = Number(updated.listPrice ?? updated.purchaseRate ?? 0);
 					const dp = Math.max(0, Math.min(100, Number(updated.discountPercent ?? 0)));
-					updated.purchaseRate = Number((lp * (1 - dp / 100)).toFixed(2));
+					const normalRate = Number((lp * (1 - dp / 100)).toFixed(2));
+
+					if (updated.isNetScheme) {
+						// Keep the bonus pack intact: the net rate follows the new list rate
+						const paid = Math.max(1, Number(updated.savedQuantity ?? updated.quantity) || 1);
+						const free = Math.max(0, Number(updated.savedFreeQuantity ?? 0));
+						const units = paid + free;
+						updated.purchaseRate = Number(((normalRate * paid) / units).toFixed(2));
+						updated.quantity = units;
+					} else {
+						updated.purchaseRate = normalRate;
+					}
+
 					setDraftInputs((d) => {
 						const copy = { ...d };
 						delete copy[`${id}:purchaseRate`];
@@ -306,90 +394,176 @@ export function ExcelPurchaseImport({
 		);
 	};
 
-	const applyNetSchemeToRow = (r: ExcelImportRow, nextNet: boolean): ExcelImportRow => {
-		if (nextNet) {
-			if (r.isNetScheme) return r;
-			const origRate = r.purchaseRate;
-			const origBuyQty = r.quantity;
-			const origFreeQty = r.freeQuantity || 0;
+	type NetSchemeTarget =
+		| { ok: true; rate: number; units: number; money: number; note: string }
+		| { ok: false; reason: string };
 
-			if (origFreeQty > 0 && origBuyQty > 0) {
-				const totalUnits = origBuyQty + origFreeQty;
-				const billedTotal = Number((origRate * origBuyQty).toFixed(2));
-				const newRate = Number((billedTotal / totalUnits).toFixed(2));
-				return {
-					...r,
-					isNetScheme: true,
-					savedPurchaseRate: origRate,
-					savedQuantity: origBuyQty,
-					savedFreeQuantity: origFreeQty,
-					purchaseRate: newRate,
-					quantity: totalUnits,
-					freeQuantity: 0,
-					lineTotal: billedTotal,
-					schemeNote: `Net Scheme (${origBuyQty}+${origFreeQty})`,
-				};
-			}
+	/**
+	 * Work out a correct net-scheme rate for one row.
+	 *
+	 * Rule: the money on the line must never change when a bonus is converted.
+	 *   net rate = line money / (paid qty + free qty)
+	 * so 100 pcs @ Rs. 112 + 1 free  ->  101 pcs @ Rs. 110.89 (same Rs. 11,200).
+	 * The net rate is never allowed to go above the list rate.
+	 */
+	const computeNetScheme = (r: ExcelImportRow): NetSchemeTarget => {
+		const paidQty = Math.max(0, Math.floor(Number(r.quantity) || 0));
+		const money = Number((Number(r.purchaseRate || 0) * paidQty).toFixed(2));
+		if (paidQty <= 0 || money <= 0) {
+			return { ok: false, reason: "Quantity or rate is missing." };
+		}
 
-			const scheme = r.productId ? tradeSchemesMap.get(r.productId) : undefined;
-			if (scheme) {
-				let newRate = origRate;
-				if ((scheme.schemeType === "net_rate" || scheme.schemeType === "flat_discount") && scheme.netSchemeRate > 0) {
-					newRate = Number(scheme.netSchemeRate.toFixed(2));
-				} else if (scheme.schemeType === "buy_x_get_y" && scheme.buyQuantity > 0 && scheme.freeQuantity > 0) {
-					newRate = Number(((origRate * scheme.buyQuantity) / (scheme.buyQuantity + scheme.freeQuantity)).toFixed(2));
-				}
-				return {
-					...r,
-					isNetScheme: true,
-					savedPurchaseRate: origRate,
-					savedQuantity: origBuyQty,
-					savedFreeQuantity: origFreeQty,
-					purchaseRate: newRate,
-					lineTotal: Number((newRate * origBuyQty).toFixed(2)),
-					schemeNote: "Catalog Net Scheme",
-				};
-			}
+		// 1. Free / FOC quantity is already on the bill -> spread it over the units
+		const freeQty = Math.max(0, Math.floor(Number(r.freeQuantity) || 0));
+		if (freeQty > 0) {
+			const units = paidQty + freeQty;
+			const rate = Number((money / units).toFixed(2));
+			return { ok: true, rate, units, money, note: `Net Scheme (${paidQty}+${freeQty})` };
+		}
 
+		// 2. No free quantity -> use the trade scheme linked to the catalog product
+		const scheme = r.productId ? tradeSchemesMap.get(r.productId) : undefined;
+		if (!scheme) {
 			return {
-				...r,
-				isNetScheme: true,
-				savedPurchaseRate: origRate,
-				savedQuantity: origBuyQty,
-				savedFreeQuantity: origFreeQty,
-				schemeNote: "Net Rate",
+				ok: false,
+				reason: "No free quantity on the bill and no trade scheme linked to this item.",
 			};
 		}
 
+		const listRate = Number(r.listPrice ?? r.purchaseRate ?? 0);
+
+		if (scheme.schemeType === "net_rate" && scheme.netSchemeRate > 0) {
+			if (listRate > 0 && scheme.netSchemeRate >= listRate) {
+				return {
+					ok: false,
+					reason: `Saved net rate Rs. ${scheme.netSchemeRate} is not lower than the list rate Rs. ${listRate}.`,
+				};
+			}
+			const rate = Number(scheme.netSchemeRate.toFixed(2));
+			return {
+				ok: true,
+				rate,
+				units: paidQty,
+				money: Number((rate * paidQty).toFixed(2)),
+				note: "Catalog Net Rate",
+			};
+		}
+
+		if (scheme.schemeType === "buy_x_get_y" && scheme.buyQuantity > 0 && scheme.freeQuantity > 0) {
+			const bundles = Math.floor(paidQty / scheme.buyQuantity);
+			if (bundles <= 0) {
+				return {
+					ok: false,
+					reason: `Quantity is less than the scheme pack (buy ${scheme.buyQuantity} get ${scheme.freeQuantity}).`,
+				};
+			}
+			const bonusUnits = bundles * scheme.freeQuantity;
+			const units = paidQty + bonusUnits;
+			const rate = Number((money / units).toFixed(2));
+			return {
+				ok: true,
+				rate,
+				units,
+				money,
+				note: `Net Scheme (${paidQty}+${bonusUnits})`,
+			};
+		}
+
+		return { ok: false, reason: "This trade scheme cannot be applied to the bill." };
+	};
+
+	const applyNetScheme = (
+		r: ExcelImportRow,
+		target: Extract<NetSchemeTarget, { ok: true }>
+	): ExcelImportRow => ({
+		...r,
+		isNetScheme: true,
+		savedPurchaseRate: r.purchaseRate,
+		savedQuantity: r.quantity,
+		savedFreeQuantity: r.freeQuantity || 0,
+		purchaseRate: target.rate,
+		quantity: target.units,
+		freeQuantity: 0,
+		lineTotal: target.money,
+		schemeNote: target.note,
+	});
+
+	const restoreNetScheme = (r: ExcelImportRow): ExcelImportRow => {
 		if (!r.isNetScheme) return r;
-		const restoredRate = r.savedPurchaseRate ?? r.purchaseRate;
-		const restoredQty = r.savedQuantity ?? r.quantity;
-		const restoredFree = r.savedFreeQuantity ?? r.freeQuantity;
+		const rate = r.savedPurchaseRate ?? r.purchaseRate;
+		const qty = r.savedQuantity ?? r.quantity;
+		const free = r.savedFreeQuantity ?? 0;
 		return {
 			...r,
 			isNetScheme: false,
-			purchaseRate: restoredRate,
-			quantity: restoredQty,
-			freeQuantity: restoredFree,
-			lineTotal: Number((restoredRate * restoredQty).toFixed(2)),
-			schemeNote: restoredFree > 0 ? `+${restoredFree} Free` : undefined,
+			purchaseRate: rate,
+			quantity: qty,
+			freeQuantity: free,
+			lineTotal: Number((rate * qty).toFixed(2)),
+			schemeNote: free > 0 ? `+${free} Free` : undefined,
 		};
 	};
 
 	const toggleNetScheme = (id: string) => {
+		const row = rows.find((r) => r.id === id);
+		if (!row) return;
+
+		let nextRow: ExcelImportRow;
+		if (row.isNetScheme) {
+			nextRow = restoreNetScheme(row);
+		} else {
+			const target = computeNetScheme(row);
+			if (!target.ok) {
+				toast.error(`${row.productName}: ${target.reason}`);
+				return;
+			}
+			nextRow = applyNetScheme(row, target);
+		}
+
 		setDraftInputs((prev) => {
 			const copy = { ...prev };
 			delete copy[`${id}:purchaseRate`];
+			delete copy[`${id}:listPrice`];
 			return copy;
 		});
-		setRows((prev) => prev.map((r) => (r.id === id ? applyNetSchemeToRow(r, !r.isNetScheme) : r)));
+		setRows((prev) => prev.map((r) => (r.id === id ? nextRow : r)));
 	};
 
+	const netSchemeCount = rows.filter((r) => r.isNetScheme).length;
 	const allNetScheme = rows.length > 0 && rows.every((r) => r.isNetScheme);
+
 	const toggleAllNetScheme = () => {
-		const targetState = !allNetScheme;
+		if (allNetScheme) {
+			setDraftInputs({});
+			setRows((prev) => prev.map(restoreNetScheme));
+			toast.success("Net scheme reset on all items");
+			return;
+		}
+
+		const skipped: string[] = [];
+		const nextRows = rows.map((r) => {
+			if (r.isNetScheme) return r;
+			const target = computeNetScheme(r);
+			if (!target.ok) {
+				skipped.push(r.productName);
+				return r;
+			}
+			return applyNetScheme(r, target);
+		});
+
 		setDraftInputs({});
-		setRows((prev) => prev.map((r) => applyNetSchemeToRow(r, targetState)));
+		setRows(nextRows);
+
+		const appliedCount = nextRows.filter((r) => r.isNetScheme).length;
+		if (skipped.length > 0) {
+			toast.warning(
+				`${appliedCount} item(s) set to net scheme. ${skipped.length} skipped: ${skipped
+					.slice(0, 3)
+					.join(", ")}${skipped.length > 3 ? " and more" : ""}`
+			);
+		} else {
+			toast.success(`Total net scheme applied to ${appliedCount} item(s)`);
+		}
 	};
 
 	const removeRow = (id: string) => {
@@ -407,6 +581,23 @@ export function ExcelPurchaseImport({
 			? Math.min(grossSubtotal, Number(((grossSubtotal * Math.max(0, rawDiscountVal)) / 100).toFixed(2)))
 			: Math.min(grossSubtotal, Math.max(0, rawDiscountVal));
 	const totalBillAmount = Math.max(0, Number((grossSubtotal - discountValue).toFixed(2)));
+
+	const fileNetTotal =
+		billTotals.net && billTotals.net > 0 ? Number(billTotals.net.toFixed(2)) : undefined;
+	const billTotalMismatch =
+		fileNetTotal !== undefined && Math.abs(totalBillAmount - fileNetTotal) > 1;
+
+	const applyBillDiscountFromFile = () => {
+		if (fileNetTotal === undefined) return;
+		const flat = Number((grossSubtotal - fileNetTotal).toFixed(2));
+		if (flat < 0 || flat > grossSubtotal) {
+			toast.error("Cannot match the bill total with the current line items.");
+			return;
+		}
+		setDiscountMode("fixed");
+		setDiscountInput(String(flat));
+		toast.success(`Bill discount set to Rs. ${flat.toLocaleString()} to match the file total.`);
+	};
 
 	const handleImportToDatabase = async () => {
 		if (rows.length === 0) {
@@ -690,13 +881,35 @@ export function ExcelPurchaseImport({
 
 					{/* Live Parsed Preview Table */}
 					<div>
-						<div className="flex items-center justify-between pb-2">
-							<h4 className="text-xs font-bold text-foreground">
-								Parsed Bill Items ({rows.length} lines)
-							</h4>
-							<span className="text-[11px] text-muted-foreground">
-								Verify catalog match, rates, and quantities before saving
-							</span>
+						<div className="flex flex-wrap items-center justify-between gap-2 pb-2">
+							<div className="min-w-0">
+								<h4 className="text-xs font-bold text-foreground">
+									Parsed Bill Items ({rows.length} lines)
+								</h4>
+								<span className="text-[11px] text-muted-foreground">
+									Verify catalog match, rates, and quantities before saving
+								</span>
+							</div>
+							<div className="flex items-center gap-2">
+								{netSchemeCount > 0 && (
+									<span className="text-[11px] font-semibold text-amber-600 dark:text-amber-400 whitespace-nowrap">
+										{netSchemeCount} on net scheme
+									</span>
+								)}
+								<Button
+									type="button"
+									size="sm"
+									variant={allNetScheme ? "default" : "outline"}
+									onClick={toggleAllNetScheme}
+									title="Apply / reset net scheme on every item at once"
+									className="h-8 px-3 text-[11px] font-bold gap-1.5 cursor-pointer"
+								>
+									<Zap
+										className={`size-3.5 ${allNetScheme ? "fill-current" : ""}`}
+									/>
+									{allNetScheme ? "Reset Net Scheme (All)" : "Total Net Scheme (All Items)"}
+								</Button>
+							</div>
 						</div>
 
 						<div className="overflow-x-auto rounded-xl border">
@@ -748,10 +961,15 @@ export function ExcelPurchaseImport({
 													}
 													className="h-7 text-xs font-medium"
 												/>
-												<div className="flex items-center gap-1.5">
+												<div className="flex items-center gap-1.5 flex-wrap">
 													<span className="text-[10px] font-mono text-muted-foreground">
 														{row.sku} • {row.bikeModel}
 													</span>
+													{row.schemeNote && (
+														<span className="text-[10px] font-semibold text-amber-700 dark:text-amber-300 bg-amber-500/10 border border-amber-500/30 rounded px-1">
+															{row.schemeNote}
+														</span>
+													)}
 													{!row.productId && (
 														<select
 															value=""
@@ -888,6 +1106,40 @@ export function ExcelPurchaseImport({
 					</div>
 
 					{/* Summary Calculation & Big Apply Button */}
+					{billTotalMismatch && (
+						<div className="mb-3 rounded-xl border border-amber-500/40 bg-amber-500/10 p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-[11px] text-amber-800 dark:text-amber-300">
+							<div className="flex items-start gap-2">
+								<AlertTriangle className="size-4 shrink-0 text-amber-600 mt-0.5" />
+								<span>
+									<strong className="font-bold">
+										Net bill does not match the uploaded file.
+									</strong>{" "}
+									File says{" "}
+									<strong className="font-mono">
+										Rs. {fileNetTotal?.toLocaleString()}
+									</strong>{" "}
+									— current settings give{" "}
+									<strong className="font-mono">
+										Rs. {totalBillAmount.toLocaleString()}
+									</strong>{" "}
+									(difference{" "}
+									<strong className="font-mono">
+										Rs. {(totalBillAmount - (fileNetTotal ?? 0)).toLocaleString()}
+									</strong>
+									).
+								</span>
+							</div>
+							<Button
+								type="button"
+								size="xs"
+								variant="outline"
+								onClick={applyBillDiscountFromFile}
+								className="h-7 shrink-0 text-[11px] font-bold cursor-pointer"
+							>
+								Use Bill Discount
+							</Button>
+						</div>
+					)}
 					<div className="pt-3 border-t flex flex-col sm:flex-row sm:items-center justify-between gap-4">
 						<div className="flex items-center gap-4 text-xs flex-wrap">
 							<div>
@@ -973,6 +1225,7 @@ export function ExcelPurchaseImport({
 								onClick={() => {
 									setRows([]);
 									setFileName(null);
+									setBillTotals({});
 								}}
 								className="text-xs cursor-pointer text-muted-foreground hover:text-rose-600"
 							>

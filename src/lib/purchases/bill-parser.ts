@@ -302,6 +302,12 @@ export function parsePdfBillText(rawText: string): ParsedBillResult {
 		}
 	}
 
+	// If the bill only prints G.Total and Net Total, derive the missing discount
+	if (!result.discountAmount && result.grossTotal && result.netTotal) {
+		const diff = result.grossTotal - result.netTotal;
+		if (diff > 0) result.discountAmount = Number(diff.toFixed(2));
+	}
+
 	if (result.grossTotal && result.discountAmount && result.grossTotal > 0) {
 		result.discountPercent = Number(((result.discountAmount / result.grossTotal) * 100).toFixed(2));
 	}
@@ -494,6 +500,12 @@ export function parseExcelMatrix(matrix: unknown[][]): ParsedBillResult {
 			lineTotal,
 			needsReview: quantity <= 0 || listPrice <= 0,
 		});
+	}
+
+	// If the bill only prints G.Total and Net Total, derive the missing discount
+	if (!result.discountAmount && result.grossTotal && result.netTotal) {
+		const diff = result.grossTotal - result.netTotal;
+		if (diff > 0) result.discountAmount = Number(diff.toFixed(2));
 	}
 
 	if (result.grossTotal && result.discountAmount && result.grossTotal > 0) {

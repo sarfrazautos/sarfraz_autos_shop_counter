@@ -263,9 +263,12 @@ export function PurchaseEntryForm({ editPurchaseId }: PurchaseEntryFormProps = {
 			if (field === "listPrice" || field === "discountPercent") {
 				const normalRate = getNormalRate(current);
 				if (current.isNetScheme) {
-					const buyQty = Math.max(1, Number(current.quantity) || 10);
-					const freeQty = Math.max(1, Number(current.savedFreeQuantity) || 1);
-					current.purchaseRate = Number(((normalRate * buyQty) / (buyQty + freeQty)).toFixed(2));
+					// Keep the bonus pack intact: the net rate follows the new list rate
+					const paidQty = Math.max(1, Number(current.savedQuantity ?? current.quantity) || 1);
+					const freeQty = Math.max(0, Number(current.savedFreeQuantity ?? 0));
+					const units = paidQty + freeQty;
+					current.quantity = units;
+					current.purchaseRate = Number(((normalRate * paidQty) / units).toFixed(2));
 				} else {
 					current.purchaseRate = normalRate;
 				}
@@ -273,13 +276,10 @@ export function PurchaseEntryForm({ editPurchaseId }: PurchaseEntryFormProps = {
 				if (!current.listPrice) {
 					current.listPrice = Number(val) || 0;
 				}
-			} else if (field === "quantity" && current.isNetScheme) {
-				const normalRate = getNormalRate(current);
-				const buyQty = Math.max(1, Number(current.quantity) || 10);
-				const freeQty = Math.max(1, Number(current.savedFreeQuantity) || 1);
-				current.purchaseRate = Number(((normalRate * buyQty) / (buyQty + freeQty)).toFixed(2));
 			}
 
+			// On a net-scheme line the rate is the agreed price, so quantity only
+			// changes the line total - never silently re-derives the rate.
 			current.lineTotal = Number((current.purchaseRate * current.quantity).toFixed(2));
 			updated[index] = current;
 			return updated;
@@ -287,36 +287,55 @@ export function PurchaseEntryForm({ editPurchaseId }: PurchaseEntryFormProps = {
 	};
 
 	const toggleNetScheme = (index: number) => {
+		const currentRow = items[index];
+		if (!currentRow) return;
+
+		if (!currentRow.isNetScheme && Math.max(0, Math.floor(Number(currentRow.freeQuantity) || 0)) <= 0) {
+			// Nothing to convert - a net scheme needs free/bonus pieces
+			setError("Net scheme needs a free quantity on this line. Enter the FOC pieces first.");
+			return;
+		}
+
+		setError(null);
 		setItems((prev) => {
 			const updated = [...prev];
 			const current = updated[index];
-			const nextNet = !current.isNetScheme;
-			const normalRate = getNormalRate(current);
-			const buyQty = Math.max(1, Number(current.quantity) || 10);
+			if (!current) return prev;
 
-			if (nextNet) {
-				const freeQty = current.freeQuantity > 0 ? current.freeQuantity : (current.savedFreeQuantity || 1);
-				const newRate = Number(((normalRate * buyQty) / (buyQty + freeQty)).toFixed(2));
-				updated[index] = {
-					...current,
-					isNetScheme: true,
-					savedFreeQuantity: freeQty,
-					freeQuantity: 0,
-					purchaseRate: newRate,
-					lineTotal: Number((newRate * current.quantity).toFixed(2)),
-					schemeNote: `Net Scheme (${buyQty}+${freeQty})`,
-				};
-			} else {
-				const restoredFree = current.savedFreeQuantity ?? 0;
+			if (current.isNetScheme) {
+				const backRate = current.savedPurchaseRate ?? getNormalRate(current);
+				const backQty = Math.max(1, Number(current.savedQuantity ?? current.quantity) || 1);
+				const backFree = Math.max(0, Number(current.savedFreeQuantity ?? 0));
 				updated[index] = {
 					...current,
 					isNetScheme: false,
-					freeQuantity: restoredFree,
-					purchaseRate: normalRate,
-					lineTotal: Number((normalRate * current.quantity).toFixed(2)),
-					schemeNote: restoredFree > 0 ? `+${restoredFree} Free` : undefined,
+					purchaseRate: backRate,
+					quantity: backQty,
+					freeQuantity: backFree,
+					lineTotal: Number((backRate * backQty).toFixed(2)),
+					schemeNote: backFree > 0 ? `+${backFree} Free` : undefined,
 				};
+				return updated;
 			}
+
+			const paidQty = Math.max(1, Math.floor(Number(current.quantity) || 0));
+			const freeQty = Math.max(0, Math.floor(Number(current.freeQuantity) || 0));
+			const money = Number((getNormalRate(current) * paidQty).toFixed(2));
+			const units = paidQty + freeQty;
+			const netRate = Number((money / units).toFixed(2));
+
+			updated[index] = {
+				...current,
+				isNetScheme: true,
+				savedPurchaseRate: getNormalRate(current),
+				savedQuantity: paidQty,
+				savedFreeQuantity: freeQty,
+				purchaseRate: netRate,
+				quantity: units,
+				freeQuantity: 0,
+				lineTotal: money,
+				schemeNote: `Net Scheme (${paidQty}+${freeQty})`,
+			};
 			return updated;
 		});
 	};
