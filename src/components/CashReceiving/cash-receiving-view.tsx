@@ -13,6 +13,7 @@ import { escapeHtml } from "@/lib/security/html-escape";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
 	Receipt,
 	Banknote,
@@ -449,12 +450,22 @@ export function CashReceivingView() {
 				</div>
 			)}
 
-			<div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-				{/* Left: Cash / Online Receiving Form */}
-				<form
-					onSubmit={handleSubmit}
-					className="lg:col-span-5 rounded-2xl border bg-card p-5 shadow-xs space-y-4"
-				>
+			<Tabs defaultValue="new-receipt" className="w-full space-y-4">
+				<TabsList>
+					<TabsTrigger value="new-receipt" className="cursor-pointer">
+						New Payment Receipt
+					</TabsTrigger>
+					<TabsTrigger value="recent-receipts" className="cursor-pointer">
+						Recent Cash &amp; Online Receipts ({receipts.length})
+					</TabsTrigger>
+				</TabsList>
+
+				<TabsContent value="new-receipt">
+					{/* New Cash / Online Receipt Form */}
+					<form
+						onSubmit={handleSubmit}
+						className="max-w-2xl rounded-2xl border bg-card p-5 shadow-xs space-y-4"
+					>
 					<div className="flex items-center justify-between border-b pb-2.5">
 						<h2 className="font-heading font-semibold text-sm text-foreground">
 							{direction === "IN" ? "New Payment Receipt (Inflow)" : "New Payout Entry (Outflow)"}
@@ -785,10 +796,12 @@ export function CashReceivingView() {
 							</>
 						)}
 					</Button>
-				</form>
+					</form>
+				</TabsContent>
 
-				{/* Right: Recent Cash & Online Receipts */}
-				<div className="lg:col-span-7 rounded-2xl border bg-card shadow-xs overflow-hidden">
+				<TabsContent value="recent-receipts">
+					{/* Recent Cash & Online Receipts */}
+					<div className="rounded-2xl border bg-card shadow-xs overflow-hidden">
 					<div className="px-5 py-3.5 border-b bg-muted/20 flex items-center justify-between">
 						<h2 className="font-heading font-semibold text-sm text-foreground">
 							Recent Cash &amp; Online Receipts ({receipts.length})
@@ -914,8 +927,9 @@ export function CashReceivingView() {
 							</table>
 						</div>
 					)}
-				</div>
-			</div>
+					</div>
+				</TabsContent>
+			</Tabs>
 
 			{editingReceipt && (
 				<EditReceiptDialog
