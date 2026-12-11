@@ -97,12 +97,12 @@ const CATEGORIES: ProductCategory[] = [
 
 export function AddProductForm() {
 	// Core form fields
-	const [productName, setProductName] = useState("Crown High-Performance CD70 Piston Kit");
+	const [productName, setProductName] = useState("");
 	const [listingType, setListingType] = useState<ProductType>("Wholesale");
 	const [brandName, setBrandName] = useState("Crown");
 	const [category, setCategory] = useState<ProductCategory>("Engine & Transmission");
-	const [sku, setSku] = useState("CRN-70CC-842");
-	const [productImage, setProductImage] = useState<string>("/logo.png");
+	const [sku, setSku] = useState("");
+	const [productImage, setProductImage] = useState<string>("");
 	const [isUploadingImage, setIsUploadingImage] = useState(false);
 	const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -146,22 +146,22 @@ export function AddProductForm() {
 	const [selectedColors, setSelectedColors] = useState<string[]>(["Silver / Chrome", "Black"]);
 
 	// Pricing:
-	// 1. Cost Price = What the shop bought it for from supplier (خریداری ریٹ)
-	// 2. Retail Price = Selling price for normal walk-in customer (گاہک ریٹ)
-	// 3. Wholesale Price = Discounted price for mechanics & bulk buyers (ہول سیل ریٹ)
-	const [costPrice, setCostPrice] = useState<number>(1100);
-	const [retailPrice, setRetailPrice] = useState<number>(1450);
-	const [wholesalePrice, setWholesalePrice] = useState<number>(1280);
+	// 1. Cost Price = What the shop bought it for from supplier
+	// 2. Retail Price = Selling price for normal walk-in customer
+	// 3. Wholesale Price = Discounted price for mechanics & bulk buyers
+	const [costPrice, setCostPrice] = useState<number>(0);
+	const [retailPrice, setRetailPrice] = useState<number>(0);
+	const [wholesalePrice, setWholesalePrice] = useState<number>(0);
 
 	// Stock & Inventory
 	const [stockStatus, setStockStatus] = useState<"In Stock" | "Low Stock" | "Out of Stock">("In Stock");
-	const [totalStock, setTotalStock] = useState<number>(90);
+	const [totalStock, setTotalStock] = useState<number>(0);
 	const LOW_STOCK_THRESHOLD = 15;
 
 	// Branch stock distribution (automatically split across 3 branches)
-	const [saddarStock, setSaddarStock] = useState<number>(30);
-	const [gulshanStock, setGulshanStock] = useState<number>(30);
-	const [dhaStock, setDhaStock] = useState<number>(30);
+	const [saddarStock, setSaddarStock] = useState<number>(0);
+	const [gulshanStock, setGulshanStock] = useState<number>(0);
+	const [dhaStock, setDhaStock] = useState<number>(0);
 
 	// UI Loading & Submission state
 	const [isSubmitting, setIsSubmitting] = useState(false);
@@ -554,7 +554,7 @@ export function AddProductForm() {
 								</div>
 							</div>
 							<Badge variant="outline" className={`text-[10px] font-mono ${productImage.startsWith("http") ? "bg-sky-500/10 text-sky-600 border-sky-500/30 font-semibold" : ""}`}>
-								{productImage.startsWith("http") ? "Vercel Blob Hosted" : "Default Store Logo"}
+								{productImage ? "Image Uploaded" : "No Image Uploaded"}
 							</Badge>
 						</div>
 
@@ -562,16 +562,23 @@ export function AddProductForm() {
 							{/* Image preview box */}
 							<div className="sm:col-span-4 flex flex-col items-center justify-center p-3 rounded-xl border bg-muted/20 border-dashed">
 								<div className="size-24 rounded-lg bg-card border p-2 flex items-center justify-center shadow-xs overflow-hidden">
-									<Image
-										src={productImage || "/logo.png"}
-										alt="Product Preview"
-										width={80}
-										height={80}
-										className="size-full object-contain"
-									/>
+									{productImage ? (
+										<Image
+											src={productImage}
+											alt="Product Preview"
+											width={80}
+											height={80}
+											className="size-full object-contain"
+										/>
+									) : (
+										<div className="flex flex-col items-center justify-center text-muted-foreground gap-1">
+											<ImageIcon className="size-7 opacity-40" />
+											<span className="text-[10px]">No Photo</span>
+										</div>
+									)}
 								</div>
 								<span className="text-[10px] font-mono text-muted-foreground mt-2 truncate max-w-full">
-									{productImage.startsWith("http") ? "Vercel Blob Active" : "public/logo.png"}
+									{productImage ? "Uploaded Photo" : "No image selected"}
 								</span>
 							</div>
 
@@ -584,7 +591,7 @@ export function AddProductForm() {
 											Product Photo File
 										</span>
 										<Badge variant="secondary" className="text-[10px]">
-											{productImage.startsWith("http") ? "CDN Linked" : "Placeholder"}
+											{productImage ? "Image Ready" : "No File Selected"}
 										</Badge>
 									</div>
 									<p className="text-[11px] text-muted-foreground">
@@ -616,15 +623,15 @@ export function AddProductForm() {
 												</>
 											)}
 										</Button>
-										{productImage !== "/logo.png" && (
+										{productImage && (
 											<Button
 												type="button"
 												variant="ghost"
 												size="sm"
-												onClick={() => setProductImage("/logo.png")}
+												onClick={() => setProductImage("")}
 												className="h-8 text-xs text-muted-foreground hover:text-foreground cursor-pointer"
 											>
-												Reset to Logo
+												Remove Photo
 											</Button>
 										)}
 									</div>
@@ -831,11 +838,11 @@ export function AddProductForm() {
 
 						{/* 3 Clear Pricing Cards */}
 						<div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-							{/* 1. Cost Price (خریداری ریٹ) */}
+							{/* 1. Cost Price */}
 							<div className="p-3.5 rounded-lg border bg-muted/20 space-y-2">
 								<div className="flex items-center justify-between">
 									<span className="text-xs font-semibold text-foreground">
-										1. Cost Price (خریداری ریٹ) *
+										1. Cost Price *
 									</span>
 									<span className="text-[10px] text-muted-foreground font-mono">Shop Cost</span>
 								</div>
@@ -857,11 +864,11 @@ export function AddProductForm() {
 								</div>
 							</div>
 
-							{/* 2. Retail Price (گاہک ریٹ) */}
+							{/* 2. Retail Price */}
 							<div className="p-3.5 rounded-lg border border-purple-500/20 bg-purple-500/5 space-y-2">
 								<div className="flex items-center justify-between">
 									<span className="text-xs font-semibold text-purple-700 dark:text-purple-300">
-										2. Retail Price (گاہک ریٹ) *
+										2. Retail Price *
 									</span>
 									<span className="text-[10px] text-purple-600 dark:text-purple-400 font-mono">Walk-in</span>
 								</div>
@@ -883,13 +890,12 @@ export function AddProductForm() {
 								</div>
 							</div>
 
-							{/* 3. Wholesale Price (ہول سیل ریٹ) */}
+							{/* 3. Wholesale Price */}
 							<div className="p-3.5 rounded-lg border border-blue-500/20 bg-blue-500/5 space-y-2">
 								<div className="flex items-center justify-between">
 									<span className="text-xs font-semibold text-blue-700 dark:text-blue-300">
-										3. Wholesale Rate (ڈیلر ریٹ)
+										3. Wholesale Rate
 									</span>
-									<span className="text-[10px] text-blue-600 dark:text-blue-400 font-mono">Mechanic / Dealer</span>
 								</div>
 								<p className="text-[10px] text-muted-foreground leading-snug">
 									Discounted rate offered to mechanics, workshops, and bulk wholesale dealers.
@@ -1046,7 +1052,7 @@ export function AddProductForm() {
 							<div className="relative">
 								<Input
 									type="number"
-									value={totalStock}
+									value={totalStock || ""}
 									onChange={(e) => handleTotalStockChange(Number(e.target.value))}
 									placeholder="e.g. 90, 100, 200"
 									required
@@ -1094,8 +1100,9 @@ export function AddProductForm() {
 									</div>
 									<Input
 										type="number"
-										value={saddarStock}
+										value={saddarStock || ""}
 										onChange={(e) => setSaddarStock(Math.max(0, Number(e.target.value)))}
+										placeholder="0"
 										className="h-8 font-mono text-xs"
 									/>
 									<span className="text-[10px] text-muted-foreground">Head Office Counter</span>
@@ -1112,8 +1119,9 @@ export function AddProductForm() {
 									</div>
 									<Input
 										type="number"
-										value={gulshanStock}
+										value={gulshanStock || ""}
 										onChange={(e) => setGulshanStock(Math.max(0, Number(e.target.value)))}
+										placeholder="0"
 										className="h-8 font-mono text-xs"
 									/>
 									<span className="text-[10px] text-muted-foreground">Gulshan Auto Market</span>
@@ -1130,8 +1138,9 @@ export function AddProductForm() {
 									</div>
 									<Input
 										type="number"
-										value={dhaStock}
+										value={dhaStock || ""}
 										onChange={(e) => setDhaStock(Math.max(0, Number(e.target.value)))}
+										placeholder="0"
 										className="h-8 font-mono text-xs"
 									/>
 									<span className="text-[10px] text-muted-foreground">Phase 2 Branch</span>
@@ -1232,16 +1241,25 @@ export function AddProductForm() {
 
 							{/* Product Image Preview in Card */}
 							<div className="w-full h-32 rounded-lg border bg-muted/30 p-2 flex items-center justify-center overflow-hidden relative">
-								<Image
-									src={productImage || "/logo.png"}
-									alt={productName || "Product"}
-									width={100}
-									height={100}
-									className="max-h-full max-w-full object-contain"
-								/>
-								<span className="absolute bottom-1.5 right-1.5 text-[9px] font-mono bg-background/80 px-1.5 py-0.5 rounded text-muted-foreground border">
-									PNG
-								</span>
+								{productImage ? (
+									<Image
+										src={productImage}
+										alt={productName || "Product"}
+										width={100}
+										height={100}
+										className="max-h-full max-w-full object-contain"
+									/>
+								) : (
+									<div className="flex flex-col items-center justify-center text-muted-foreground gap-1">
+										<ImageIcon className="size-8 opacity-40" />
+										<span className="text-[10px]">No image uploaded</span>
+									</div>
+								)}
+								{productImage && (
+									<span className="absolute bottom-1.5 right-1.5 text-[9px] font-mono bg-background/80 px-1.5 py-0.5 rounded text-muted-foreground border">
+										PNG
+									</span>
+								)}
 							</div>
 
 							{/* Product Title */}
