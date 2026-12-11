@@ -55,11 +55,13 @@ import {
 	ShoppingCart,
 	AlertTriangle,
 	Loader2,
+	X,
 } from "lucide-react";
 import { ProductSearchSelect } from "./product-search-select";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
+import { Spinner } from "@/components/ui/spinner";
 import {
 	Select,
 	SelectContent,
@@ -97,13 +99,31 @@ import Link from "next/link";
 export function TradeSchemesView() {
 	const queryClient = useQueryClient();
 
+	const [searchInput, setSearchInput] = useState("");
 	const [searchQuery, setSearchQuery] = useState("");
 	const [selectedType, setSelectedType] = useState<string>("All");
 	const [selectedStatus, setSelectedStatus] = useState<string>("All");
 	const [currentPage, setCurrentPage] = useState(1);
 
+	// Only commit the typed text to the query when the Search button / Enter is used
+	const handleSearch = () => {
+		setSearchQuery(searchInput.trim());
+		setCurrentPage(1);
+	};
+
+	const hasActiveFilters =
+		searchInput !== "" || searchQuery !== "" || selectedType !== "All" || selectedStatus !== "All";
+
+	const handleClearFilters = () => {
+		setSearchInput("");
+		setSearchQuery("");
+		setSelectedType("All");
+		setSelectedStatus("All");
+		setCurrentPage(1);
+	};
+
 	// TanStack Query for 12-item paginated trade schemes
-	const { data: schemesData, isLoading: isSchemesLoading } = useQuery({
+	const { data: schemesData, isLoading: isSchemesLoading, isFetching: isSchemesFetching } = useQuery({
 		queryKey: queryKeys.tradeSchemes.list({
 			page: currentPage,
 			search: searchQuery,
@@ -411,25 +431,19 @@ export function TradeSchemesView() {
 				<div className="flex flex-wrap items-end gap-3 flex-1 min-w-[280px]">
 					{/* Scheme Format / Type Filter */}
 					<div className="space-y-1 w-full sm:w-72 lg:w-80">
-						<label className="text-[11px] font-semibold text-muted-foreground flex items-center gap-1.5">
-							<BadgePercent className="size-3 text-amber-600" />
-							<span>Scheme Format:</span>
-						</label>
 						<Select
 							value={selectedType}
 							onValueChange={(val) => {
 								if (val) setSelectedType(val);
 							}}
 						>
-							<SelectTrigger className="w-full h-9 text-xs font-semibold bg-background justify-between">
+							<SelectTrigger className="w-full h-9 text-xs font-semibold bg-background justify-between" aria-label="Scheme Format">
 								<SelectValue placeholder="All Scheme Formats">
 									{selectedType === "All"
 										? "All Scheme Formats"
 										: selectedType === "buy_x_get_y"
-										? "🎁 Buy X Get Y Free (Bonus)"
-										: selectedType === "net_rate"
-										? "🏷️ Net Scheme Rate"
-										: "💰 Flat Cash Rebate"}
+										? "Buy X Get Y Free (Bonus)"
+										: "Net Scheme Rate"}
 								</SelectValue>
 							</SelectTrigger>
 							<SelectContent className="w-full min-w-[300px]">
@@ -437,13 +451,10 @@ export function TradeSchemesView() {
 									All Scheme Formats
 								</SelectItem>
 								<SelectItem value="buy_x_get_y" className="text-xs">
-									🎁 Buy X Get Y Free (Bonus)
+									Buy X Get Y Free (Bonus)
 								</SelectItem>
 								<SelectItem value="net_rate" className="text-xs">
-									🏷️ Net Scheme Rate
-								</SelectItem>
-								<SelectItem value="flat_discount" className="text-xs">
-									💰 Flat Cash Rebate
+									Net Scheme Rate
 								</SelectItem>
 							</SelectContent>
 						</Select>
@@ -451,23 +462,19 @@ export function TradeSchemesView() {
 
 					{/* Status Filter */}
 					<div className="space-y-1 w-full sm:w-52 lg:w-56">
-						<label className="text-[11px] font-semibold text-muted-foreground flex items-center gap-1.5">
-							<Tag className="size-3 text-primary" />
-							<span>Status:</span>
-						</label>
 						<Select
 							value={selectedStatus}
 							onValueChange={(val) => {
 								if (val) setSelectedStatus(val);
 							}}
 						>
-							<SelectTrigger className="w-full h-9 text-xs font-semibold bg-background justify-between">
+							<SelectTrigger className="w-full h-9 text-xs font-semibold bg-background justify-between" aria-label="Status">
 								<SelectValue placeholder="All Statuses">
 									{selectedStatus === "All"
 										? "All Statuses"
 										: selectedStatus === "Active"
-										? "🟢 Active Only"
-										: "⏸️ Paused Only"}
+										? "Active Only"
+										: "Paused Only"}
 								</SelectValue>
 							</SelectTrigger>
 							<SelectContent className="w-full min-w-[220px]">
@@ -475,31 +482,64 @@ export function TradeSchemesView() {
 									All Statuses
 								</SelectItem>
 								<SelectItem value="Active" className="text-xs">
-									🟢 Active Only
+									Active Only
 								</SelectItem>
 								<SelectItem value="Paused" className="text-xs">
-									⏸️ Paused Only
+									Paused Only
 								</SelectItem>
 							</SelectContent>
 						</Select>
 					</div>
 				</div>
 
-				{/* Search box */}
-				<div className="space-y-1 w-full sm:w-72">
-					<label className="text-[11px] font-semibold text-muted-foreground flex items-center gap-1.5">
-						<Search className="size-3 text-muted-foreground" />
-						<span>Search Schemes:</span>
-					</label>
-					<div className="relative">
-						<Search className="size-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground" />
+				{/* Search box + Clear */}
+				<div className="flex items-center gap-2 w-full sm:w-auto">
+					<div className="relative flex-1 sm:w-80">
 						<Input
-							value={searchQuery}
-							onChange={(e) => setSearchQuery(e.target.value)}
+							value={searchInput}
+							onChange={(e) => setSearchInput(e.target.value)}
+							onKeyDown={(e) => {
+								if (e.key === "Enter") {
+									e.preventDefault();
+									handleSearch();
+								}
+							}}
 							placeholder="Search product, SKU, model..."
-							className="h-9 text-xs pl-8 bg-background w-full"
+							aria-label="Search Schemes"
+							className="h-9 text-xs bg-background w-full pr-24"
 						/>
+						<Button
+							type="button"
+							size="sm"
+							onClick={handleSearch}
+							disabled={isSchemesFetching}
+							aria-busy={isSchemesFetching}
+							className="absolute right-1 top-1 h-7 px-2.5 text-[11px] gap-1 cursor-pointer active:translate-y-0! disabled:opacity-100!"
+						>
+							{isSchemesFetching ? (
+								<>
+									<Spinner className="size-3" />
+									Searching...
+								</>
+							) : (
+								<>
+									<Search className="size-3" />
+									Search
+								</>
+							)}
+						</Button>
 					</div>
+					<Button
+						type="button"
+						variant="outline"
+						size="sm"
+						onClick={handleClearFilters}
+						disabled={!hasActiveFilters}
+						className="h-9 shrink-0 text-xs gap-1.5 cursor-pointer"
+					>
+						<X className="size-3.5" />
+						Clear
+					</Button>
 				</div>
 			</div>
 
@@ -521,12 +561,7 @@ export function TradeSchemesView() {
 					</div>
 					<Button
 						size="sm"
-						onClick={() => {
-							setSearchQuery("");
-							setSelectedType("All");
-							setSelectedStatus("All");
-							setCurrentPage(1);
-						}}
+						onClick={handleClearFilters}
 						variant="outline"
 						className="text-xs"
 					>
