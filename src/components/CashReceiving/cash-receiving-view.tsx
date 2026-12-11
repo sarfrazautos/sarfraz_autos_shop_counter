@@ -6,6 +6,7 @@ import { queryKeys } from "@/lib/query-keys";
 import { addLedgerTransaction } from "@/lib/api/ledger/ledger-api";
 import { fetchBankAccounts, type BankAccountItem } from "@/lib/api/bank-accounts/bank-accounts-api";
 import { CustomerSearchSelect } from "@/components/Counter/customer-search-select";
+import { EditReceiptDialog } from "@/components/CashReceiving/edit-receipt-dialog";
 import type { CustomerProfile } from "@/components/Counter/types";
 import { useSession } from "@/lib/auth-client";
 import { escapeHtml } from "@/lib/security/html-escape";
@@ -17,6 +18,7 @@ import {
 	Banknote,
 	Landmark,
 	Printer,
+	Pencil,
 	CheckCircle2,
 	AlertTriangle,
 	Loader2,
@@ -38,12 +40,20 @@ interface ReceiptRow {
 	customerCity: string;
 	voucherNumber: string;
 	transactionType: string;
+	rawTransactionType?: string;
 	description: string;
+	note?: string;
+	paymentMode?: "Cash" | "Online / Bank" | "Cheque";
+	bankAccountId?: string | null;
+	chequeNumber?: string;
+	chequeBank?: string;
+	chequeDueDate?: string;
 	amount: number;
 	runningBalance: number;
 	collectorName: string;
 	proofUrl: string | null;
 	transactionDate: string;
+	editable?: boolean;
 }
 
 interface VendorOption {
@@ -80,6 +90,7 @@ export function CashReceivingView() {
 	const [isUploadingSlip, setIsUploadingSlip] = useState(false);
 
 	const [receipts, setReceipts] = useState<ReceiptRow[]>([]);
+	const [editingReceipt, setEditingReceipt] = useState<ReceiptRow | null>(null);
 	const [isLoadingReceipts, setIsLoadingReceipts] = useState(true);
 	const [isSubmitting, setIsSubmitting] = useState(false);
 	const [notice, setNotice] = useState<{ type: "success" | "error"; text: string } | null>(null);
@@ -803,7 +814,7 @@ export function CashReceivingView() {
 										<th className="py-2.5 px-3">Customer</th>
 										<th className="py-2.5 px-3">Mode</th>
 										<th className="py-2.5 px-3 text-right">Amount</th>
-										<th className="py-2.5 px-3 text-right">Slip</th>
+										<th className="py-2.5 px-3 text-right">Actions</th>
 									</tr>
 								</thead>
 								<tbody className="divide-y">
@@ -856,32 +867,46 @@ export function CashReceivingView() {
 												{r.direction === "OUT" ? "- " : "+ "}Rs. {r.amount.toLocaleString()}
 											</td>
 											<td className="py-2.5 px-3 text-right">
-												<Button
-													type="button"
-													variant="outline"
-													size="xs"
-													onClick={() =>
-														printReceiptSlip({
-															voucherNumber: r.voucherNumber,
-															customerName: r.customerName,
-															customerPhone: r.customerPhone,
-															transactionType: r.transactionType,
-															amount: r.amount,
-															runningBalance: r.runningBalance,
-															collectorName: r.collectorName,
-															description: r.description,
-															dateStr: new Date(r.transactionDate).toLocaleDateString("en-GB", {
-																day: "2-digit",
-																month: "short",
-																year: "numeric",
-															}),
-														})
-													}
-													className="h-7 px-2 gap-1 text-[11px] cursor-pointer"
-												>
-													<Printer className="size-3" />
-													Print
-												</Button>
+												<div className="flex items-center justify-end gap-1.5">
+													{r.editable !== false && (
+														<Button
+															type="button"
+															variant="ghost"
+															size="xs"
+															onClick={() => setEditingReceipt(r)}
+															className="h-7 px-2 gap-1 text-[11px] cursor-pointer"
+														>
+															<Pencil className="size-3" />
+															Edit
+														</Button>
+													)}
+													<Button
+														type="button"
+														variant="outline"
+														size="xs"
+														onClick={() =>
+															printReceiptSlip({
+																voucherNumber: r.voucherNumber,
+																customerName: r.customerName,
+																customerPhone: r.customerPhone,
+																transactionType: r.transactionType,
+																amount: r.amount,
+																runningBalance: r.runningBalance,
+																collectorName: r.collectorName,
+																description: r.description,
+																dateStr: new Date(r.transactionDate).toLocaleDateString("en-GB", {
+																	day: "2-digit",
+																	month: "short",
+																	year: "numeric",
+																}),
+															})
+														}
+														className="h-7 px-2 gap-1 text-[11px] cursor-pointer"
+													>
+														<Printer className="size-3" />
+														Print
+													</Button>
+												</div>
 											</td>
 										</tr>
 									))}
@@ -891,6 +916,38 @@ export function CashReceivingView() {
 					)}
 				</div>
 			</div>
+
+			{editingReceipt && (
+				<EditReceiptDialog
+					receipt={editingReceipt}
+					bankAccounts={bankAccounts}
+					teamStaff={teamStaff}
+					onClose={() => setEditingReceipt(null)}
+					onSaved={(result) => {
+						const edited = editingReceipt;
+						setEditingReceipt(null);
+						setNotice({
+							type: "success",
+							text: `Receipt for ${result.partyName} corrected from Rs. ${result.previousAmount.toLocaleString()} to Rs. ${result.newAmount.toLocaleString()}. Remaining Bal: Rs. ${result.newBalance.toLocaleString()}`,
+						});
+						queryClient.invalidateQueries({ queryKey: queryKeys.ledger.all });
+						queryClient.invalidateQueries({ queryKey: queryKeys.customers.all });
+						if (edited.partyType !== "Vendor" && selectedCustomer?.id === edited.customerId) {
+							setSelectedCustomer((prev) =>
+								prev ? { ...prev, currentBalance: result.newBalance } : prev
+							);
+						}
+						if (edited.partyType === "Vendor") {
+							setVendorsList((prev) =>
+								prev.map((v) =>
+									v.id === edited.customerId ? { ...v, currentBalance: result.newBalance } : v
+								)
+							);
+						}
+						void loadReceipts();
+					}}
+				/>
+			)}
 		</div>
 	);
 }
