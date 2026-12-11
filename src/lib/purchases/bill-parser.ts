@@ -431,8 +431,24 @@ export function parseExcelMatrix(matrix: unknown[][]): ParsedBillResult {
 	const colModel = findCol(["model", "bike", "vehicle"]);
 	const colBuyQty = findCol(["buy qty", "buyqty", "billed qty", "qty", "quantity", "units"], ["total", "net", "free"]);
 	const colFree = findCol(["foc", "free", "bonus", "scheme"]);
-	const colRate = findCol(["list p", "list price", "rate", "cost", "unit price", "price", "cp"], ["n. rate", "n.rate", "net rate", "net price", "n rate"]);
-	const colNetRate = findCol(["n. rate", "n.rate", "net rate", "net price", "n rate"]);
+	const netRateTargets = [
+		"n. rate",
+		"n.rate",
+		"net rate",
+		"net price",
+		"n rate",
+		"f.rate",
+		"f rate",
+		"frate",
+		"final rate",
+		"final price",
+		"net cost",
+	];
+	const colRate = findCol(
+		["list p", "list price", "rate", "cost", "unit price", "price", "cp"],
+		["n. rate", "n.rate", "net rate", "net price", "n rate", "f.rate", "f rate", "final rate", "net cost"]
+	);
+	const colNetRate = findCol(netRateTargets);
 	const colDisc = findCol(["d%", "disc%", "disc %", "discount %", "disc"]);
 	const colAmount = findCol(["amount", "line total", "total"], ["qty", "totalqty", "total qty"]);
 
@@ -475,14 +491,26 @@ export function parseExcelMatrix(matrix: unknown[][]): ParsedBillResult {
 		const freeQuantity = colFree >= 0 ? Math.max(0, Math.round(parseNum(row[colFree]))) : 0;
 		const listPrice = colRate >= 0 ? parseNum(row[colRate]) : 0;
 		const netRate = colNetRate >= 0 ? parseNum(row[colNetRate]) : 0;
-		const discountPercent = colDisc >= 0 ? parseNum(row[colDisc]) : 0;
+		const parsedAmount = colAmount >= 0 ? parseNum(row[colAmount]) : 0;
+
+		// Some bills print only the line amount; recover the unit rate from it.
+		const rateFromAmount =
+			listPrice <= 0 && parsedAmount > 0 && quantity > 0 ? parsedAmount / quantity : 0;
+		const baseRate = listPrice > 0 ? listPrice : rateFromAmount;
+
+		let discountPercent = colDisc >= 0 ? parseNum(row[colDisc]) : 0;
+		// No discount column, but the row already shows a final/charged rate
+		// (e.g. "Price" + "F.Rate"): the difference *is* the line discount.
+		if (discountPercent <= 0 && netRate > 0 && baseRate > 0 && netRate < baseRate) {
+			discountPercent = Number((((baseRate - netRate) / baseRate) * 100).toFixed(2));
+		}
+
 		const effectiveRate =
 			netRate > 0
 				? netRate
 				: discountPercent > 0
-				? Number((listPrice * (1 - discountPercent / 100)).toFixed(2))
-				: listPrice;
-		const parsedAmount = colAmount >= 0 ? parseNum(row[colAmount]) : 0;
+				? Number((baseRate * (1 - discountPercent / 100)).toFixed(2))
+				: baseRate;
 		const lineTotal =
 			parsedAmount > 0
 				? parsedAmount
@@ -492,14 +520,42 @@ export function parseExcelMatrix(matrix: unknown[][]): ParsedBillResult {
 			productName,
 			sku,
 			bikeModel,
-			listPrice,
+			listPrice: Number(baseRate.toFixed(2)),
 			discountPercent,
 			purchaseRate: effectiveRate,
 			quantity,
 			freeQuantity,
 			lineTotal,
-			needsReview: quantity <= 0 || listPrice <= 0,
+			needsReview: quantity <= 0 || baseRate <= 0,
 		});
+	}
+
+	// Bills exported from a PDF often keep the totals block inside one multi-line
+	// cell, e.g. "Gross Amount 1,228,841.86\nDiscount 147,461.00\nNet Amount 1,081,380.86".
+	// Read those lines explicitly so the printed totals are never lost.
+	for (const row of matrix) {
+		for (const cell of row || []) {
+			const text = String(cell ?? "");
+			if (!/gross|total|discount|net|bilty/i.test(text)) continue;
+			for (const rawLine of text.split(/\r?\n/)) {
+				const line = rawLine.trim();
+				if (!line) continue;
+				const amountMatch = line.match(/([0-9][0-9,]*(?:\.[0-9]+)?)\s*$/);
+				if (!amountMatch) continue;
+				const value = Number(amountMatch[1].replace(/,/g, ""));
+				if (!Number.isFinite(value) || value <= 0) continue;
+
+				if (/^(?:g\.?\s*total|gross)/i.test(line)) {
+					if (result.grossTotal === undefined) result.grossTotal = value;
+				} else if (/^(?:discount|less\b|bill discount)/i.test(line)) {
+					if (result.discountAmount === undefined) result.discountAmount = value;
+				} else if (/^(?:net|total\b)/i.test(line)) {
+					if (result.netTotal === undefined) result.netTotal = value;
+				} else if (/^bilty/i.test(line)) {
+					if (result.biltyAmount === undefined) result.biltyAmount = value;
+				}
+			}
+		}
 	}
 
 	// If the bill only prints G.Total and Net Total, derive the missing discount

@@ -68,6 +68,22 @@ function normalizePartName(value: string): string {
 		.trim();
 }
 
+/**
+ * Vendor bills are often bilingual: the English part name on the first line and an
+ * Urdu translation below it (sometimes just "-"). Keep the English part so the
+ * product column stays readable and matches the catalog.
+ */
+function cleanBillName(value: string): string {
+	const lines = (value || "")
+		.split(/\r?\n/)
+		.map((l) => l.trim())
+		.filter((l) => l && l !== "-");
+	if (lines.length === 0) return "";
+	const withLatin = lines.filter((l) => /[A-Za-z]{2,}/.test(l));
+	const best = withLatin.length > 0 ? withLatin[0] : lines[0];
+	return best.replace(/\s+/g, " ").trim();
+}
+
 function significantTokens(value: string): string[] {
 	return normalizePartName(value)
 		.split(" ")
@@ -229,13 +245,16 @@ export function ExcelPurchaseImport({
 		if (parsed.purchaseDate) setPurchaseDate(parsed.purchaseDate);
 		if (parsed.remarks) setRemarks(parsed.remarks);
 
-		if (parsed.discountPercent && parsed.discountPercent > 0) {
-			setDiscountMode("percent");
-			setDiscountInput(String(parsed.discountPercent));
-		} else if (parsed.discountAmount && parsed.discountAmount > 0) {
+		// Prefer the discount amount the bill actually prints: bills round it to the
+		// rupee, so re-deriving from a % would leave the net a few paisa off.
+		if (parsed.discountAmount && parsed.discountAmount > 0) {
 			setDiscountMode("fixed");
 			setDiscountInput(String(parsed.discountAmount));
+		} else if (parsed.discountPercent && parsed.discountPercent > 0) {
+			setDiscountMode("percent");
+			setDiscountInput(String(parsed.discountPercent));
 		} else {
+			setDiscountMode("percent");
 			setDiscountInput("0");
 		}
 
@@ -260,7 +279,7 @@ export function ExcelPurchaseImport({
 			return {
 				id: `row-${idx}-${Date.now()}`,
 				productId: linkedProduct?.id,
-				productName: linkedProduct?.name || item.productName,
+				productName: linkedProduct?.name || cleanBillName(item.productName),
 				sku: linkedProduct?.sku || item.sku || `SKU-${idx + 101}`,
 				bikeModel: linkedProduct?.bikeModel || item.bikeModel || "Universal",
 				listPrice: item.listPrice,

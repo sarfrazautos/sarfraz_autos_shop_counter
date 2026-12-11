@@ -60,14 +60,40 @@ export async function POST(req: NextRequest) {
 		}
 
 		const workbook = XLSX.read(bytes, { type: 'array', sheetRows: MAX_ROWS });
-		const sheetName = workbook.SheetNames[0];
-		if (!sheetName) {
+		if (workbook.SheetNames.length === 0) {
 			return NextResponse.json({ error: 'Spreadsheet has no sheets.' }, { status: 400 });
 		}
 
-		const worksheet = workbook.Sheets[sheetName];
-		const matrix = XLSX.utils.sheet_to_json<unknown[]>(worksheet, { header: 1, defval: '' });
-		const parsed = parseExcelMatrix(matrix);
+		// Item lines and the totals block often live on different sheets, so read
+		// every sheet and keep the one with the most line items as the bill.
+		const sheetResults = workbook.SheetNames.map((name) => {
+			const worksheet = workbook.Sheets[name];
+			const matrix = XLSX.utils.sheet_to_json<unknown[]>(worksheet, { header: 1, defval: '' });
+			return parseExcelMatrix(matrix);
+		});
+
+		const parsed = sheetResults.reduce((best, current) =>
+			current.items.length > best.items.length ? current : best
+		);
+
+		for (const other of sheetResults) {
+			if (other === parsed) continue;
+			if (parsed.grossTotal === undefined && other.grossTotal !== undefined) parsed.grossTotal = other.grossTotal;
+			if (parsed.netTotal === undefined && other.netTotal !== undefined) parsed.netTotal = other.netTotal;
+			if (parsed.discountAmount === undefined && other.discountAmount !== undefined)
+				parsed.discountAmount = other.discountAmount;
+			if (parsed.discountPercent === undefined && other.discountPercent !== undefined)
+				parsed.discountPercent = other.discountPercent;
+			if (parsed.biltyAmount === undefined && other.biltyAmount !== undefined) parsed.biltyAmount = other.biltyAmount;
+			if (!parsed.invoiceNumber && other.invoiceNumber) parsed.invoiceNumber = other.invoiceNumber;
+			if (!parsed.purchaseDate && other.purchaseDate) parsed.purchaseDate = other.purchaseDate;
+			if (!parsed.remarks && other.remarks) parsed.remarks = other.remarks;
+		}
+
+		// Recompute the discount once all sheets have been merged
+		if (parsed.grossTotal && parsed.discountAmount && parsed.grossTotal > 0) {
+			parsed.discountPercent = Number(((parsed.discountAmount / parsed.grossTotal) * 100).toFixed(2));
+		}
 
 		return NextResponse.json({
 			success: true,
