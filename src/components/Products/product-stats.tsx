@@ -1,16 +1,22 @@
 import { Card, CardContent } from "@/components/ui/card";
 import { Package, AlertTriangle, Layers, DollarSign } from "lucide-react";
-import type { ProductItem } from "./types";
 
-interface ProductStatsProps {
-	products: ProductItem[];
+export interface ProductStats {
+	totalCount: number;
+	totalUnits: number;
+	lowStockCount: number;
+	totalValue: number;
 }
 
-export function ProductStatsCards({ products }: ProductStatsProps) {
-	const totalCount = products.length;
-	const totalUnits = products.reduce((acc, p) => acc + p.totalStock, 0);
-	const lowStockCount = products.filter((p) => p.status === "Low Stock" || p.status === "Out of Stock").length;
-	const totalValue = products.reduce((acc, p) => acc + p.price * p.totalStock, 0);
+interface ProductStatsProps {
+	stats?: ProductStats;
+}
+
+export function ProductStatsCards({ stats }: ProductStatsProps) {
+	const totalCount = stats?.totalCount ?? 0;
+	const totalUnits = stats?.totalUnits ?? 0;
+	const lowStockCount = stats?.lowStockCount ?? 0;
+	const totalValue = stats?.totalValue ?? 0;
 
 	return (
 		<div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
@@ -88,4 +94,3 @@ export function ProductStatsCards({ products }: ProductStatsProps) {
 		</div>
 	);
 }
-

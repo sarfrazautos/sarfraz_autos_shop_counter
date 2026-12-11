@@ -50,13 +50,25 @@ export async function GET(req: NextRequest) {
 
     const whereClause = conditions.length > 0 ? and(...conditions) : undefined;
 
-    // 1. Total matching count
-    const countResult = await db
-      .select({ count: sql<number>`count(*)` })
+    // 1. Catalog-wide aggregates for the stats cards (respects active filters, not just current page)
+    const statsResult = await db
+      .select({
+        totalCount: sql<number>`count(*)`,
+        totalUnits: sql<number>`coalesce(sum(${products.totalStock}), 0)`,
+        lowStockCount: sql<number>`count(*) filter (where ${products.status} in ('Low Stock', 'Out of Stock'))`,
+        totalValue: sql<number>`coalesce(sum(${products.wholesalePrice} * ${products.totalStock}), 0)`,
+      })
       .from(products)
       .where(whereClause);
 
-    const totalCount = Number(countResult[0]?.count || 0);
+    const stats = {
+      totalCount: Number(statsResult[0]?.totalCount || 0),
+      totalUnits: Number(statsResult[0]?.totalUnits || 0),
+      lowStockCount: Number(statsResult[0]?.lowStockCount || 0),
+      totalValue: Number(statsResult[0]?.totalValue || 0),
+    };
+
+    const totalCount = stats.totalCount;
     const totalPages = Math.ceil(totalCount / pageSize);
 
     const searchPhrase = search ? `%${search}%` : null;
@@ -171,6 +183,7 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({
       success: true,
       data: formatted,
+      stats,
       pagination: {
         currentPage: page,
         pageSize,

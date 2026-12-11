@@ -4,6 +4,12 @@ export type { ProductItem };
 export interface ProductsResponse {
   success: boolean;
   data: ProductItem[];
+  stats: {
+    totalCount: number;
+    totalUnits: number;
+    lowStockCount: number;
+    totalValue: number;
+  };
   pagination: {
     page: number;
     pageSize: number;

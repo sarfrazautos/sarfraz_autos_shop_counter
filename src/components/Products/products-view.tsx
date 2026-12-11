@@ -243,8 +243,8 @@ export function ProductsView() {
 				</div>
 			</div>
 
-			{/* Top Stats Cards */}
-			<ProductStatsCards products={products} />
+			{/* Top Stats Cards (catalog-wide totals, respecting active filters) */}
+			<ProductStatsCards stats={data?.stats} />
 
 			{/* Branch Location Switcher Tabs */}
 			<div className="flex items-center gap-1.5 border-b pb-2 overflow-x-auto">
