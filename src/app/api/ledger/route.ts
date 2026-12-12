@@ -1,8 +1,8 @@
 import { requireAdmin } from '@/lib/session';
 import { NextRequest, NextResponse } from 'next/server';
 import { db } from '@/db';
-import { customers, customerLedgerTransactions } from '@/schema';
-import { desc, eq, sql } from 'drizzle-orm';
+import { customers, customerLedgerTransactions, orders } from '@/schema';
+import { and, desc, eq, ne } from 'drizzle-orm';
 
 export async function GET(req: NextRequest) {
   try {
@@ -32,21 +32,59 @@ export async function GET(req: NextRequest) {
       .from(customers)
       .orderBy(customers.name);
 
-    // 2. Fetch transactions for selected customer or all
-    let targetCustomerId = customerId || customerRows[0]?.id;
+    const hasWalkinRow = customerRows.some((c) => c.id === 'walkin');
+    const allCustomerRows = hasWalkinRow
+      ? customerRows
+      : [
+          {
+            id: 'walkin',
+            name: 'Walk-in Retail Rider',
+            phone: '0300-0000000',
+            city: 'Karachi',
+            route: null,
+            salesman: null,
+            customerType: 'Retail',
+            paymentMethod: 'Cash',
+            currentBalance: '0.00',
+            creditLimit: '0.00',
+            defaultDiscountPercent: '0',
+            openingBalance: '0.00',
+            lastPaymentDate: null,
+          },
+          ...customerRows,
+        ];
+
+    // 2. Fetch transactions for selected customer or first customer
+    const targetCustomerId = customerId || allCustomerRows[0]?.id;
 
     let transactions: any[] = [];
     if (targetCustomerId) {
-      const txRows = await db
-        .select()
-        .from(customerLedgerTransactions)
-        .where(eq(customerLedgerTransactions.customerId, targetCustomerId))
-        .orderBy(desc(customerLedgerTransactions.transactionDate));
+      const [txRows, orderRows] = await Promise.all([
+        db
+          .select()
+          .from(customerLedgerTransactions)
+          .where(eq(customerLedgerTransactions.customerId, targetCustomerId))
+          .orderBy(desc(customerLedgerTransactions.transactionDate)),
+        db
+          .select()
+          .from(orders)
+          .where(
+            and(
+              eq(orders.customerId, targetCustomerId),
+              ne(orders.orderStatus, 'Cancelled')
+            )
+          )
+          .orderBy(desc(orders.createdAt)),
+      ]);
 
-      transactions = txRows.map((tx) => ({
+      const recordedOrderIds = new Set(txRows.map((t) => t.orderId).filter(Boolean));
+      const recordedVouchers = new Set(txRows.map((t) => t.voucherNumber));
+
+      const merged = txRows.map((tx) => ({
         id: tx.id,
         voucherNo: tx.voucherNumber,
         date: tx.transactionDate.toISOString().split('T')[0],
+        sortTs: tx.transactionDate.getTime(),
         type: tx.transactionType,
         description: tx.description,
         debit: Number(tx.debitAmount),
@@ -56,9 +94,41 @@ export async function GET(req: NextRequest) {
         proofUrl: tx.proofUrl || null,
         orderId: tx.orderId || null,
       }));
+
+      // Read-only merge for historical cash/walk-in orders that have no ledger row yet
+      for (const ord of orderRows) {
+        if (recordedOrderIds.has(ord.id) || recordedVouchers.has(ord.invoiceNumber)) {
+          continue;
+        }
+        const totalAmt = Number(ord.totalAmount || 0);
+        const paidAmt =
+          targetCustomerId === 'walkin'
+            ? totalAmt
+            : Math.min(
+                Number(ord.cashReceived || 0) + Number(ord.onlineReceived || 0),
+                totalAmt
+              );
+        merged.push({
+          id: `ORD-LEDGER-${ord.id}`,
+          voucherNo: ord.invoiceNumber,
+          date: ord.createdAt.toISOString().split('T')[0],
+          sortTs: ord.createdAt.getTime(),
+          type: 'Sale Invoice',
+          description: `${targetCustomerId === 'walkin' ? 'Walk-in Sale Invoice' : 'Cash Sale Invoice'} #${ord.invoiceNumber} (${ord.paymentMethod})`,
+          debit: totalAmt,
+          credit: paidAmt,
+          balance: 0,
+          collector: 'Counter Cashier',
+          proofUrl: ord.paymentProofUrl || null,
+          orderId: ord.id,
+        });
+      }
+
+      merged.sort((a, b) => b.sortTs - a.sortTs);
+      transactions = merged.map(({ sortTs: _sortTs, ...rest }) => rest);
     }
 
-    const accounts = customerRows.map((c) => ({
+    const accounts = allCustomerRows.map((c) => ({
       id: c.id,
       name: c.name,
       customerName: c.name,

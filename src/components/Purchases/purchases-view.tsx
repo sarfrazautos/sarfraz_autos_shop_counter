@@ -21,6 +21,7 @@ import {
 	Trash2,
 	Loader2,
 	AlertTriangle,
+	Download,
 } from "lucide-react";
 import { toast } from "sonner";
 import Link from "next/link";
@@ -34,6 +35,13 @@ export function PurchasesView() {
 	const [searchQuery, setSearchQuery] = useState("");
 	const [selectedBranch, setSelectedBranch] = useState("all");
 	const [selectedStatus, setSelectedStatus] = useState("all");
+	const [fromDate, setFromDate] = useState("");
+	const [toDate, setToDate] = useState("");
+	const [todayLabel, setTodayLabel] = useState("");
+
+	useEffect(() => {
+		setTodayLabel(new Date().toLocaleDateString("en-GB"));
+	}, []);
 
 	// Detail Modal & Delete State
 	const [activePurchase, setActivePurchase] = useState<PurchaseRecord | null>(null);
@@ -69,6 +77,8 @@ export function PurchasesView() {
 			if (searchQuery) params.set("search", searchQuery);
 			if (selectedBranch !== "all") params.set("branchId", selectedBranch);
 			if (selectedStatus !== "all") params.set("status", selectedStatus);
+			if (fromDate) params.set("startDate", fromDate);
+			if (toDate) params.set("endDate", toDate);
 
 			const res = await fetch(`/api/purchases?${params.toString()}`);
 			const data = await res.json();
@@ -87,7 +97,51 @@ export function PurchasesView() {
 			fetchPurchases();
 		}, 300);
 		return () => clearTimeout(timer);
-	}, [searchQuery, selectedBranch, selectedStatus]);
+	}, [searchQuery, selectedBranch, selectedStatus, fromDate, toDate]);
+
+	const handleDownloadPurchasePdf = async () => {
+		const { default: jsPDF } = await import("jspdf");
+		const { default: autoTable } = await import("jspdf-autotable");
+
+		const todayLabel = new Date().toLocaleDateString("en-GB");
+		const periodLabel =
+			fromDate || toDate
+				? `${fromDate || "Start"} to ${toDate || todayLabel}`
+				: `All Dates (up to ${todayLabel})`;
+
+		const doc = new jsPDF({ orientation: "portrait", unit: "mm", format: "a4" });
+		doc.setFontSize(15);
+		doc.setFont("helvetica", "bold");
+		doc.text("SARFRAZ AUTOS - PURCHASE STATEMENT", 14, 16);
+
+		doc.setFontSize(9.5);
+		doc.setFont("helvetica", "normal");
+		doc.text(`Today's Date: ${todayLabel}`, 196, 16, { align: "right" });
+		doc.text(`Period: ${periodLabel}`, 196, 22, { align: "right" });
+		doc.text(`Total Bills: ${purchases.length}   |   Total Value: Rs. ${totalPurchaseAmount.toLocaleString()}   |   Balance Due: Rs. ${totalDueBalance.toLocaleString()}`, 14, 28);
+
+		autoTable(doc, {
+			startY: 34,
+			head: [["Date", "Invoice #", "Vendor", "Branch", "Status", "Total", "Paid", "Due"]],
+			body: purchases.map((p) => [
+				p.purchaseDate instanceof Date
+					? p.purchaseDate.toISOString().slice(0, 10)
+					: String(p.purchaseDate || "").slice(0, 10),
+				p.invoiceNumber,
+				p.vendorName,
+				p.branchName || p.branchId,
+				p.paymentStatus,
+				`Rs. ${(p.totalAmount || 0).toLocaleString()}`,
+				`Rs. ${(p.paidAmount || 0).toLocaleString()}`,
+				`Rs. ${(p.balanceDue || 0).toLocaleString()}`,
+			]),
+			styles: { fontSize: 7.5, cellPadding: 2 },
+			headStyles: { fillColor: [24, 24, 27], textColor: 255, fontStyle: "bold" },
+		});
+
+		doc.save(`Sarfraz_Autos_Purchases_${todayLabel.replace(/\//g, "-")}.pdf`);
+		toast.success("Downloaded Purchase Statement PDF");
+	};
 
 	const totalPurchaseAmount = purchases.reduce((sum, p) => sum + (p.totalAmount || 0), 0);
 	const totalDueBalance = purchases.reduce((sum, p) => sum + (p.balanceDue || 0), 0);
@@ -102,6 +156,11 @@ export function PurchasesView() {
 						<h1 className="font-heading font-black text-xl text-foreground">
 							Purchasing & Inward Stock
 						</h1>
+						{todayLabel && (
+							<Badge variant="outline" className="text-[11px] font-mono">
+								Today: {todayLabel}
+							</Badge>
+						)}
 					</div>
 					<p className="text-xs text-muted-foreground mt-0.5">
 						Vendor bills, factory invoices, Excel stock imports, and supplier accounts
@@ -207,6 +266,50 @@ export function PurchasesView() {
 						<option value="Partial">Partial</option>
 						<option value="Unpaid">Unpaid (Credit)</option>
 					</select>
+
+					<div className="flex items-center gap-1.5">
+						<span className="text-[11px] font-semibold text-muted-foreground">From</span>
+						<Input
+							type="date"
+							value={fromDate}
+							onChange={(e) => setFromDate(e.target.value)}
+							className="h-9 text-xs font-mono bg-background w-34"
+						/>
+					</div>
+					<div className="flex items-center gap-1.5">
+						<span className="text-[11px] font-semibold text-muted-foreground">To</span>
+						<Input
+							type="date"
+							value={toDate}
+							onChange={(e) => setToDate(e.target.value)}
+							className="h-9 text-xs font-mono bg-background w-34"
+						/>
+					</div>
+					{(fromDate || toDate) && (
+						<Button
+							type="button"
+							variant="ghost"
+							size="sm"
+							onClick={() => {
+								setFromDate("");
+								setToDate("");
+							}}
+							className="h-9 px-2 text-xs text-muted-foreground cursor-pointer"
+						>
+							Clear
+						</Button>
+					)}
+					<Button
+						type="button"
+						variant="outline"
+						size="sm"
+						onClick={handleDownloadPurchasePdf}
+						disabled={purchases.length === 0}
+						className="h-9 px-2.5 text-xs font-semibold gap-1.5 cursor-pointer"
+					>
+						<Download className="size-3.5" />
+						PDF
+					</Button>
 
 					<Button
 						type="button"

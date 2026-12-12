@@ -3,7 +3,7 @@ import { requireAdmin } from '@/lib/session';
 import { NextRequest, NextResponse } from 'next/server';
 import { db } from '@/db';
 import { customers, customerLedgerTransactions } from '@/schema';
-import { sql, and, eq, ilike, desc } from 'drizzle-orm';
+import { sql, and, eq, ne, desc } from 'drizzle-orm';
 
 export async function GET(req: NextRequest) {
   try {
@@ -19,7 +19,7 @@ export async function GET(req: NextRequest) {
     const route = searchParams.get('route');
     const customerType = searchParams.get('type');
 
-    const conditions = [];
+    const conditions = [ne(customers.id, 'walkin')];
 
     if (search) {
       conditions.push(

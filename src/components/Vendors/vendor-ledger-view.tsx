@@ -41,6 +41,13 @@ export function VendorLedgerView() {
 	const [showPayForm, setShowPayForm] = useState(false);
 	const [payAmount, setPayAmount] = useState<number>(0);
 	const [paymentDate, setPaymentDate] = useState<string>("");
+	const [fromDate, setFromDate] = useState<string>("");
+	const [toDate, setToDate] = useState<string>("");
+	const [todayLabel, setTodayLabel] = useState<string>("");
+
+	useEffect(() => {
+		setTodayLabel(new Date().toLocaleDateString("en-GB"));
+	}, []);
 	const [paymentMode, setPaymentMode] = useState<string>("Cash");
 	const [refNumber, setRefNumber] = useState<string>("");
 	const [description, setDescription] = useState<string>("");
@@ -213,18 +220,35 @@ export function VendorLedgerView() {
 		}
 	};
 
+	const filteredVendorTransactions = useMemo(() => {
+		return transactions.filter((tx) => {
+			const txDate = new Date(tx.transactionDate).toISOString().slice(0, 10);
+			const matchesFrom = !fromDate || txDate >= fromDate;
+			const matchesTo = !toDate || txDate <= toDate;
+			return matchesFrom && matchesTo;
+		});
+	}, [transactions, fromDate, toDate]);
+
 	const handleDownloadPdf = async () => {
 		if (!selectedVendor) return;
 		const { jsPDF } = await import("jspdf");
 		const autoTable = (await import("jspdf-autotable")).default;
+
+		const todayLabel = new Date().toLocaleDateString("en-GB");
+		const periodLabel =
+			fromDate || toDate
+				? `${fromDate || "Start"} to ${toDate || todayLabel}`
+				: `All Dates (up to ${todayLabel})`;
 
 		const doc = new jsPDF({ orientation: "portrait", unit: "mm", format: "a4" });
 		doc.setFontSize(15);
 		doc.setFont("helvetica", "bold");
 		doc.text("SARFRAZ AUTOS - VENDOR KHATA STATEMENT", 14, 16);
 
-		doc.setFontSize(10);
+		doc.setFontSize(9.5);
 		doc.setFont("helvetica", "normal");
+		doc.text(`Today's Date: ${todayLabel}`, 196, 16, { align: "right" });
+		doc.text(`Period: ${periodLabel}`, 196, 22, { align: "right" });
 		doc.text(`Vendor: ${selectedVendor.name}`, 14, 24);
 		doc.text(`Phone: ${selectedVendor.phone || "--"}   |   City: ${selectedVendor.city || "--"}`, 14, 29);
 		doc.text(
@@ -236,7 +260,7 @@ export function VendorLedgerView() {
 		autoTable(doc, {
 			startY: 40,
 			head: [["Date", "Type", "Description / Ref", "Bill (+)", "Paid (-)", "Balance"]],
-			body: transactions.map((tx) => {
+			body: filteredVendorTransactions.map((tx) => {
 				const isBill = tx.transactionType === "BILL";
 				const dateStr = new Date(tx.transactionDate).toLocaleDateString("en-GB", {
 					day: "2-digit",
@@ -507,6 +531,52 @@ export function VendorLedgerView() {
 
 			{/* Transactions Table */}
 			<div className="rounded-2xl border bg-card shadow-xs overflow-hidden">
+				<div className="p-3.5 border-b bg-muted/20 flex flex-wrap items-center justify-between gap-2">
+					<div className="flex items-center gap-2">
+						<span className="font-heading font-bold text-xs text-foreground">
+							Vendor Statement ({filteredVendorTransactions.length} entries)
+						</span>
+						{todayLabel && (
+							<span className="text-[11px] font-mono px-2 py-0.5 rounded border bg-background text-muted-foreground">
+								Today: {todayLabel}
+							</span>
+						)}
+					</div>
+					<div className="flex items-center gap-2 flex-wrap">
+						<div className="flex items-center gap-1.5">
+							<span className="text-[11px] font-semibold text-muted-foreground">From</span>
+							<Input
+								type="date"
+								value={fromDate}
+								onChange={(e) => setFromDate(e.target.value)}
+								className="h-8 text-xs font-mono bg-background w-34"
+							/>
+						</div>
+						<div className="flex items-center gap-1.5">
+							<span className="text-[11px] font-semibold text-muted-foreground">To</span>
+							<Input
+								type="date"
+								value={toDate}
+								onChange={(e) => setToDate(e.target.value)}
+								className="h-8 text-xs font-mono bg-background w-34"
+							/>
+						</div>
+						{(fromDate || toDate) && (
+							<Button
+								type="button"
+								variant="ghost"
+								size="sm"
+								onClick={() => {
+									setFromDate("");
+									setToDate("");
+								}}
+								className="h-8 px-2 text-xs text-muted-foreground cursor-pointer"
+							>
+								Clear
+							</Button>
+						)}
+					</div>
+				</div>
 				<div className="overflow-x-auto">
 					<table className="w-full text-xs text-left">
 						<thead className="bg-muted/40 text-muted-foreground font-semibold border-b">
@@ -528,14 +598,14 @@ export function VendorLedgerView() {
 										Loading vendor ledger...
 									</td>
 								</tr>
-							) : transactions.length === 0 ? (
+							) : filteredVendorTransactions.length === 0 ? (
 								<tr>
 									<td colSpan={7} className="py-12 text-center text-muted-foreground">
 										No transactions recorded for this vendor yet.
 									</td>
 								</tr>
 							) : (
-								transactions.map((tx) => {
+								filteredVendorTransactions.map((tx) => {
 									const isBill = tx.transactionType === "BILL";
 									const dateStr = new Date(tx.transactionDate).toLocaleDateString("en-GB", {
 										day: "2-digit",

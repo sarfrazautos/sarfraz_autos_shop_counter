@@ -570,16 +570,50 @@ export async function POST(req: NextRequest) {
         });
       }
 
-      if (computedNetBalanceAdded > 0 && existingCust) {
-        const updatedCust = await tx
-          .update(customers)
-          .set({
-            currentBalance: sql`${customers.currentBalance} + ${computedNetBalanceAdded.toFixed(2)}::numeric`,
-          })
-          .where(eq(customers.id, existingCust.id))
-          .returning({ currentBalance: customers.currentBalance });
+      const effectivePaidOnOrder = Math.min(totalPaid, computedTotal);
 
-        const postCustBal = Number(updatedCust[0]?.currentBalance ?? 0);
+      if (targetCustomerId === 'walkin') {
+        await tx
+          .insert(customers)
+          .values({
+            id: 'walkin',
+            name: 'Walk-in Retail Rider',
+            phone: '0300-0000000',
+            city: 'Karachi',
+            customerType: 'Retail',
+            paymentMethod: 'Cash',
+            openingBalance: '0.00',
+            currentBalance: '0.00',
+          })
+          .onConflictDoNothing();
+
+        await tx.insert(customerLedgerTransactions).values({
+          id: `CLT-${crypto.randomUUID().slice(0, 12)}`,
+          customerId: 'walkin',
+          orderId,
+          voucherNumber: invoiceNumber,
+          transactionType: 'Sale Invoice',
+          description: `Walk-in Sale Invoice #${invoiceNumber} (${items.length} items) [by ${createdByUserId}]`,
+          debitAmount: computedTotal.toFixed(2),
+          creditAmount: computedTotal.toFixed(2),
+          runningBalance: '0.00',
+          collectorName: collectorName || 'Counter Cashier',
+          proofUrl: paymentProofUrl || null,
+          transactionDate: effectiveOrderDate,
+        });
+      } else if (existingCust) {
+        let postCustBal = Number(existingCust.currentBalance ?? 0);
+        if (computedNetBalanceAdded > 0) {
+          const updatedCust = await tx
+            .update(customers)
+            .set({
+              currentBalance: sql`${customers.currentBalance} + ${computedNetBalanceAdded.toFixed(2)}::numeric`,
+            })
+            .where(eq(customers.id, existingCust.id))
+            .returning({ currentBalance: customers.currentBalance });
+
+          postCustBal = Number(updatedCust[0]?.currentBalance ?? 0);
+        }
 
         await tx.insert(customerLedgerTransactions).values({
           id: `CLT-${crypto.randomUUID().slice(0, 12)}`,
@@ -588,8 +622,8 @@ export async function POST(req: NextRequest) {
           voucherNumber: invoiceNumber,
           transactionType: 'Sale Invoice',
           description: `Sale Invoice #${invoiceNumber} (${items.length} items) [by ${createdByUserId}]`,
-          debitAmount: computedNetBalanceAdded.toFixed(2),
-          creditAmount: '0.00',
+          debitAmount: computedTotal.toFixed(2),
+          creditAmount: effectivePaidOnOrder.toFixed(2),
           runningBalance: postCustBal.toFixed(2),
           collectorName: collectorName || 'Counter Cashier',
           proofUrl: paymentProofUrl || null,

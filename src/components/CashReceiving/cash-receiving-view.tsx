@@ -682,12 +682,17 @@ export function CashReceivingView() {
 									)}
 								</div>
 								<Input
-									type="number"
-									step="any"
-									min="1"
+									type="text"
+									inputMode="decimal"
 									placeholder="e.g. 15000"
 									value={amount}
-									onChange={(e) => setAmount(e.target.value)}
+									onChange={(e) => {
+										const cleaned = e.target.value.replace(/[^0-9.]/g, "");
+										const parts = cleaned.split(".");
+										const normalized =
+											parts.length > 2 ? `${parts[0]}.${parts.slice(1).join("")}` : cleaned;
+										setAmount(normalized);
+									}}
 									className="h-9 font-mono font-bold text-sm"
 									required
 								/>

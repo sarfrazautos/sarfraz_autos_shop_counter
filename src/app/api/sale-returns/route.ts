@@ -27,6 +27,7 @@ const createSaleReturnSchema = z.object({
 	refundMode: z.enum(['Ledger Credit', 'Cash Refund', 'Bank Refund']).default('Ledger Credit'),
 	returnDate: z.string().trim().max(30).nullable().optional(),
 	reason: z.string().trim().max(500).nullable().optional(),
+	discountAmount: z.coerce.number().finite().min(0).max(10_000_000).optional(),
 	items: z
 		.array(
 			z.object({
@@ -136,6 +137,7 @@ export async function POST(req: NextRequest) {
 			refundMode,
 			returnDate,
 			reason,
+			discountAmount,
 			items,
 		} = parsed.data;
 
@@ -221,6 +223,13 @@ export async function POST(req: NextRequest) {
 			};
 		});
 
+		const cleanDiscount = Math.min(totalAmount, Math.max(0, Number((discountAmount || 0).toFixed(2))));
+		const netReturnAmount = Math.max(0, Number((totalAmount - cleanDiscount).toFixed(2)));
+		const finalReason =
+			cleanDiscount > 0
+				? `${reason?.trim() ? `${reason.trim()} ` : ''}[Disc: -Rs. ${cleanDiscount.toLocaleString()}]`
+				: reason?.trim() || null;
+
 		await getTxDb().transaction(async (tx) => {
 			await tx.insert(saleReturns).values({
 				id: returnId,
@@ -234,8 +243,8 @@ export async function POST(req: NextRequest) {
 				refundMode,
 				totalItems: returnItemRows.length,
 				totalQuantity,
-				totalAmount: totalAmount.toFixed(2),
-				reason: reason?.trim() || null,
+				totalAmount: netReturnAmount.toFixed(2),
+				reason: finalReason,
 				createdByUserId: authCheck.user.email,
 				returnDate: effectiveReturnDate,
 				createdAt: new Date(),
@@ -305,13 +314,13 @@ export async function POST(req: NextRequest) {
 			}
 
 			// Credit Customer Khata Ledger if Ledger Credit
-			if (refundMode === 'Ledger Credit' && customerRecord && totalAmount > 0) {
+			if (refundMode === 'Ledger Credit' && customerRecord && netReturnAmount > 0) {
 				await tx.execute(sql`SELECT id FROM customers WHERE id = ${customerRecord.id} FOR UPDATE`);
 
 				const updatedCust = await tx
 					.update(customers)
 					.set({
-						currentBalance: sql`${customers.currentBalance} - ${totalAmount.toFixed(2)}::numeric`,
+						currentBalance: sql`${customers.currentBalance} - ${netReturnAmount.toFixed(2)}::numeric`,
 					})
 					.where(eq(customers.id, customerRecord.id))
 					.returning({ currentBalance: customers.currentBalance });
@@ -326,9 +335,11 @@ export async function POST(req: NextRequest) {
 					transactionType: 'Return Adjustment',
 					description: `Sale Return #${returnNumber}${
 						linkedOrder ? ` (Inv #${linkedOrder.invoiceNumber})` : ''
-					} — ${totalQuantity} pcs returned [by ${authCheck.user.email}]`,
+					} — ${totalQuantity} pcs returned${
+						cleanDiscount > 0 ? ` (Disc -Rs. ${cleanDiscount.toLocaleString()})` : ''
+					} [by ${authCheck.user.email}]`,
 					debitAmount: '0.00',
-					creditAmount: totalAmount.toFixed(2),
+					creditAmount: netReturnAmount.toFixed(2),
 					runningBalance: postBal.toFixed(2),
 					collectorName: authCheck.user.name || 'Counter Cashier',
 					proofUrl: null,
@@ -344,8 +355,8 @@ export async function POST(req: NextRequest) {
 						: `Sale Return #${returnNumber}`,
 				description:
 					returnType === 'Claim'
-						? `${totalQuantity} pcs logged to Claim Pool by ${customerName} (Rs. ${totalAmount.toLocaleString()})`
-						: `${totalQuantity} pcs returned by ${customerName} (Rs. ${totalAmount.toLocaleString()})`,
+						? `${totalQuantity} pcs logged to Claim Pool by ${customerName} (Rs. ${netReturnAmount.toLocaleString()})`
+						: `${totalQuantity} pcs returned by ${customerName} (Rs. ${netReturnAmount.toLocaleString()})`,
 				notificationType: 'orders',
 				branchId,
 				isRead: false,

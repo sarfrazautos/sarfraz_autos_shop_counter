@@ -94,6 +94,13 @@ export function LedgerView() {
 	const [isInvoiceOpen, setIsInvoiceOpen] = useState(false);
 	const [loadingVoucherId, setLoadingVoucherId] = useState<string | null>(null);
 	const [invoiceLookupError, setInvoiceLookupError] = useState<string | null>(null);
+	const [fromDate, setFromDate] = useState<string>("");
+	const [toDate, setToDate] = useState<string>("");
+	const [todayLabel, setTodayLabel] = useState<string>("");
+
+	useEffect(() => {
+		setTodayLabel(new Date().toLocaleDateString("en-GB"));
+	}, []);
 	const [fallbackVoucherTx, setFallbackVoucherTx] = useState<{
 		id: string;
 		voucherNo: string;
@@ -401,9 +408,12 @@ export function LedgerView() {
 				tx.description.toLowerCase().includes(searchFilter.toLowerCase()) ||
 				tx.voucherNo.toLowerCase().includes(searchFilter.toLowerCase()) ||
 				tx.type.toLowerCase().includes(searchFilter.toLowerCase());
-			return matchesSearch;
+			const txDate = (tx.date || "").slice(0, 10);
+			const matchesFrom = !fromDate || (txDate && txDate >= fromDate);
+			const matchesTo = !toDate || (txDate && txDate <= toDate);
+			return matchesSearch && matchesFrom && matchesTo;
 		});
-	}, [currentAccount, searchFilter]);
+	}, [currentAccount, searchFilter, fromDate, toDate]);
 
 	// Financial Summary for Selected Customer
 	const totalDebits = useMemo(() => {
@@ -492,10 +502,17 @@ export function LedgerView() {
 		doc.setFont("helvetica", "bold");
 		doc.text("SARFRAZ AUTOS", 14, 15);
 
+		const todayLabel = new Date().toLocaleDateString("en-GB");
+		const periodLabel =
+			fromDate || toDate
+				? `${fromDate || "Start"} to ${toDate || todayLabel}`
+				: `All Dates (up to ${todayLabel})`;
+
 		doc.setFontSize(10);
 		doc.setFont("helvetica", "normal");
 		doc.text("Customer Account Khata Statement", 14, 21);
-		doc.text(`Date: ${new Date().toLocaleDateString("en-GB")}`, 196, 15, { align: "right" });
+		doc.text(`Today's Date: ${todayLabel}`, 196, 15, { align: "right" });
+		doc.text(`Period: ${periodLabel}`, 196, 21, { align: "right" });
 
 		// Customer Info Box
 		doc.setDrawColor(210);
@@ -1226,7 +1243,7 @@ export function LedgerView() {
 					<div className="rounded-2xl border bg-card shadow-xs overflow-hidden flex flex-col">
 						{/* Filter toolbar */}
 						<div className="p-4 border-b bg-muted/20 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-							<div className="flex items-center gap-2">
+							<div className="flex items-center gap-2 flex-wrap">
 								<FileText className="size-4 text-primary" />
 								<h3 className="font-heading font-bold text-sm text-foreground">
 									Account Transaction Ledger
@@ -1234,10 +1251,47 @@ export function LedgerView() {
 								<span className="text-xs text-muted-foreground">
 									({filteredTransactions.length} vouchers recorded)
 								</span>
+								{todayLabel && (
+									<Badge variant="outline" className="text-[11px] font-mono">
+										Today: {todayLabel}
+									</Badge>
+								)}
 							</div>
 
-							<div className="flex items-center gap-3">
-								<div className="relative w-64">
+							<div className="flex items-center gap-2 flex-wrap">
+								<div className="flex items-center gap-1.5">
+									<span className="text-[11px] font-semibold text-muted-foreground">From</span>
+									<Input
+										type="date"
+										value={fromDate}
+										onChange={(e) => setFromDate(e.target.value)}
+										className="h-8 text-xs font-mono bg-background w-34"
+									/>
+								</div>
+								<div className="flex items-center gap-1.5">
+									<span className="text-[11px] font-semibold text-muted-foreground">To</span>
+									<Input
+										type="date"
+										value={toDate}
+										onChange={(e) => setToDate(e.target.value)}
+										className="h-8 text-xs font-mono bg-background w-34"
+									/>
+								</div>
+								{(fromDate || toDate) && (
+									<Button
+										type="button"
+										variant="ghost"
+										size="sm"
+										onClick={() => {
+											setFromDate("");
+											setToDate("");
+										}}
+										className="h-8 px-2 text-xs text-muted-foreground cursor-pointer"
+									>
+										Clear
+									</Button>
+								)}
+								<div className="relative w-56">
 									<Search className="size-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground pointer-events-none" />
 									<Input
 										value={searchFilter}

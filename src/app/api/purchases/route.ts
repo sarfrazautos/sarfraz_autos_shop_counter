@@ -11,7 +11,7 @@ import {
   branches,
   vendorLedgerTransactions,
 } from '@/schema';
-import { sql, and, eq, desc, inArray } from 'drizzle-orm';
+import { sql, and, eq, desc, gte, lte, inArray } from 'drizzle-orm';
 import { parseBackDateInput } from '@/lib/date-utils';
 import { createPurchaseSchema } from '@/lib/purchases/purchase-validation';
 
@@ -31,6 +31,8 @@ export async function GET(req: NextRequest) {
     const vendorId = searchParams.get('vendorId');
     const branchId = searchParams.get('branchId');
     const paymentStatus = searchParams.get('status');
+    const startDate = searchParams.get('startDate')?.trim();
+    const endDate = searchParams.get('endDate')?.trim();
 
     const conditions = [];
 
@@ -50,6 +52,20 @@ export async function GET(req: NextRequest) {
 
     if (paymentStatus && paymentStatus !== 'all' && paymentStatus !== 'All') {
       conditions.push(eq(purchases.paymentStatus, paymentStatus));
+    }
+
+    if (startDate) {
+      const fromDt = new Date(`${startDate}T00:00:00`);
+      if (!Number.isNaN(fromDt.getTime())) {
+        conditions.push(gte(purchases.purchaseDate, fromDt));
+      }
+    }
+
+    if (endDate) {
+      const toDt = new Date(`${endDate}T23:59:59.999`);
+      if (!Number.isNaN(toDt.getTime())) {
+        conditions.push(lte(purchases.purchaseDate, toDt));
+      }
     }
 
     const whereClause = conditions.length > 0 ? and(...conditions) : undefined;

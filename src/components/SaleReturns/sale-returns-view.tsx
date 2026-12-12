@@ -16,6 +16,7 @@ import {
 	FileText,
 	RefreshCw,
 	ShieldAlert,
+	Zap,
 } from "lucide-react";
 import { format } from "date-fns";
 import { toast } from "sonner";
@@ -23,6 +24,7 @@ import { Calendar } from "@/components/ui/calendar";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { escapeHtml } from "@/lib/security/html-escape";
 import { CustomerSearchSelect } from "@/components/Counter/customer-search-select";
+import { calculateNetRate } from "@/components/Counter/counter-view";
 import { ClaimManagementPanel } from "./claim-management-panel";
 import type { BranchOption } from "@/components/StockTransfers/types";
 import type { ProductItem } from "@/components/Products/types";
@@ -34,7 +36,10 @@ interface ReturnCartItem {
 	sku: string;
 	bikeModel: string;
 	unitRate: number;
+	standardRate: number;
 	quantity: number;
+	tradeScheme?: ProductItem["tradeScheme"];
+	isNetScheme: boolean;
 }
 
 interface SaleReturnRecord {
@@ -90,7 +95,13 @@ export function SaleReturnsView() {
 	const [reason, setReason] = useState<string>("");
 	const [productSearch, setProductSearch] = useState<string>("");
 	const [cart, setCart] = useState<ReturnCartItem[]>([]);
+	const [discountType, setDiscountType] = useState<"percent" | "amount">("percent");
+	const [discountInput, setDiscountInput] = useState<string>("");
 	const [isSubmitting, setIsSubmitting] = useState(false);
+
+	const productById = useMemo(() => {
+		return new Map(products.map((p) => [p.id, p]));
+	}, [products]);
 
 	// History search
 	const [historySearch, setHistorySearch] = useState("");
@@ -135,6 +146,15 @@ export function SaleReturnsView() {
 				setRefundMode("Cash Refund");
 			}
 			if (ord.branchId) setBranchId(ord.branchId);
+			const invSubtotal = Number(ord.subtotalAmount ?? ord.totalAmount ?? 0);
+			const invDiscount = Number(ord.discountAmount ?? 0);
+			if (invDiscount > 0 && invSubtotal > 0) {
+				const pct = Number(((invDiscount / invSubtotal) * 100).toFixed(2));
+				setDiscountType("percent");
+				setDiscountInput(String(pct));
+			} else {
+				setDiscountInput("");
+			}
 			if (Array.isArray(ord.items)) {
 				setCart(
 					ord.items
@@ -149,14 +169,25 @@ export function SaleReturnsView() {
 								rate?: number;
 								unitRate?: number;
 								quantity?: number;
-							}) => ({
-								productId: it.productId,
-								productName: it.name || it.productName || "Spare Part",
-								sku: it.sku || "SKU",
-								bikeModel: it.bikeModel || "Universal",
-								unitRate: Number(it.rate ?? it.unitRate ?? 0),
-								quantity: Number(it.quantity ?? 1),
-							})
+							}) => {
+								const catalogProd = productById.get(it.productId);
+								const itemRate = Number(it.rate ?? it.unitRate ?? 0);
+								const stdRate = Number(catalogProd?.price || itemRate);
+								const scheme = catalogProd?.tradeScheme || null;
+								const netRate = scheme ? calculateNetRate(stdRate, scheme) : stdRate;
+								const isNet = Boolean(scheme && Math.abs(itemRate - netRate) < 0.05);
+								return {
+									productId: it.productId,
+									productName: it.name || it.productName || "Spare Part",
+									sku: it.sku || "SKU",
+									bikeModel: it.bikeModel || "Universal",
+									unitRate: itemRate,
+									standardRate: stdRate,
+									quantity: Number(it.quantity ?? 1),
+									tradeScheme: scheme,
+									isNetScheme: isNet,
+								};
+							}
 						)
 				);
 			}
@@ -166,7 +197,7 @@ export function SaleReturnsView() {
 		} finally {
 			setIsLookingUpInv(false);
 		}
-	}, []);
+	}, [productById]);
 
 	useEffect(() => {
 		let cancelled = false;
@@ -247,6 +278,7 @@ export function SaleReturnsView() {
 			if (existing) {
 				return prev.map((c) => (c.productId === p.id ? { ...c, quantity: c.quantity + 1 } : c));
 			}
+			const stdRate = Number(p.price || 0);
 			return [
 				...prev,
 				{
@@ -254,18 +286,72 @@ export function SaleReturnsView() {
 					productName: p.name,
 					sku: p.sku,
 					bikeModel: p.bikeModel,
-					unitRate: Number(p.price || 0),
+					unitRate: stdRate,
+					standardRate: stdRate,
 					quantity: 1,
+					tradeScheme: p.tradeScheme || null,
+					isNetScheme: false,
 				},
 			];
 		});
 		setProductSearch("");
 	};
 
+	const eligibleSchemeCount = cart.filter((c) => Boolean(c.tradeScheme)).length;
+	const allNetSchemeActive =
+		eligibleSchemeCount > 0 && cart.filter((c) => Boolean(c.tradeScheme)).every((c) => c.isNetScheme);
+
+	const toggleItemNetScheme = (prodId: string) => {
+		setCart((prev) =>
+			prev.map((item) => {
+				if (item.productId !== prodId || !item.tradeScheme) return item;
+				const nextActive = !item.isNetScheme;
+				const nextRate = nextActive
+					? calculateNetRate(item.standardRate, item.tradeScheme)
+					: item.standardRate;
+				return {
+					...item,
+					isNetScheme: nextActive,
+					unitRate: nextRate,
+				};
+			})
+		);
+	};
+
+	const toggleAllNetScheme = (enable: boolean) => {
+		setCart((prev) =>
+			prev.map((item) => {
+				if (!item.tradeScheme) return item;
+				const nextRate = enable
+					? calculateNetRate(item.standardRate, item.tradeScheme)
+					: item.standardRate;
+				return {
+					...item,
+					isNetScheme: enable,
+					unitRate: nextRate,
+				};
+			})
+		);
+		toast.success(
+			enable
+				? "Applied Net Scheme rate to all eligible return items"
+				: "Reverted all return items to standard rate"
+		);
+	};
+
 	const totalReturnQty = cart.reduce((s, c) => s + c.quantity, 0);
-	const totalReturnAmount = Number(
+	const grossReturnAmount = Number(
 		cart.reduce((s, c) => s + c.unitRate * c.quantity, 0).toFixed(2)
 	);
+	const parsedDiscountVal = parseFloat(discountInput) || 0;
+	const discountAmount = useMemo(() => {
+		if (parsedDiscountVal <= 0 || grossReturnAmount <= 0) return 0;
+		if (discountType === "percent") {
+			return Math.min(grossReturnAmount, Number(((grossReturnAmount * parsedDiscountVal) / 100).toFixed(2)));
+		}
+		return Math.min(grossReturnAmount, Number(parsedDiscountVal.toFixed(2)));
+	}, [parsedDiscountVal, discountType, grossReturnAmount]);
+	const totalReturnAmount = Math.max(0, Number((grossReturnAmount - discountAmount).toFixed(2)));
 
 	const handleSubmitReturn = async (e: React.FormEvent) => {
 		e.preventDefault();
@@ -296,6 +382,7 @@ export function SaleReturnsView() {
 					refundMode,
 					returnDate: returnDate || undefined,
 					reason: reason || undefined,
+					discountAmount,
 					items: cart.map((c) => ({
 						productId: c.productId,
 						quantity: c.quantity,
@@ -311,6 +398,7 @@ export function SaleReturnsView() {
 			const wasClaim = returnType === "Claim";
 			setCart([]);
 			setReason("");
+			setDiscountInput("");
 			setLinkedOrderId(null);
 			setLinkedInvoiceNo(null);
 			setInvoiceLookup("");
@@ -540,6 +628,28 @@ export function SaleReturnsView() {
 					</div>
 
 				{/* Return Cart Table */}
+				{eligibleSchemeCount > 0 && (
+					<div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border bg-amber-500/5 border-amber-500/20 px-3 py-2">
+						<span className="text-[11px] font-semibold text-amber-800 dark:text-amber-300 flex items-center gap-1.5">
+							<Zap className="size-3.5 text-amber-600" />
+							{eligibleSchemeCount} item(s) have an active Trade Scheme
+						</span>
+						<Button
+							type="button"
+							size="xs"
+							variant={allNetSchemeActive ? "outline" : "default"}
+							onClick={() => toggleAllNetScheme(!allNetSchemeActive)}
+							className={`h-7 text-[11px] font-bold gap-1.5 cursor-pointer ${
+								allNetSchemeActive
+									? "border-amber-500 text-amber-700 hover:bg-amber-500/10"
+									: "bg-amber-600 hover:bg-amber-700 text-white"
+							}`}
+						>
+							<Zap className="size-3" />
+							{allNetSchemeActive ? "Revert All to Normal Rate" : "Apply Net Scheme to All"}
+						</Button>
+					</div>
+				)}
 				<div className="rounded-xl border overflow-hidden">
 					<table className="w-full text-xs text-left">
 						<thead className="bg-muted/50 text-muted-foreground font-semibold border-b">
@@ -566,6 +676,27 @@ export function SaleReturnsView() {
 											<div className="text-[10px] text-muted-foreground">
 												{item.sku} • {item.bikeModel}
 											</div>
+											{item.tradeScheme && (
+												<div className="mt-1 flex items-center gap-1.5">
+													<button
+														type="button"
+														onClick={() => toggleItemNetScheme(item.productId)}
+														className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-bold border transition-all cursor-pointer ${
+															item.isNetScheme
+																? "bg-amber-500 text-white border-amber-600 shadow-2xs"
+																: "bg-muted/70 text-foreground border-border hover:bg-amber-500/10 hover:border-amber-400"
+														}`}
+													>
+														<Zap className="size-2.5" />
+														{item.isNetScheme ? "Net Scheme Active" : "Apply Net Scheme"}
+													</button>
+													{item.isNetScheme && (
+														<span className="text-[10px] text-muted-foreground line-through font-mono">
+															Rs. {item.standardRate.toLocaleString()}
+														</span>
+													)}
+												</div>
+											)}
 										</td>
 										<td className="py-2.5 px-3 text-right">
 											<Input
@@ -673,8 +804,17 @@ export function SaleReturnsView() {
 									onSelectCustomer={(customer) => {
 										const nextId = customer.id || "walkin";
 										setCustomerId(nextId);
-										if (nextId !== "walkin") setRefundMode("Ledger Credit");
-										else setRefundMode("Cash Refund");
+										if (nextId !== "walkin") {
+											setRefundMode("Ledger Credit");
+											const custDisc = Number(customer.defaultDiscountPercent || 0);
+											if (custDisc > 0) {
+												setDiscountType("percent");
+												setDiscountInput(String(custDisc));
+											}
+										} else {
+											setRefundMode("Cash Refund");
+											setDiscountInput("");
+										}
 									}}
 								/>
 							</div>
@@ -758,12 +898,73 @@ export function SaleReturnsView() {
 								<option value="Bank Refund">Bank Refund</option>
 							</select>
 						</div>
+						<div className="space-y-1">
+							<div className="flex items-center justify-between">
+								<label className="text-[11px] font-semibold text-foreground">
+									Minus Discount ({discountType === "percent" ? "%" : "Rs."})
+								</label>
+								<div className="inline-flex rounded-md border bg-muted p-0.5 text-[10px] font-bold">
+									<button
+										type="button"
+										onClick={() => setDiscountType("percent")}
+										className={`px-2 py-0.5 rounded cursor-pointer transition-all ${
+											discountType === "percent"
+												? "bg-background text-foreground shadow-2xs"
+												: "text-muted-foreground"
+										}`}
+									>
+										%
+									</button>
+									<button
+										type="button"
+										onClick={() => setDiscountType("amount")}
+										className={`px-2 py-0.5 rounded cursor-pointer transition-all ${
+											discountType === "amount"
+												? "bg-background text-foreground shadow-2xs"
+												: "text-muted-foreground"
+										}`}
+									>
+										Rs.
+									</button>
+								</div>
+							</div>
+							<div className="relative">
+								<Input
+									type="text"
+									inputMode="decimal"
+									placeholder={discountType === "percent" ? "e.g. 11" : "e.g. 500"}
+									value={discountInput}
+									onChange={(e) => {
+										const cleaned = e.target.value.replace(/[^0-9.]/g, "");
+										setDiscountInput(cleaned);
+									}}
+									className="h-9 text-xs font-mono pr-10"
+								/>
+								<span className="absolute right-3 top-2.5 text-[11px] font-bold text-muted-foreground">
+									{discountType === "percent" ? "%" : "PKR"}
+								</span>
+							</div>
+						</div>
 						<div className="p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/20 space-y-1">
 							<div className="flex items-center justify-between text-xs text-muted-foreground">
 								<span>Returned Qty</span>
 								<strong className="font-mono text-foreground">{totalReturnQty} pcs</strong>
 							</div>
-							<div className="flex items-center justify-between">
+							{discountAmount > 0 && (
+								<>
+									<div className="flex items-center justify-between text-xs text-muted-foreground">
+										<span>Gross Return</span>
+										<span className="font-mono">Rs. {grossReturnAmount.toLocaleString()}</span>
+									</div>
+									<div className="flex items-center justify-between text-xs text-rose-600 font-semibold">
+										<span>
+											Discount ({discountType === "percent" ? `${parsedDiscountVal}%` : "Flat"})
+										</span>
+										<span className="font-mono">- Rs. {discountAmount.toLocaleString()}</span>
+									</div>
+								</>
+							)}
+							<div className="flex items-center justify-between pt-0.5">
 								<span className="font-bold text-xs uppercase text-emerald-700 dark:text-emerald-400">
 									Return Credit / Refund
 								</span>

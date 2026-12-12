@@ -436,68 +436,91 @@ export async function PATCH(
         .where(eq(orders.id, existing.id));
 
       // 3. Synchronize Customer Khata Ledger atomically
+      const effectivePaidOnEdit = Math.min(cleanCash + cleanOnline, computedTotal);
       const existingLedgerTx = await tx.query.customerLedgerTransactions.findFirst({
         where: eq(customerLedgerTransactions.orderId, existing.id),
       });
 
       if (existingLedgerTx && existingLedgerTx.customerId !== targetCustomerId) {
-        const oldDebit = Number(existingLedgerTx.debitAmount || 0);
-        await tx
-          .update(customers)
-          .set({ currentBalance: sql`GREATEST(0, ${customers.currentBalance} - ${oldDebit.toFixed(2)}::numeric)` })
-          .where(eq(customers.id, existingLedgerTx.customerId));
+        const oldNet = Number(existingLedgerTx.debitAmount || 0) - Number(existingLedgerTx.creditAmount || 0);
+        if (existingLedgerTx.customerId !== 'walkin' && oldNet !== 0) {
+          await tx
+            .update(customers)
+            .set({ currentBalance: sql`GREATEST(0, ${customers.currentBalance} - ${oldNet.toFixed(2)}::numeric)` })
+            .where(eq(customers.id, existingLedgerTx.customerId));
+        }
         await tx.delete(customerLedgerTransactions).where(eq(customerLedgerTransactions.id, existingLedgerTx.id));
       }
 
-      if (targetCust) {
-        const sameCustTx =
-          existingLedgerTx && existingLedgerTx.customerId === targetCust.id ? existingLedgerTx : null;
+      if (!targetCust) {
+        await tx
+          .insert(customers)
+          .values({
+            id: 'walkin',
+            name: 'Walk-in Retail Rider',
+            phone: '0300-0000000',
+            city: 'Karachi',
+            customerType: 'Retail',
+            paymentMethod: 'Cash',
+            openingBalance: '0.00',
+            currentBalance: '0.00',
+          })
+          .onConflictDoNothing();
+      }
 
-        if (sameCustTx) {
-          const oldDebit = Number(sameCustTx.debitAmount || 0);
-          const diff = Number((newNetBalance - oldDebit).toFixed(2));
+      const ledgerCustomerId = targetCust ? targetCust.id : 'walkin';
+      const ledgerCreditAmount = targetCust ? effectivePaidOnEdit : computedTotal;
+      const sameCustTx =
+        existingLedgerTx && existingLedgerTx.customerId === ledgerCustomerId ? existingLedgerTx : null;
+
+      if (sameCustTx) {
+        const oldNet = Number(sameCustTx.debitAmount || 0) - Number(sameCustTx.creditAmount || 0);
+        const diff = Number((newNetBalance - oldNet).toFixed(2));
+        let postBal = targetCust ? Number(targetCust.currentBalance ?? 0) : 0;
+
+        if (targetCust && diff !== 0) {
           const updatedCustRows = await tx
             .update(customers)
             .set({ currentBalance: sql`GREATEST(0, ${customers.currentBalance} + ${diff.toFixed(2)}::numeric)` })
             .where(eq(customers.id, targetCust.id))
             .returning({ currentBalance: customers.currentBalance });
-          const postBal = Number(updatedCustRows[0]?.currentBalance ?? 0);
+          postBal = Number(updatedCustRows[0]?.currentBalance ?? 0);
+        }
 
-          if (newNetBalance > 0) {
-            await tx
-              .update(customerLedgerTransactions)
-              .set({
-                debitAmount: newNetBalance.toFixed(2),
-                runningBalance: postBal.toFixed(2),
-                description: `Sale Invoice #${existing.invoiceNumber} (${itemsCount} items) [edited by ${authCheck.user.email}]`,
-              })
-              .where(eq(customerLedgerTransactions.id, sameCustTx.id));
-          } else {
-            await tx.delete(customerLedgerTransactions).where(eq(customerLedgerTransactions.id, sameCustTx.id));
-          }
-        } else if (newNetBalance > 0) {
+        await tx
+          .update(customerLedgerTransactions)
+          .set({
+            debitAmount: computedTotal.toFixed(2),
+            creditAmount: ledgerCreditAmount.toFixed(2),
+            runningBalance: postBal.toFixed(2),
+            description: `${targetCust ? 'Sale Invoice' : 'Walk-in Sale Invoice'} #${existing.invoiceNumber} (${itemsCount} items) [edited by ${authCheck.user.email}]`,
+          })
+          .where(eq(customerLedgerTransactions.id, sameCustTx.id));
+      } else {
+        let postBal = targetCust ? Number(targetCust.currentBalance ?? 0) : 0;
+        if (targetCust && newNetBalance > 0) {
           const updatedCustRows = await tx
             .update(customers)
             .set({ currentBalance: sql`${customers.currentBalance} + ${newNetBalance.toFixed(2)}::numeric` })
             .where(eq(customers.id, targetCust.id))
             .returning({ currentBalance: customers.currentBalance });
-          const postBal = Number(updatedCustRows[0]?.currentBalance ?? 0);
-
-          await tx.insert(customerLedgerTransactions).values({
-            id: `CLT-${crypto.randomUUID().slice(0, 12)}`,
-            customerId: targetCust.id,
-            orderId: existing.id,
-            voucherNumber: existing.invoiceNumber,
-            transactionType: 'Sale Invoice',
-            description: `Sale Invoice #${existing.invoiceNumber} (${itemsCount} items) [edited by ${authCheck.user.email}]`,
-            debitAmount: newNetBalance.toFixed(2),
-            creditAmount: '0.00',
-            runningBalance: postBal.toFixed(2),
-            collectorName: 'Counter Cashier',
-            proofUrl: patch.paymentProofUrl !== undefined ? patch.paymentProofUrl : existing.paymentProofUrl,
-            transactionDate: new Date(),
-          });
+          postBal = Number(updatedCustRows[0]?.currentBalance ?? 0);
         }
+
+        await tx.insert(customerLedgerTransactions).values({
+          id: `CLT-${crypto.randomUUID().slice(0, 12)}`,
+          customerId: ledgerCustomerId,
+          orderId: existing.id,
+          voucherNumber: existing.invoiceNumber,
+          transactionType: 'Sale Invoice',
+          description: `${targetCust ? 'Sale Invoice' : 'Walk-in Sale Invoice'} #${existing.invoiceNumber} (${itemsCount} items) [edited by ${authCheck.user.email}]`,
+          debitAmount: computedTotal.toFixed(2),
+          creditAmount: ledgerCreditAmount.toFixed(2),
+          runningBalance: postBal.toFixed(2),
+          collectorName: 'Counter Cashier',
+          proofUrl: patch.paymentProofUrl !== undefined ? patch.paymentProofUrl : existing.paymentProofUrl,
+          transactionDate: existing.createdAt,
+        });
       }
 
       // 4. Synchronize Bank Ledger for Online / Split payments
@@ -619,7 +642,7 @@ export async function DELETE(
     }
 
     // 2. Remove linked customer ledger transactions and recalculate customer balance
-    if (order.customerId && order.customerId !== 'walkin') {
+    if (order.customerId) {
       await db
         .delete(customerLedgerTransactions)
         .where(
@@ -642,7 +665,9 @@ export async function DELETE(
 
       let running = 0;
       for (const tx of remainingTxs) {
-        running = running + Number(tx.debitAmount || 0) - Number(tx.creditAmount || 0);
+        running = order.customerId === 'walkin'
+          ? 0
+          : running + Number(tx.debitAmount || 0) - Number(tx.creditAmount || 0);
         await db
           .update(customerLedgerTransactions)
           .set({ runningBalance: running.toFixed(2) })
@@ -651,7 +676,7 @@ export async function DELETE(
 
       await db
         .update(customers)
-        .set({ currentBalance: running.toFixed(2) })
+        .set({ currentBalance: order.customerId === 'walkin' ? '0.00' : running.toFixed(2) })
         .where(eq(customers.id, order.customerId));
     }
 
