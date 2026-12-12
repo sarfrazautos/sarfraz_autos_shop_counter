@@ -130,6 +130,8 @@ export async function GET(req: NextRequest) {
         }
 
         return {
+          id: i.id,
+          productId: i.productId,
           name: i.productName,
           subLabel: `${i.sku} | ${i.bikeModel}`,
           quantity: i.quantity,

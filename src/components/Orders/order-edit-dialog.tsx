@@ -398,6 +398,7 @@ export function OrderEditDialog({
 					quantity: it.quantity,
 					freeQuantity: it.freeQuantity,
 					isSchemeApplied: it.freeQuantity > 0,
+					unitRate: it.rate,
 					rate: it.rate,
 					lineTotal: it.quantity * it.rate,
 				})),
@@ -830,6 +831,7 @@ export function OrderEditDialog({
 									<label className="text-xs font-semibold text-muted-foreground">Shipping / Fitting (PKR):</label>
 									<Input
 										type="number"
+										step="any"
 										min={0}
 										value={shippingCharges}
 										onChange={(e) => setShippingCharges(Math.max(0, parseFloat(e.target.value) || 0))}
@@ -924,6 +926,7 @@ export function OrderEditDialog({
 										</label>
 										<Input
 											type="number"
+											step="any"
 											min={0}
 											value={cashReceived}
 											onChange={(e) => setCashReceived(Math.max(0, parseFloat(e.target.value) || 0))}
@@ -949,6 +952,7 @@ export function OrderEditDialog({
 										</div>
 										<Input
 											type="number"
+											step="any"
 											min={0}
 											value={onlineReceived}
 											onChange={(e) => setOnlineReceived(Math.max(0, parseFloat(e.target.value) || 0))}

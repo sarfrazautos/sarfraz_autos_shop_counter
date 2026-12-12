@@ -392,10 +392,13 @@ export async function PATCH(
           : Number(existing.onlineReceived || 0);
       const totalPaid = Number((cleanCash + cleanOnline).toFixed(2));
       const computedChange = totalPaid > computedTotal ? Number((totalPaid - computedTotal).toFixed(2)) : 0;
-      const newNetBalance = totalPaid < computedTotal ? Number((computedTotal - totalPaid).toFixed(2)) : 0;
+      let newNetBalance = totalPaid < computedTotal ? Number((computedTotal - totalPaid).toFixed(2)) : 0;
 
-      if (newNetBalance > 0 && targetCustomerId === 'walkin') {
-        throw new Error('BAD_INPUT:Walk-in customers cannot have unpaid credit balance.');
+      if (targetCustomerId === 'walkin') {
+        if (newNetBalance > 1) {
+          throw new Error('BAD_INPUT:Walk-in customers cannot have unpaid credit balance.');
+        }
+        newNetBalance = 0;
       }
 
       const targetCust =

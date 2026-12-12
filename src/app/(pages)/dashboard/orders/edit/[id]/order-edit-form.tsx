@@ -655,6 +655,7 @@ export function OrderEditForm({ orderId }: { orderId: string }) {
 										<td className="py-2.5 px-3 text-center">
 											<Input
 												type="number"
+												step="any"
 												min={0}
 												value={it.rate}
 												onChange={(e) =>
@@ -789,6 +790,7 @@ export function OrderEditForm({ orderId }: { orderId: string }) {
 							</label>
 							<Input
 								type="number"
+								step="any"
 								min={0}
 								value={shippingCharges}
 								onChange={(e) => setShippingCharges(Math.max(0, parseFloat(e.target.value) || 0))}
@@ -813,6 +815,7 @@ export function OrderEditForm({ orderId }: { orderId: string }) {
 							</label>
 							<Input
 								type="number"
+								step="any"
 								min={0}
 								value={cashReceived}
 								onChange={(e) => setCashReceived(Math.max(0, parseFloat(e.target.value) || 0))}
@@ -826,6 +829,7 @@ export function OrderEditForm({ orderId }: { orderId: string }) {
 							</label>
 							<Input
 								type="number"
+								step="any"
 								min={0}
 								value={onlineReceived}
 								onChange={(e) => setOnlineReceived(Math.max(0, parseFloat(e.target.value) || 0))}
