@@ -15,6 +15,16 @@ import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
+	AlertDialog,
+	AlertDialogAction,
+	AlertDialogCancel,
+	AlertDialogContent,
+	AlertDialogDescription,
+	AlertDialogFooter,
+	AlertDialogHeader,
+	AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
+import {
 	Receipt,
 	Banknote,
 	Landmark,
@@ -29,6 +39,8 @@ import {
 	ArrowDownLeft,
 	ArrowUpRight,
 	FileCheck2,
+	Search,
+	Trash2,
 } from "lucide-react";
 
 interface ReceiptRow {
@@ -92,14 +104,29 @@ export function CashReceivingView() {
 
 	const [receipts, setReceipts] = useState<ReceiptRow[]>([]);
 	const [editingReceipt, setEditingReceipt] = useState<ReceiptRow | null>(null);
+	const [deleteTargetReceipt, setDeleteTargetReceipt] = useState<ReceiptRow | null>(null);
+	const [isDeletingReceipt, setIsDeletingReceipt] = useState(false);
+	const [searchInput, setSearchInput] = useState("");
+	const [activeSearch, setActiveSearch] = useState("");
+	const [fromDate, setFromDate] = useState("");
+	const [toDate, setToDate] = useState("");
+	const [todayLabel, setTodayLabel] = useState("");
 	const [isLoadingReceipts, setIsLoadingReceipts] = useState(true);
 	const [isSubmitting, setIsSubmitting] = useState(false);
 	const [notice, setNotice] = useState<{ type: "success" | "error"; text: string } | null>(null);
 
-	const loadReceipts = async () => {
+	const loadReceipts = async (opts?: { search?: string; startDate?: string; endDate?: string }) => {
 		setIsLoadingReceipts(true);
 		try {
-			const res = await fetch("/api/cash-receiving");
+			const s = opts?.search !== undefined ? opts.search : activeSearch;
+			const sd = opts?.startDate !== undefined ? opts.startDate : fromDate;
+			const ed = opts?.endDate !== undefined ? opts.endDate : toDate;
+			const params = new URLSearchParams();
+			if (s.trim()) params.set("search", s.trim());
+			if (sd) params.set("startDate", sd);
+			if (ed) params.set("endDate", ed);
+			const qs = params.toString();
+			const res = await fetch(qs ? `/api/cash-receiving?${qs}` : "/api/cash-receiving");
 			const json = await res.json();
 			if (json.success && Array.isArray(json.data)) {
 				setReceipts(json.data);
@@ -111,10 +138,57 @@ export function CashReceivingView() {
 		}
 	};
 
+	const handleSearchSubmit = (e: React.FormEvent) => {
+		e.preventDefault();
+		const trimmed = searchInput.trim();
+		setActiveSearch(trimmed);
+		void loadReceipts({ search: trimmed, startDate: fromDate, endDate: toDate });
+	};
+
+	const handleConfirmDeleteReceipt = async () => {
+		if (!deleteTargetReceipt) return;
+		setIsDeletingReceipt(true);
+		try {
+			const res = await fetch(`/api/cash-receiving/${encodeURIComponent(deleteTargetReceipt.id)}`, {
+				method: "DELETE",
+			});
+			const json = await res.json();
+			if (!res.ok || !json.success) {
+				throw new Error(json.error || "Failed to delete receipt");
+			}
+			const deleted = deleteTargetReceipt;
+			setDeleteTargetReceipt(null);
+			setNotice({
+				type: "success",
+				text: json.message || `Receipt ${deleted.voucherNumber} deleted.`,
+			});
+			queryClient.invalidateQueries({ queryKey: queryKeys.ledger.all });
+			queryClient.invalidateQueries({ queryKey: queryKeys.customers.all });
+			if (deleted.partyType !== "Vendor" && selectedCustomer?.id === deleted.customerId && json.data?.newBalance !== undefined) {
+				setSelectedCustomer((prev) =>
+					prev ? { ...prev, currentBalance: json.data.newBalance } : prev
+				);
+			}
+			if (deleted.partyType === "Vendor" && json.data?.newBalance !== undefined) {
+				setVendorsList((prev) =>
+					prev.map((v) =>
+						v.id === deleted.customerId ? { ...v, currentBalance: json.data.newBalance } : v
+					)
+				);
+			}
+			await loadReceipts();
+		} catch (err: any) {
+			setNotice({ type: "error", text: err?.message || "Failed to delete receipt" });
+		} finally {
+			setIsDeletingReceipt(false);
+		}
+	};
+
 	useEffect(() => {
+		setTodayLabel(new Date().toLocaleDateString("en-GB"));
 		const todayPkt = new Date(Date.now() + 5 * 60 * 60 * 1000).toISOString().split("T")[0];
 		setReceivingDate(todayPkt);
-		loadReceipts();
+		void loadReceipts({ search: "", startDate: "", endDate: "" });
 
 		fetchBankAccounts(true)
 			.then((res) => {
@@ -425,7 +499,7 @@ export function CashReceivingView() {
 					type="button"
 					variant="outline"
 					size="sm"
-					onClick={loadReceipts}
+					onClick={() => void loadReceipts()}
 					className="h-8 text-xs gap-1.5 cursor-pointer self-start sm:self-auto"
 				>
 					<RefreshCw className="size-3.5" />
@@ -807,10 +881,80 @@ export function CashReceivingView() {
 				<TabsContent value="recent-receipts">
 					{/* Recent Cash & Online Receipts */}
 					<div className="rounded-2xl border bg-card shadow-xs overflow-hidden">
-					<div className="px-5 py-3.5 border-b bg-muted/20 flex items-center justify-between">
-						<h2 className="font-heading font-semibold text-sm text-foreground">
-							Recent Cash &amp; Online Receipts ({receipts.length})
-						</h2>
+					<div className="px-5 py-3.5 border-b bg-muted/20 flex flex-col gap-3">
+						<div className="flex flex-wrap items-center justify-between gap-2">
+							<div className="flex items-center gap-2">
+								<h2 className="font-heading font-semibold text-sm text-foreground">
+									Recent Cash &amp; Online Receipts ({receipts.length})
+								</h2>
+								{todayLabel && (
+									<Badge variant="outline" className="text-[11px] font-mono">
+										Today: {todayLabel}
+									</Badge>
+								)}
+							</div>
+							<div className="flex flex-wrap items-center gap-2">
+								<div className="flex items-center gap-1.5">
+									<span className="text-[11px] font-semibold text-muted-foreground">From</span>
+									<Input
+										type="date"
+										value={fromDate}
+										onChange={(e) => {
+											const val = e.target.value;
+											setFromDate(val);
+											void loadReceipts({ search: activeSearch, startDate: val, endDate: toDate });
+										}}
+										className="h-8 text-xs font-mono bg-background w-34"
+									/>
+								</div>
+								<div className="flex items-center gap-1.5">
+									<span className="text-[11px] font-semibold text-muted-foreground">To</span>
+									<Input
+										type="date"
+										value={toDate}
+										onChange={(e) => {
+											const val = e.target.value;
+											setToDate(val);
+											void loadReceipts({ search: activeSearch, startDate: fromDate, endDate: val });
+										}}
+										className="h-8 text-xs font-mono bg-background w-34"
+									/>
+								</div>
+								{(fromDate || toDate || activeSearch) && (
+									<Button
+										type="button"
+										variant="ghost"
+										size="sm"
+										onClick={() => {
+											setSearchInput("");
+											setActiveSearch("");
+											setFromDate("");
+											setToDate("");
+											void loadReceipts({ search: "", startDate: "", endDate: "" });
+										}}
+										className="h-8 px-2 text-xs text-muted-foreground cursor-pointer"
+									>
+										Clear
+									</Button>
+								)}
+							</div>
+						</div>
+
+						<form onSubmit={handleSearchSubmit} className="flex items-center gap-2">
+							<div className="relative flex-1 max-w-md">
+								<Search className="size-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground pointer-events-none" />
+								<Input
+									value={searchInput}
+									onChange={(e) => setSearchInput(e.target.value)}
+									placeholder="Search customer, voucher #, or collector..."
+									className="h-8 text-xs pl-8 bg-background"
+								/>
+							</div>
+							<Button type="submit" size="sm" variant="secondary" className="h-8 px-3 text-xs font-semibold gap-1.5 cursor-pointer">
+								<Search className="size-3.5" />
+								Search
+							</Button>
+						</form>
 					</div>
 
 					{isLoadingReceipts ? (
@@ -887,16 +1031,28 @@ export function CashReceivingView() {
 											<td className="py-2.5 px-3 text-right">
 												<div className="flex items-center justify-end gap-1.5">
 													{r.editable !== false && (
-														<Button
-															type="button"
-															variant="ghost"
-															size="xs"
-															onClick={() => setEditingReceipt(r)}
-															className="h-7 px-2 gap-1 text-[11px] cursor-pointer"
-														>
-															<Pencil className="size-3" />
-															Edit
-														</Button>
+														<>
+															<Button
+																type="button"
+																variant="ghost"
+																size="xs"
+																onClick={() => setEditingReceipt(r)}
+																className="h-7 px-2 gap-1 text-[11px] cursor-pointer"
+															>
+																<Pencil className="size-3" />
+																Edit
+															</Button>
+															<Button
+																type="button"
+																variant="ghost"
+																size="xs"
+																onClick={() => setDeleteTargetReceipt(r)}
+																className="h-7 px-2 text-rose-600 hover:text-rose-700 hover:bg-rose-500/10 cursor-pointer"
+																title="Delete receipt"
+															>
+																<Trash2 className="size-3.5" />
+															</Button>
+														</>
 													)}
 													<Button
 														type="button"
@@ -967,6 +1123,53 @@ export function CashReceivingView() {
 					}}
 				/>
 			)}
+
+			{/* Delete Receipt Confirmation Dialog */}
+			<AlertDialog
+				open={!!deleteTargetReceipt}
+				onOpenChange={(open) => !open && !isDeletingReceipt && setDeleteTargetReceipt(null)}
+			>
+				<AlertDialogContent>
+					<AlertDialogHeader>
+						<div className="flex size-10 items-center justify-center rounded-full bg-destructive/10 text-destructive mb-2">
+							<AlertTriangle className="size-5" />
+						</div>
+						<AlertDialogTitle>Are you sure you want to delete this receipt?</AlertDialogTitle>
+						<AlertDialogDescription>
+							This will permanently delete receipt{" "}
+							<span className="font-semibold text-foreground">{deleteTargetReceipt?.voucherNumber}</span>{" "}
+							for <span className="font-semibold text-foreground">{deleteTargetReceipt?.customerName}</span>{" "}
+							(Rs. {deleteTargetReceipt?.amount?.toLocaleString()}) and reverse the customer/vendor and bank ledger balances.
+						</AlertDialogDescription>
+					</AlertDialogHeader>
+					<AlertDialogFooter>
+						<AlertDialogCancel
+							onClick={() => setDeleteTargetReceipt(null)}
+							disabled={isDeletingReceipt}
+							className="cursor-pointer"
+						>
+							Cancel
+						</AlertDialogCancel>
+						<AlertDialogAction
+							onClick={(e) => {
+								e.preventDefault();
+								void handleConfirmDeleteReceipt();
+							}}
+							disabled={isDeletingReceipt}
+							className="bg-red-600 hover:bg-red-700 text-white font-medium cursor-pointer"
+						>
+							{isDeletingReceipt ? (
+								<>
+									<Loader2 className="size-3.5 animate-spin mr-1.5" />
+									Deleting...
+								</>
+							) : (
+								"Yes, Delete Receipt"
+							)}
+						</AlertDialogAction>
+					</AlertDialogFooter>
+				</AlertDialogContent>
+			</AlertDialog>
 		</div>
 	);
 }

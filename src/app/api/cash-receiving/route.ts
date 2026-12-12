@@ -1,5 +1,5 @@
 import { requireAdmin } from '@/lib/session';
-import { NextResponse } from 'next/server';
+import { NextRequest, NextResponse } from 'next/server';
 import { db } from '@/db';
 import {
   bankTransactions,
@@ -8,7 +8,7 @@ import {
   vendorLedgerTransactions,
   vendors,
 } from '@/schema';
-import { desc, eq, inArray } from 'drizzle-orm';
+import { and, desc, eq, gte, ilike, inArray, lte, or } from 'drizzle-orm';
 import {
   isOutflowType,
   modeFromReceiptType,
@@ -16,10 +16,65 @@ import {
   parseReceiptDescription,
 } from '@/lib/cash-receiving/receipt-meta';
 
-export async function GET() {
+export async function GET(req: NextRequest) {
   try {
-    const authCheck = await requireAdmin();
+    const authCheck = await requireAdmin(req);
     if (authCheck.errorResponse) return authCheck.errorResponse;
+
+    const { searchParams } = new URL(req.url);
+    const search = searchParams.get('search')?.trim();
+    const startDate = searchParams.get('startDate')?.trim();
+    const endDate = searchParams.get('endDate')?.trim();
+    const hasFilter = Boolean(search || startDate || endDate);
+    const rowLimit = hasFilter ? 100 : 30;
+    const vendLimit = hasFilter ? 100 : 20;
+
+    const custConditions = [
+      inArray(customerLedgerTransactions.transactionType, [
+        'Cash Recovery',
+        'Bank Transfer',
+        'Cheque Receipt',
+        'Cash Payout',
+        'Online Payout',
+        'Cheque Payout',
+      ]),
+    ];
+    const vendConditions = [eq(vendorLedgerTransactions.transactionType, 'PAYMENT')];
+
+    if (search) {
+      const pattern = `%${search}%`;
+      custConditions.push(
+        or(
+          ilike(customers.name, pattern),
+          ilike(customerLedgerTransactions.voucherNumber, pattern),
+          ilike(customerLedgerTransactions.description, pattern),
+          ilike(customerLedgerTransactions.collectorName, pattern)
+        )!
+      );
+      vendConditions.push(
+        or(
+          ilike(vendors.name, pattern),
+          ilike(vendorLedgerTransactions.referenceNumber, pattern),
+          ilike(vendorLedgerTransactions.description, pattern)
+        )!
+      );
+    }
+
+    if (startDate) {
+      const fromDt = new Date(`${startDate}T00:00:00`);
+      if (!Number.isNaN(fromDt.getTime())) {
+        custConditions.push(gte(customerLedgerTransactions.transactionDate, fromDt));
+        vendConditions.push(gte(vendorLedgerTransactions.transactionDate, fromDt));
+      }
+    }
+
+    if (endDate) {
+      const toDt = new Date(`${endDate}T23:59:59.999`);
+      if (!Number.isNaN(toDt.getTime())) {
+        custConditions.push(lte(customerLedgerTransactions.transactionDate, toDt));
+        vendConditions.push(lte(vendorLedgerTransactions.transactionDate, toDt));
+      }
+    }
 
     const [custRows, vendRows] = await Promise.all([
       db
@@ -42,18 +97,9 @@ export async function GET() {
         })
         .from(customerLedgerTransactions)
         .innerJoin(customers, eq(customerLedgerTransactions.customerId, customers.id))
-        .where(
-          inArray(customerLedgerTransactions.transactionType, [
-            'Cash Recovery',
-            'Bank Transfer',
-            'Cheque Receipt',
-            'Cash Payout',
-            'Online Payout',
-            'Cheque Payout',
-          ])
-        )
+        .where(and(...custConditions))
         .orderBy(desc(customerLedgerTransactions.transactionDate))
-        .limit(30),
+        .limit(rowLimit),
       db
         .select({
           id: vendorLedgerTransactions.id,
@@ -72,9 +118,9 @@ export async function GET() {
         })
         .from(vendorLedgerTransactions)
         .innerJoin(vendors, eq(vendorLedgerTransactions.vendorId, vendors.id))
-        .where(eq(vendorLedgerTransactions.transactionType, 'PAYMENT'))
+        .where(and(...vendConditions))
         .orderBy(desc(vendorLedgerTransactions.transactionDate))
-        .limit(20),
+        .limit(vendLimit),
     ]);
 
     const receiptIds = [...custRows.map((r) => r.id), ...vendRows.map((v) => v.id)];

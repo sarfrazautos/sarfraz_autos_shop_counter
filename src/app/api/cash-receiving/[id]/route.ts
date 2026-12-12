@@ -501,3 +501,153 @@ export async function GET(
     return NextResponse.json({ success: false, error: 'Failed to load receipt' }, { status: 500 });
   }
 }
+
+export async function DELETE(
+  req: NextRequest,
+  { params }: { params: Promise<{ id: string }> }
+) {
+  try {
+    const authCheck = await requireAdmin(req);
+    if (authCheck.errorResponse) return authCheck.errorResponse;
+
+    const { id } = await params;
+
+    const customerTx = await db.query.customerLedgerTransactions.findFirst({
+      where: eq(customerLedgerTransactions.id, id),
+    });
+
+    if (customerTx) {
+      if (customerTx.orderId) {
+        return NextResponse.json(
+          { success: false, error: 'Receipts linked to an order cannot be deleted directly. Edit or cancel the order instead.' },
+          { status: 400 }
+        );
+      }
+
+      const customer = await db.query.customers.findFirst({
+        where: eq(customers.id, customerTx.customerId),
+      });
+      if (!customer) {
+        return NextResponse.json({ success: false, error: 'Customer not found' }, { status: 404 });
+      }
+
+      const result = await getTxDb().transaction(async (tx) => {
+        await tx.execute(sql`SELECT id FROM customers WHERE id = ${customerTx.customerId} FOR UPDATE`);
+        await reverseBankTransactionsByReference(tx, id);
+        await tx.delete(customerLedgerTransactions).where(eq(customerLedgerTransactions.id, id));
+
+        const rows = await tx.query.customerLedgerTransactions.findMany({
+          where: eq(customerLedgerTransactions.customerId, customerTx.customerId),
+          orderBy: [asc(customerLedgerTransactions.transactionDate), asc(customerLedgerTransactions.id)],
+        });
+
+        let running = 0;
+        let lastPaymentDate: Date | null = null;
+        for (const row of rows) {
+          running = roundMoney(running + Number(row.debitAmount || 0) - Number(row.creditAmount || 0));
+          if (roundMoney(Number(row.runningBalance || 0)) !== running) {
+            await tx
+              .update(customerLedgerTransactions)
+              .set({ runningBalance: running.toFixed(2) })
+              .where(eq(customerLedgerTransactions.id, row.id));
+          }
+          if (Number(row.creditAmount || 0) > 0 && (!lastPaymentDate || row.transactionDate > lastPaymentDate)) {
+            lastPaymentDate = row.transactionDate;
+          }
+        }
+
+        await tx
+          .update(customers)
+          .set({
+            currentBalance: running.toFixed(2),
+            lastPaymentDate,
+          })
+          .where(eq(customers.id, customerTx.customerId));
+
+        return { newBalance: running };
+      });
+
+      return NextResponse.json({
+        success: true,
+        data: {
+          id,
+          partyType: 'Customer',
+          partyId: customerTx.customerId,
+          partyName: customer.name,
+          newBalance: result.newBalance,
+        },
+        message: `Receipt ${customerTx.voucherNumber} deleted and ${customer.name} balance updated to Rs. ${result.newBalance.toLocaleString()}`,
+      });
+    }
+
+    const vendorTx = await db.query.vendorLedgerTransactions.findFirst({
+      where: eq(vendorLedgerTransactions.id, id),
+    });
+
+    if (!vendorTx) {
+      return NextResponse.json({ success: false, error: 'Receipt not found' }, { status: 404 });
+    }
+
+    if (vendorTx.transactionType !== 'PAYMENT' || vendorTx.purchaseId) {
+      return NextResponse.json(
+        { success: false, error: 'Only standalone vendor payouts can be deleted here.' },
+        { status: 400 }
+      );
+    }
+
+    const vendor = await db.query.vendors.findFirst({
+      where: eq(vendors.id, vendorTx.vendorId),
+    });
+    if (!vendor) {
+      return NextResponse.json({ success: false, error: 'Vendor not found' }, { status: 404 });
+    }
+
+    const result = await getTxDb().transaction(async (tx) => {
+      await tx.execute(sql`SELECT id FROM vendors WHERE id = ${vendorTx.vendorId} FOR UPDATE`);
+      await reverseBankTransactionsByReference(tx, id);
+      await tx.delete(vendorLedgerTransactions).where(eq(vendorLedgerTransactions.id, id));
+
+      const rows = await tx.query.vendorLedgerTransactions.findMany({
+        where: eq(vendorLedgerTransactions.vendorId, vendorTx.vendorId),
+        orderBy: [asc(vendorLedgerTransactions.transactionDate), asc(vendorLedgerTransactions.id)],
+      });
+
+      let running = 0;
+      for (const row of rows) {
+        const amt = Number(row.amount || 0);
+        running = roundMoney(row.transactionType === 'BILL' ? running + amt : running - amt);
+        if (roundMoney(Number(row.balanceAfter || 0)) !== running) {
+          await tx
+            .update(vendorLedgerTransactions)
+            .set({ balanceAfter: running.toFixed(2) })
+            .where(eq(vendorLedgerTransactions.id, row.id));
+        }
+      }
+
+      await tx
+        .update(vendors)
+        .set({ currentBalance: running.toFixed(2) })
+        .where(eq(vendors.id, vendorTx.vendorId));
+
+      return { newBalance: running };
+    });
+
+    return NextResponse.json({
+      success: true,
+      data: {
+        id,
+        partyType: 'Vendor',
+        partyId: vendorTx.vendorId,
+        partyName: vendor.name,
+        newBalance: result.newBalance,
+      },
+      message: `Vendor payout deleted and ${vendor.name} balance updated to Rs. ${result.newBalance.toLocaleString()}`,
+    });
+  } catch (error: unknown) {
+    console.error('DELETE /api/cash-receiving/[id] error:', error);
+    return NextResponse.json(
+      { success: false, error: error instanceof Error ? error.message : 'Failed to delete receipt' },
+      { status: 500 }
+    );
+  }
+}
