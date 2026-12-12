@@ -464,7 +464,7 @@ export function CashReceivingView() {
 					{/* New Cash / Online Receipt Form */}
 					<form
 						onSubmit={handleSubmit}
-						className="max-w-2xl rounded-2xl border bg-card p-5 shadow-xs space-y-4"
+						className="w-full rounded-2xl border bg-card p-5 shadow-xs space-y-4"
 					>
 					<div className="flex items-center justify-between border-b pb-2.5">
 						<h2 className="font-heading font-semibold text-sm text-foreground">
