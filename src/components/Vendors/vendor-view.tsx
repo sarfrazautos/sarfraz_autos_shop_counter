@@ -259,7 +259,9 @@ export function VendorView() {
 				onClose={() => {
 					setIsLedgerOpen(false);
 					setSelectedVendorForLedger(null);
-					fetchVendors();
+				}}
+				onPaymentRecorded={() => {
+					void fetchVendors();
 				}}
 			/>
 		</div>

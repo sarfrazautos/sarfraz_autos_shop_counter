@@ -24,9 +24,10 @@ interface VendorLedgerModalProps {
 	vendor: VendorProfile | null;
 	isOpen: boolean;
 	onClose: () => void;
+	onPaymentRecorded?: () => void;
 }
 
-export function VendorLedgerModal({ vendor, isOpen, onClose }: VendorLedgerModalProps) {
+export function VendorLedgerModal({ vendor, isOpen, onClose, onPaymentRecorded }: VendorLedgerModalProps) {
 	const [transactions, setTransactions] = useState<VendorTransaction[]>([]);
 	const [isLoading, setIsLoading] = useState(false);
 	const [isSubmittingPayment, setIsSubmittingPayment] = useState(false);
@@ -68,15 +69,19 @@ export function VendorLedgerModal({ vendor, isOpen, onClose }: VendorLedgerModal
 		doc.setFontSize(14);
 		doc.setFont("helvetica", "bold");
 		doc.text("SARFRAZ AUTOS - VENDOR KHATA STATEMENT", 14, 16);
+		const todayLabel = new Date().toLocaleDateString("en-GB");
 		doc.setFontSize(10);
 		doc.setFont("helvetica", "normal");
+		doc.text(`Today's Date: ${todayLabel}`, 196, 16, { align: "right" });
 		doc.text(`Vendor: ${vendor.name}  |  Phone: ${vendor.phone || "--"}  |  City: ${vendor.city || "--"}`, 14, 24);
 		doc.text(`Current Payable: Rs. ${currentBalance.toLocaleString()}`, 14, 30);
 		autoTable(doc, {
 			startY: 36,
 			head: [["Date", "Type", "Description", "Bill (+)", "Paid (-)", "Balance"]],
-			body: transactions.map((tx) => {
+			body: [...transactions].reverse().map((tx) => {
+				const isOpening = tx.transactionType === "OPENING";
 				const isBill = tx.transactionType === "BILL";
+				const isDebit = isOpening || isBill || tx.transactionType === "DEBIT_NOTE";
 				const dateStr = new Date(tx.transactionDate).toLocaleDateString("en-GB", {
 					day: "2-digit",
 					month: "short",
@@ -84,10 +89,10 @@ export function VendorLedgerModal({ vendor, isOpen, onClose }: VendorLedgerModal
 				});
 				return [
 					dateStr,
-					isBill ? "PURCHASE BILL" : "PAYMENT",
+					isOpening ? "OPENING BAL" : isBill ? "PURCHASE BILL" : "PAYMENT",
 					tx.description,
-					isBill ? `Rs. ${tx.amount.toLocaleString()}` : "-",
-					!isBill ? `Rs. ${tx.amount.toLocaleString()}` : "-",
+					isDebit ? `Rs. ${tx.amount.toLocaleString()}` : "-",
+					!isDebit ? `Rs. ${tx.amount.toLocaleString()}` : "-",
 					`Rs. ${tx.balanceAfter.toLocaleString()}`,
 				];
 			}),
@@ -95,6 +100,21 @@ export function VendorLedgerModal({ vendor, isOpen, onClose }: VendorLedgerModal
 			headStyles: { fillColor: [30, 41, 59] },
 		});
 		doc.save(`Vendor_Ledger_${vendor.name.replace(/[^a-zA-Z0-9_-]/g, "_")}.pdf`);
+	};
+
+	const sendWhatsAppBill = (amount: number, dateStr: string, balAfter: number, ref?: string | null) => {
+		if (!vendor) return;
+		const raw = (vendor.phone || "").replace(/[^0-9]/g, "");
+		const waPhone = raw.startsWith("0") ? `92${raw.slice(1)}` : raw;
+		const msg =
+			`Assalam-o-Alaikum ${vendor.name},\n` +
+			`Purchase Bill Logged — Sarfraz Autos:\n` +
+			`• Bill Amount: Rs. ${amount.toLocaleString()}\n` +
+			`• Date: ${dateStr}\n` +
+			(ref ? `• Bill #: ${ref}\n` : "") +
+			`• Current Payable: Rs. ${balAfter.toLocaleString()}\n\n` +
+			`JazakAllah!`;
+		window.open(`https://wa.me/${waPhone}?text=${encodeURIComponent(msg)}`, "_blank");
 	};
 
 	const sendWhatsAppPay = (amount: number, dateStr: string, mode: string, balAfter: number, ref?: string | null) => {
@@ -138,6 +158,7 @@ export function VendorLedgerModal({ vendor, isOpen, onClose }: VendorLedgerModal
 			setCurrentBalance(vendor.currentBalance || 0);
 			setShowPaymentForm(false);
 			fetchLedger();
+			onPaymentRecorded?.();
 		}
 	}, [isOpen, vendor]);
 
@@ -185,7 +206,7 @@ export function VendorLedgerModal({ vendor, isOpen, onClose }: VendorLedgerModal
 			onClick={onClose}
 		>
 			<div
-				className="bg-card border rounded-2xl max-w-2xl w-full max-h-[90vh] shadow-2xl flex flex-col overflow-hidden animate-in zoom-in-95"
+				className="bg-card border rounded-2xl max-w-5xl w-full max-h-[90vh] shadow-2xl flex flex-col overflow-hidden animate-in zoom-in-95"
 				onClick={(e) => e.stopPropagation()}
 			>
 				{/* Header */}
@@ -369,7 +390,9 @@ export function VendorLedgerModal({ vendor, isOpen, onClose }: VendorLedgerModal
 								</thead>
 								<tbody className="divide-y divide-border">
 									{transactions.map((tx) => {
+										const isOpening = tx.transactionType === "OPENING";
 										const isBill = tx.transactionType === "BILL";
+										const isDebit = isOpening || isBill || tx.transactionType === "DEBIT_NOTE";
 										const dateStr = new Date(tx.transactionDate).toLocaleDateString("en-GB", {
 											day: "2-digit",
 											month: "short",
@@ -383,12 +406,16 @@ export function VendorLedgerModal({ vendor, isOpen, onClose }: VendorLedgerModal
 												<td className="py-2 px-3 whitespace-nowrap">
 													<span
 														className={`inline-flex items-center gap-1 text-[10px] font-bold px-1.5 py-0.5 rounded border ${
-															isBill
+															isOpening
+																? "bg-slate-500/10 border-slate-500/30 text-slate-700 dark:text-slate-300"
+																: isDebit
 																? "bg-rose-500/10 border-rose-500/30 text-rose-700 dark:text-rose-300"
 																: "bg-emerald-500/10 border-emerald-500/30 text-emerald-700 dark:text-emerald-300"
 														}`}
 													>
-														{isBill ? (
+														{isOpening ? (
+															"Opening Balance (+)"
+														) : isDebit ? (
 															<>
 																<ArrowUpRight className="size-2.5" />
 																Bill (Payable +)
@@ -413,49 +440,58 @@ export function VendorLedgerModal({ vendor, isOpen, onClose }: VendorLedgerModal
 												</td>
 												<td
 													className={`py-2 px-3 text-right font-mono font-bold whitespace-nowrap ${
-														isBill ? "text-rose-600 dark:text-rose-400" : "text-emerald-600 dark:text-emerald-400"
+														isDebit ? "text-rose-600 dark:text-rose-400" : "text-emerald-600 dark:text-emerald-400"
 													}`}
 												>
-													{isBill ? "+" : "-"} Rs. {tx.amount.toLocaleString()}
+													{isDebit ? "+" : "-"} Rs. {tx.amount.toLocaleString()}
 												</td>
 												<td className="py-2 px-3 text-right font-mono font-bold whitespace-nowrap text-foreground">
 													Rs. {tx.balanceAfter.toLocaleString()}
 												</td>
 												<td className="py-2 px-3 text-right whitespace-nowrap">
-													{isBill && tx.purchaseId ? (
-														<button
-															type="button"
-															disabled={loadingBillTxId === tx.id}
-															onClick={() => handleViewBill(tx)}
-															className="inline-flex items-center gap-1 px-1.5 py-0.5 text-[10px] font-semibold rounded border bg-primary/10 text-primary border-primary/30 hover:bg-primary/20 cursor-pointer"
-														>
-															{loadingBillTxId === tx.id ? (
-																<Loader2 className="size-2.5 animate-spin" />
-															) : (
-																<Receipt className="size-2.5" />
-															)}
-															Bill
-														</button>
-													) : !isBill ? (
-														<button
-															type="button"
-															onClick={() =>
-																sendWhatsAppPay(
-																	tx.amount,
-																	dateStr,
-																	tx.paymentMode,
-																	tx.balanceAfter,
-																	tx.referenceNumber
-																)
-															}
-															className="inline-flex items-center gap-1 px-1.5 py-0.5 text-[10px] font-semibold rounded border bg-emerald-500/10 text-emerald-700 border-emerald-500/30 hover:bg-emerald-500/20 cursor-pointer"
-														>
-															<MessageCircle className="size-2.5" />
-															WA
-														</button>
-													) : (
-														"—"
-													)}
+													<div className="inline-flex items-center justify-end gap-1">
+														{isBill && tx.purchaseId && (
+															<button
+																type="button"
+																disabled={loadingBillTxId === tx.id}
+																onClick={() => handleViewBill(tx)}
+																className="inline-flex items-center gap-1 px-1.5 py-0.5 text-[10px] font-semibold rounded border bg-primary/10 text-primary border-primary/30 hover:bg-primary/20 cursor-pointer"
+															>
+																{loadingBillTxId === tx.id ? (
+																	<Loader2 className="size-2.5 animate-spin" />
+																) : (
+																	<Receipt className="size-2.5" />
+																)}
+																Bill
+															</button>
+														)}
+														{!isOpening && (
+															<button
+																type="button"
+																onClick={() =>
+																	isBill
+																		? sendWhatsAppBill(
+																				tx.amount,
+																				dateStr,
+																				tx.balanceAfter,
+																				tx.referenceNumber
+																			)
+																		: sendWhatsAppPay(
+																				tx.amount,
+																				dateStr,
+																				tx.paymentMode,
+																				tx.balanceAfter,
+																				tx.referenceNumber
+																			)
+																}
+																className="inline-flex items-center gap-1 px-1.5 py-0.5 text-[10px] font-semibold rounded border bg-emerald-500/10 text-emerald-700 border-emerald-500/30 hover:bg-emerald-500/20 cursor-pointer"
+															>
+																<MessageCircle className="size-2.5" />
+																WA
+															</button>
+														)}
+														{isOpening && "—"}
+													</div>
 												</td>
 											</tr>
 										);
