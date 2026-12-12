@@ -316,6 +316,8 @@ export function OrderEditForm({ orderId }: { orderId: string }) {
 			queryClient.invalidateQueries({ queryKey: ["order", orderId] });
 			queryClient.invalidateQueries({ queryKey: queryKeys.customers.all });
 			queryClient.invalidateQueries({ queryKey: queryKeys.ledger.all });
+			queryClient.invalidateQueries({ queryKey: queryKeys.products.all });
+			queryClient.invalidateQueries({ queryKey: queryKeys.notifications.all });
 			setFeedbackMsg({ type: "success", text: "Order updated successfully! Redirecting to orders..." });
 
 			setTimeout(() => {

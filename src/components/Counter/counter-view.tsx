@@ -1264,6 +1264,7 @@ export function CounterView() {
 			queryClient.invalidateQueries({ queryKey: queryKeys.orders.all });
 			queryClient.invalidateQueries({ queryKey: queryKeys.products.all });
 			queryClient.invalidateQueries({ queryKey: queryKeys.customers.all });
+			queryClient.invalidateQueries({ queryKey: queryKeys.ledger.all });
 			queryClient.invalidateQueries({ queryKey: queryKeys.notifications.all });
 
 			setActiveInvoiceOrder(generatedOrder);

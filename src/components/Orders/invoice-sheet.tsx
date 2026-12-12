@@ -69,30 +69,16 @@ export function expandBillRows(
 					.trim()
 			: "";
 
-		const baseRate = it.originalRate || it.rate;
-		let effectiveRate = it.discountedRate && it.discountedRate > 0 ? it.discountedRate : it.rate;
-		if (freeUnits > 0 && it.quantity > 0) {
-			effectiveRate = Number(((it.rate * it.quantity) / (it.quantity + freeUnits)).toFixed(2));
-		}
-		if (discountRatio > 0 && !isFixedRateItem) {
-			effectiveRate = Number((effectiveRate * (1 - discountRatio)).toFixed(2));
-		}
-
-		let rateStr = baseRate.toLocaleString();
-		let netRateForDisplay: number | undefined = undefined;
-
-		if (effectiveRate < baseRate) {
-			netRateForDisplay = effectiveRate;
-			rateStr = `${baseRate.toLocaleString()} (${effectiveRate.toLocaleString()})`;
-		}
+		const finalRate = Number(it.rate) || 0;
+		const rateStr = finalRate.toLocaleString();
 
 		// 1. Purchased item line
 		rows.push({
 			qty: it.quantity,
 			name: it.name,
 			subLabel: cleanSubLabel,
-			originalRate: baseRate,
-			discountedRate: netRateForDisplay,
+			originalRate: finalRate,
+			discountedRate: undefined,
 			rateDisplay: rateStr,
 			totalDisplay: it.total.toLocaleString(),
 			isFree: false,
@@ -1006,13 +992,6 @@ ${pages
 														<div dir="ltr" className="font-mono text-[11px] font-bold text-neutral-700 mb-0.5 flex items-center gap-1.5 flex-wrap">
 															{row.isFree ? (
 																<span>{row.rateDisplay}</span>
-															) : row.discountedRate && row.discountedRate < (row.originalRate || 0) ? (
-																<>
-																	<span className="font-black text-black">{row.originalRate}</span>
-																	<span className="text-[10px] font-extrabold text-emerald-800 bg-emerald-100/90 px-1 rounded border border-emerald-300">
-																		({row.discountedRate})
-																	</span>
-																</>
 															) : (
 																<span className="font-black text-black">{row.rateDisplay}</span>
 															)}
