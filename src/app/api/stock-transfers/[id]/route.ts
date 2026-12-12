@@ -197,3 +197,96 @@ export async function PATCH(
     );
   }
 }
+
+export async function DELETE(
+  req: NextRequest,
+  { params }: { params: Promise<{ id: string }> }
+) {
+  try {
+    const authCheck = await requireAdmin(req);
+    if (authCheck.errorResponse) return authCheck.errorResponse;
+
+    const { id } = await params;
+
+    const existing = await db.query.stockTransfers.findFirst({
+      where: eq(stockTransfers.id, id),
+      with: { items: true },
+    });
+
+    if (!existing) {
+      return NextResponse.json({ success: false, error: 'Stock transfer not found' }, { status: 404 });
+    }
+
+    const qtyByProd = new Map<string, number>();
+    for (const item of existing.items) {
+      qtyByProd.set(item.productId, (qtyByProd.get(item.productId) || 0) + (Number(item.quantity) || 0));
+    }
+
+    await getTxDb().transaction(async (tx) => {
+      for (const [prodId, qty] of qtyByProd.entries()) {
+        if (qty <= 0) continue;
+
+        // Restore source branch (+qty)
+        const fromRow = await tx.query.productBranchStock.findFirst({
+          where: and(
+            eq(productBranchStock.productId, prodId),
+            eq(productBranchStock.branchId, existing.fromBranchId)
+          ),
+        });
+        if (fromRow) {
+          await tx
+            .update(productBranchStock)
+            .set({ stockQuantity: sql`${productBranchStock.stockQuantity} + ${qty}`, updatedAt: new Date() })
+            .where(eq(productBranchStock.id, fromRow.id));
+        } else {
+          await tx.insert(productBranchStock).values({
+            id: `PBS-${crypto.randomUUID().slice(0, 12)}`,
+            productId: prodId,
+            branchId: existing.fromBranchId,
+            stockQuantity: qty,
+            updatedAt: new Date(),
+          });
+        }
+
+        // Deduct destination branch (-qty)
+        const toRow = await tx.query.productBranchStock.findFirst({
+          where: and(
+            eq(productBranchStock.productId, prodId),
+            eq(productBranchStock.branchId, existing.toBranchId)
+          ),
+        });
+        if (toRow) {
+          await tx
+            .update(productBranchStock)
+            .set({ stockQuantity: sql`${productBranchStock.stockQuantity} - ${qty}`, updatedAt: new Date() })
+            .where(eq(productBranchStock.id, toRow.id));
+        } else {
+          await tx.insert(productBranchStock).values({
+            id: `PBS-${crypto.randomUUID().slice(0, 12)}`,
+            productId: prodId,
+            branchId: existing.toBranchId,
+            stockQuantity: -qty,
+            updatedAt: new Date(),
+          });
+        }
+      }
+
+      await tx
+        .delete(branchSettlementTransactions)
+        .where(eq(branchSettlementTransactions.transferId, existing.id));
+
+      await tx.delete(stockTransfers).where(eq(stockTransfers.id, existing.id));
+    });
+
+    return NextResponse.json({
+      success: true,
+      message: `Transfer #${existing.transferNumber} deleted and branch stock restored.`,
+    });
+  } catch (error) {
+    console.error('DELETE /api/stock-transfers/[id] error:', error);
+    return NextResponse.json(
+      { success: false, error: 'Failed to delete stock transfer' },
+      { status: 500 }
+    );
+  }
+}

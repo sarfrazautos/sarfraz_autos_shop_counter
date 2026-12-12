@@ -25,6 +25,16 @@ import {
 	X,
 } from "lucide-react";
 import { toast } from "sonner";
+import {
+	AlertDialog,
+	AlertDialogAction,
+	AlertDialogCancel,
+	AlertDialogContent,
+	AlertDialogDescription,
+	AlertDialogFooter,
+	AlertDialogHeader,
+	AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 import { format } from "date-fns";
 import { Calendar } from "@/components/ui/calendar";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -72,6 +82,8 @@ export function StockTransfersView() {
 		{ productId: string; productName: string; sku: string; quantity: number; unitCost: number }[]
 	>([]);
 	const [isSavingEdit, setIsSavingEdit] = useState(false);
+	const [deleteTarget, setDeleteTarget] = useState<StockTransferRecord | null>(null);
+	const [isDeleting, setIsDeleting] = useState(false);
 
 	const loadAllData = async () => {
 		setIsLoading(true);
@@ -339,6 +351,27 @@ export function StockTransfersView() {
 				unitCost: Number(it.unitCost || 0),
 			}))
 		);
+	};
+
+	const handleConfirmDeleteTransfer = async () => {
+		if (!deleteTarget) return;
+		setIsDeleting(true);
+		try {
+			const res = await fetch(`/api/stock-transfers/${encodeURIComponent(deleteTarget.id)}`, {
+				method: "DELETE",
+			});
+			const json = await res.json();
+			if (!res.ok || !json.success) {
+				throw new Error(json.error || "Failed to delete stock transfer");
+			}
+			toast.success(json.message || `Transfer #${deleteTarget.transferNumber} deleted.`);
+			setDeleteTarget(null);
+			await loadAllData();
+		} catch (err: unknown) {
+			toast.error(err instanceof Error ? err.message : "Failed to delete stock transfer");
+		} finally {
+			setIsDeleting(false);
+		}
 	};
 
 	const handleSaveEditTransfer = async (e: React.FormEvent) => {
@@ -922,6 +955,16 @@ export function StockTransfersView() {
 													<Printer className="size-3" />
 													Print Slip
 												</Button>
+												<Button
+													type="button"
+													variant="ghost"
+													size="xs"
+													onClick={() => setDeleteTarget(trf)}
+													className="h-7 px-2 text-rose-600 hover:text-rose-700 hover:bg-rose-500/10 cursor-pointer"
+													title="Delete transfer"
+												>
+													<Trash2 className="size-3.5" />
+												</Button>
 											</div>
 										</td>
 									</tr>
@@ -1076,6 +1119,53 @@ export function StockTransfersView() {
 					</form>
 				</div>
 			)}
+
+			{/* Delete Confirmation Dialog */}
+			<AlertDialog
+				open={!!deleteTarget}
+				onOpenChange={(open) => !open && !isDeleting && setDeleteTarget(null)}
+			>
+				<AlertDialogContent>
+					<AlertDialogHeader>
+						<div className="flex size-10 items-center justify-center rounded-full bg-destructive/10 text-destructive mb-2">
+							<AlertTriangle className="size-5" />
+						</div>
+						<AlertDialogTitle>Are you sure you want to delete this branch transfer?</AlertDialogTitle>
+						<AlertDialogDescription>
+							This will delete transfer{" "}
+							<span className="font-semibold text-foreground">#{deleteTarget?.transferNumber}</span>{" "}
+							({deleteTarget?.fromBranchName} → {deleteTarget?.toBranchName}, Rs.{" "}
+							{deleteTarget?.totalValue?.toLocaleString()}) and restore stock quantities back to the source branch.
+						</AlertDialogDescription>
+					</AlertDialogHeader>
+					<AlertDialogFooter>
+						<AlertDialogCancel
+							onClick={() => setDeleteTarget(null)}
+							disabled={isDeleting}
+							className="cursor-pointer"
+						>
+							Cancel
+						</AlertDialogCancel>
+						<AlertDialogAction
+							onClick={(e) => {
+								e.preventDefault();
+								void handleConfirmDeleteTransfer();
+							}}
+							disabled={isDeleting}
+							className="bg-red-600 hover:bg-red-700 text-white font-medium cursor-pointer"
+						>
+							{isDeleting ? (
+								<>
+									<Loader2 className="size-3.5 animate-spin mr-1.5" />
+									Deleting...
+								</>
+							) : (
+								"Yes, Delete Transfer"
+							)}
+						</AlertDialogAction>
+					</AlertDialogFooter>
+				</AlertDialogContent>
+			</AlertDialog>
 		</div>
 	);
 }
