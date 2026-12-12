@@ -19,7 +19,6 @@ import {
 	Receipt,
 	CheckCircle2,
 	AlertTriangle,
-	Clock,
 	Bike,
 	User,
 	Calculator,
@@ -1335,8 +1334,9 @@ export function CounterView() {
 				</div>
 
 				{/* Center: Branch Details & Order Date */}
-				<div className="hidden lg:flex items-center gap-5 text-xs text-muted-foreground border-x px-5">
-					<div>
+				{/* Right: Order / DC Date */}
+				<div className="flex items-center justify-end gap-3 shrink-0">
+					<div className="text-right">
 						<span className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground block">
 							Order / DC Date
 						</span>
@@ -1355,7 +1355,7 @@ export function CounterView() {
 								<CalendarIcon className="size-3.5 mr-1.5 text-muted-foreground shrink-0" />
 								{selectedOrderDateObj ? format(selectedOrderDateObj, "dd MMM yyyy") : <span>Pick a date</span>}
 							</PopoverTrigger>
-							<PopoverContent className="w-auto p-0" align="start">
+							<PopoverContent className="w-auto p-0" align="end">
 								<Calendar
 									mode="single"
 									selected={selectedOrderDateObj}
@@ -1369,28 +1369,6 @@ export function CounterView() {
 								/>
 							</PopoverContent>
 						</Popover>
-					</div>
-					<div>
-						<span className="block text-[10px] uppercase font-semibold text-muted-foreground/80">
-							Branch Location
-						</span>
-						<p className="font-medium text-foreground truncate max-w-xs">
-							{currentBranch.address}
-						</p>
-					</div>
-					<div>
-						<span className="block text-[10px] uppercase font-semibold text-muted-foreground/80">
-							Counter Hotline
-						</span>
-						<p className="font-medium text-foreground font-mono">{currentBranch.phone}</p>
-					</div>
-				</div>
-
-				{/* Right: Timing only (Hold bill & New bill removed as requested) */}
-				<div className="flex items-center justify-end gap-3 shrink-0">
-					<div className="flex items-center gap-2 bg-muted/50 border px-3.5 py-2 rounded-xl text-xs font-mono font-bold text-foreground shadow-2xs">
-						<Clock className="size-4 text-primary" />
-						<span>{currentTime || "12:00:00 PM"}</span>
 					</div>
 				</div>
 			</div>
