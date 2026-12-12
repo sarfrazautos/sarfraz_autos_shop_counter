@@ -371,7 +371,7 @@ export async function POST(req: NextRequest) {
 
       const wantsScheme = Boolean(it.isSchemeApplied || it.isSchemeActive) && Boolean(scheme);
       let effectiveUnitRate = baseRate;
-      let freeQty = 0;
+      let freeQty = Math.max(0, Math.round(Number(it.freeQuantity) || 0));
       let schemeRateStr: string | null = null;
       let pricingTierLabel = useRetail ? 'Retail' : 'Wholesale';
 
@@ -383,13 +383,14 @@ export async function POST(req: NextRequest) {
 
       if (isAdminOverride) {
         effectiveUnitRate = Number(it.unitRate!.toFixed(2));
-        if (wantsScheme && scheme?.schemeType === 'buy_x_get_y' && it.pricingTier !== 'Net Scheme') {
+        if (it.pricingTier === 'Net Scheme') {
+          pricingTierLabel = 'Net Scheme';
+          schemeRateStr = effectiveUnitRate.toFixed(2);
+          freeQty = 0;
+        } else if (wantsScheme && scheme?.schemeType === 'buy_x_get_y' && freeQty === 0) {
           const buyQty = Math.max(1, Number(scheme.buyQuantity) || 10);
           const bonusPerSet = Math.max(0, Number(scheme.freeQuantity) || 0);
           freeQty = Math.floor(it.quantity / buyQty) * bonusPerSet;
-          schemeRateStr = effectiveUnitRate.toFixed(2);
-        } else if (it.pricingTier === 'Net Scheme') {
-          pricingTierLabel = 'Net Scheme';
           schemeRateStr = effectiveUnitRate.toFixed(2);
         }
       } else if (wantsScheme && scheme) {
@@ -397,6 +398,7 @@ export async function POST(req: NextRequest) {
           effectiveUnitRate = Number(scheme.netSchemeRate);
           schemeRateStr = effectiveUnitRate.toFixed(2);
           pricingTierLabel = 'Net Scheme';
+          freeQty = 0;
         } else if (scheme.schemeType === 'buy_x_get_y') {
           const buyQty = Math.max(1, Number(scheme.buyQuantity) || 10);
           const bonusPerSet = Math.max(0, Number(scheme.freeQuantity) || 0);
@@ -404,8 +406,11 @@ export async function POST(req: NextRequest) {
             effectiveUnitRate = Number(((baseRate * buyQty) / (buyQty + bonusPerSet)).toFixed(2));
             schemeRateStr = effectiveUnitRate.toFixed(2);
             pricingTierLabel = 'Net Scheme';
+            freeQty = 0;
           } else {
-            freeQty = Math.floor(it.quantity / buyQty) * bonusPerSet;
+            if (freeQty === 0) {
+              freeQty = Math.floor(it.quantity / buyQty) * bonusPerSet;
+            }
             schemeRateStr = effectiveUnitRate.toFixed(2);
           }
         } else if (scheme.schemeType === 'flat_discount' && scheme.netSchemeRate) {
@@ -430,7 +435,7 @@ export async function POST(req: NextRequest) {
         category: dbProd.category,
         unitRate: effectiveUnitRate.toFixed(2),
         pricingTier: pricingTierLabel,
-        isSchemeApplied: wantsScheme,
+        isSchemeApplied: Boolean(wantsScheme || freeQty > 0),
         schemeRate: schemeRateStr,
         quantity: it.quantity,
         freeQuantity: freeQty,
