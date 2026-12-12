@@ -30,7 +30,6 @@ import {
 	CheckCircle2,
 	Package,
 	MessageCircle,
-	Store,
 	Paperclip,
 	ExternalLink,
 	X,
@@ -63,80 +62,95 @@ export function OrderTable({
 }: OrderTableProps) {
 	const [selectedProofOrder, setSelectedProofOrder] = useState<OrderRecord | null>(null);
 
+	const STATUS_META: Record<
+		OrderStatus,
+		{ label: string; className: string; Icon: typeof CheckCircle2 }
+	> = {
+		Completed: {
+			label: "Completed",
+			className: "bg-emerald-500/15 text-emerald-700 dark:bg-emerald-500/10 dark:text-emerald-400",
+			Icon: CheckCircle2,
+		},
+		"In-Progress": {
+			label: "In-Progress",
+			className: "bg-blue-500/15 text-blue-700 dark:bg-blue-500/10 dark:text-blue-400",
+			Icon: RotateCw,
+		},
+		Pending: {
+			label: "Pending",
+			className: "bg-amber-500/15 text-amber-700 dark:bg-amber-500/10 dark:text-amber-400",
+			Icon: Clock,
+		},
+		Cancelled: {
+			label: "Cancelled",
+			className: "bg-rose-500/15 text-rose-700 dark:bg-rose-500/10 dark:text-rose-400",
+			Icon: Ban,
+		},
+	};
+
 	const getStatusBadge = (status: OrderStatus) => {
-		switch (status) {
-			case "Completed":
-				return (
-					<Badge
-						className="border-0 bg-emerald-500/15 text-emerald-700 hover:bg-emerald-500/25 dark:bg-emerald-500/10 dark:text-emerald-400 font-medium text-xs"
-						variant="outline"
+		const meta = STATUS_META[status] ?? {
+			label: status,
+			className: "bg-muted text-muted-foreground",
+			Icon: CheckCircle2,
+		};
+		const Icon = meta.Icon;
+
+		return (
+			<TooltipProvider>
+				<Tooltip>
+					<TooltipTrigger
+						render={
+							<Badge
+								variant="outline"
+								className={cn(
+									"size-6 p-0 rounded-full border-0 cursor-default",
+									meta.className
+								)}
+								aria-label={meta.label}
+							/>
+						}
 					>
-						<CheckCircle2 className="size-3 mr-1" />
-						Completed
-					</Badge>
-				);
-			case "In-Progress":
-				return (
-					<Badge
-						className="border-0 bg-blue-500/15 text-blue-700 hover:bg-blue-500/25 dark:bg-blue-500/10 dark:text-blue-400 font-medium text-xs"
-						variant="outline"
-					>
-						<Clock className="size-3 mr-1" />
-						In-Progress
-					</Badge>
-				);
-			case "Pending":
-				return (
-					<Badge
-						className="border-0 bg-amber-500/15 text-amber-700 hover:bg-amber-500/25 dark:bg-amber-500/10 dark:text-amber-400 font-medium text-xs"
-						variant="outline"
-					>
-						<Clock className="size-3 mr-1" />
-						Pending
-					</Badge>
-				);
-			case "Cancelled":
-				return (
-					<Badge
-						className="border-0 bg-rose-500/15 text-rose-700 hover:bg-rose-500/25 dark:bg-rose-500/10 dark:text-rose-400 font-medium text-xs"
-						variant="outline"
-					>
-						<Ban className="size-3 mr-1" />
-						Cancelled
-					</Badge>
-				);
-			default:
-				return <Badge variant="secondary">{status}</Badge>;
-		}
+						<Icon />
+					</TooltipTrigger>
+					<TooltipContent className="text-xs font-semibold">{meta.label}</TooltipContent>
+				</Tooltip>
+			</TooltipProvider>
+		);
 	};
 
 	const getTypeBadge = (type: OrderRecord["type"]) => {
-		switch (type) {
-			case "Wholesale":
-				return (
-					<Badge
-						variant="outline"
-						className="bg-blue-50 text-blue-600 border-blue-200 dark:bg-blue-950/40 dark:text-blue-400 dark:border-blue-900 font-medium text-xs rounded-full px-2.5"
+		const label =
+			type === "Wholesale" ? "Wholesale" : type === "Retail" ? "Retail" : "Both";
+		const short = label.slice(0, 4).toUpperCase();
+		const tone =
+			type === "Wholesale"
+				? "bg-blue-50 text-blue-600 border-blue-200 dark:bg-blue-950/40 dark:text-blue-400 dark:border-blue-900"
+				: type === "Retail"
+				? "bg-purple-50 text-purple-600 border-purple-200 dark:bg-purple-950/40 dark:text-purple-400 dark:border-purple-900"
+				: "border-border text-foreground";
+
+		return (
+			<TooltipProvider>
+				<Tooltip>
+					<TooltipTrigger
+						render={
+							<Badge
+								variant="outline"
+								className={cn(
+									"font-semibold text-[10px] tracking-widest rounded-full px-2 py-0 cursor-default",
+									tone
+								)}
+								aria-label={label}
+							/>
+						}
 					>
-						Wholesale
-					</Badge>
-				);
-			case "Retail":
-				return (
-					<Badge
-						variant="outline"
-						className="bg-purple-50 text-purple-600 border-purple-200 dark:bg-purple-950/40 dark:text-purple-400 dark:border-purple-900 font-medium text-xs rounded-full px-2.5"
-					>
-						Retail
-					</Badge>
-				);
-			default:
-				return (
-					<Badge variant="outline" className="font-medium text-xs rounded-full px-2.5">
-						Both
-					</Badge>
-				);
-		}
+						{short}
+					</TooltipTrigger>
+					<TooltipContent className="text-xs font-semibold">{label}</TooltipContent>
+				</Tooltip>
+			</TooltipProvider>
+		);
 	};
 
 	const handleDirectWhatsApp = (order: OrderRecord) => {
@@ -222,7 +236,7 @@ export function OrderTable({
 											<Badge
 												variant="outline"
 												className={cn(
-													"text-[10px] py-0.5 px-2 font-medium flex items-center gap-1.5 w-fit whitespace-nowrap",
+													"text-[10px] py-0.5 px-2 font-medium w-fit whitespace-nowrap",
 													order.branchId === "branch-2"
 														? "bg-amber-500/10 text-amber-700 dark:text-amber-400 border-amber-500/20"
 														: order.branchId === "branch-3"
@@ -230,15 +244,12 @@ export function OrderTable({
 														: "bg-primary/5 text-primary border-primary/20"
 												)}
 											>
-												<Store className="size-3 shrink-0" />
-												<span>
-													{order.branchShortName ||
-														(order.branchId === "branch-2"
-															? "Gulshan Branch"
-															: order.branchId === "branch-3"
-															? "DHA Branch"
-															: "Saddar Main")}
-												</span>
+												{order.branchShortName ||
+													(order.branchId === "branch-2"
+														? "Gulshan Branch"
+														: order.branchId === "branch-3"
+														? "DHA Branch"
+														: "Saddar Main")}
 											</Badge>
 										</TableCell>
 

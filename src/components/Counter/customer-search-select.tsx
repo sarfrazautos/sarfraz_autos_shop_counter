@@ -176,50 +176,45 @@ export function CustomerSearchSelect({
 						setIsOpen(true);
 						setTimeout(() => inputRef.current?.focus(), 50);
 					}}
-					className="flex items-center justify-between p-2 rounded-xl border border-input bg-background/80 hover:bg-accent/40 cursor-pointer transition-all shadow-2xs group"
+					className="flex items-center justify-between gap-3 p-2.5 rounded-xl border border-input bg-background/80 hover:bg-accent/40 cursor-pointer transition-all shadow-2xs group"
 				>
-					<div className="flex items-center gap-2.5 min-w-0">
-						<div className="size-8 rounded-lg bg-primary/10 text-primary border border-primary/20 shrink-0 flex items-center justify-center font-bold text-xs">
-							{activeCustomer.name.slice(0, 2).toUpperCase()}
+					<div className="min-w-0 flex-1 space-y-0.5">
+						<div className="font-semibold text-xs text-foreground truncate flex items-center gap-1.5">
+							<span className="truncate">{activeCustomer.name}</span>
+							<Badge variant="outline" className="text-[9px] py-0 px-1 font-medium shrink-0">
+								{activeCustomer.type}
+							</Badge>
 						</div>
-						<div className="min-w-0">
-							<div className="font-semibold text-xs text-foreground truncate flex items-center gap-1.5">
-								<span>{activeCustomer.name}</span>
-								<Badge variant="outline" className="text-[9px] py-0 px-1 font-medium">
-									{activeCustomer.type}
-								</Badge>
-							</div>
-							<div className="flex items-center gap-2 text-[10px] text-muted-foreground mt-0.5">
-								<span className="flex items-center gap-0.5">
-									<Phone className="size-2.5" /> {activeCustomer.phone}
-								</span>
-								<span>•</span>
-								<span className="flex items-center gap-0.5">
-									<MapPin className="size-2.5" /> {activeCustomer.city || activeCustomer.route}
-								</span>
-								<span>•</span>
-								<span className="font-semibold text-amber-700 dark:text-amber-400">
-									Khata: {activeCustomer.currentBalance ? `Rs. ${activeCustomer.currentBalance.toLocaleString()}` : "Zero Bal"}
-								</span>
-							</div>
+						<div className="flex items-center gap-1 text-[10px] text-muted-foreground">
+							<Phone className="size-2.5 shrink-0" />
+							<span className="font-mono truncate">{activeCustomer.phone}</span>
+						</div>
+						<div className="flex items-center gap-1 text-[10px] text-muted-foreground">
+							<MapPin className="size-2.5 shrink-0" />
+							<span className="truncate">{activeCustomer.city || activeCustomer.route}</span>
 						</div>
 					</div>
 
-					<div className="flex items-center gap-1.5 shrink-0 pl-2">
-						<Badge
-							variant="outline"
-							className="text-[10px] bg-background text-muted-foreground group-hover:text-foreground group-hover:border-primary/50 transition-colors"
-						>
-							Change
-						</Badge>
-						<button
-							type="button"
-							onClick={handleClear}
-							className="p-1 rounded-md text-muted-foreground hover:text-foreground hover:bg-muted"
-							title="Clear selection"
-						>
-							<X className="size-3.5" />
-						</button>
+					<div className="flex flex-col items-end gap-1 shrink-0">
+						<div className="flex items-center gap-1.5">
+							<Badge
+								variant="outline"
+								className="text-[10px] bg-background text-muted-foreground group-hover:text-foreground group-hover:border-primary/50 transition-colors"
+							>
+								Change
+							</Badge>
+							<button
+								type="button"
+								onClick={handleClear}
+								className="p-1 rounded-md text-muted-foreground hover:text-foreground hover:bg-muted"
+								title="Clear selection"
+							>
+								<X className="size-3.5" />
+							</button>
+						</div>
+						<span className="font-semibold text-[10.5px] text-amber-700 dark:text-amber-400 whitespace-nowrap">
+							Khata: {activeCustomer.currentBalance ? `Rs. ${activeCustomer.currentBalance.toLocaleString()}` : "Zero Bal"}
+						</span>
 					</div>
 				</div>
 			) : (

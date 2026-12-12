@@ -3,6 +3,7 @@
 import { useState, useEffect, useMemo, useRef } from "react";
 import Image from "next/image";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { toast } from "sonner";
 import { queryKeys } from "@/lib/query-keys";
 import { fetchProducts } from "@/lib/api/products/products-api";
 import { fetchCustomers } from "@/lib/api/customers/customers-api";
@@ -10,7 +11,6 @@ import { createOrder } from "@/lib/api/orders/orders-api";
 import { fetchBankAccounts, type BankAccountItem } from "@/lib/api/bank-accounts/bank-accounts-api";
 import { useSession } from "@/lib/auth-client";
 import {
-	Store,
 	Search,
 	Plus,
 	Minus,
@@ -19,7 +19,6 @@ import {
 	Receipt,
 	CheckCircle2,
 	AlertTriangle,
-	Bike,
 	User,
 	Calculator,
 	Banknote,
@@ -461,7 +460,6 @@ export function CounterView() {
 	const [isUploadingSlip, setIsUploadingSlip] = useState(false);
 	const [previewSlipModalOpen, setPreviewSlipModalOpen] = useState(false);
 	const fileInputRef = useRef<HTMLInputElement | null>(null);
-	const [successNotice, setSuccessNotice] = useState<string | null>(null);
 	const [errorNotice, setErrorNotice] = useState<string | null>(null);
 
 	// Invoice Sheet Modal
@@ -821,8 +819,7 @@ export function CounterView() {
 
 	// Flash notification helper
 	const showFlashNotice = (msg: string) => {
-		setSuccessNotice(msg);
-		setTimeout(() => setSuccessNotice(null), 3000);
+		toast.success(msg, { position: "bottom-left" });
 	};
 
 	const showErrorNotice = (msg: string) => {
@@ -1294,21 +1291,11 @@ export function CounterView() {
 			<div className="rounded-2xl border bg-card p-4 sm:p-5 shadow-xs flex flex-col md:flex-row md:items-center md:justify-between gap-4">
 				{/* Left: Branch Indicator & shadcn Select */}
 				<div className="flex flex-col sm:flex-row sm:items-center gap-3.5 flex-1 min-w-0">
-					<div className="size-10 rounded-xl bg-primary/10 text-primary flex items-center justify-center shrink-0">
-						<Store className="size-5" />
-					</div>
 					<div className="space-y-1.5 flex-1 max-w-md">
 						<div className="flex items-center gap-2">
 							<span className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
 								Active Shop Counter
 							</span>
-							<Badge
-								variant="outline"
-								className="bg-emerald-50 text-emerald-700 border-emerald-300 dark:bg-emerald-950/40 dark:text-emerald-400 dark:border-emerald-800 text-[10px] py-0 px-2 flex items-center gap-1 font-medium"
-							>
-								<span className="size-1.5 rounded-full bg-emerald-500 animate-pulse" />
-								Terminal Online
-							</Badge>
 						</div>
 
 						{/* shadcn Select for Branch Selection */}
@@ -1373,23 +1360,6 @@ export function CounterView() {
 				</div>
 			</div>
 
-			{/* FLASH NOTIFICATION */}
-			{successNotice && (
-				<div className="rounded-xl border border-emerald-500/40 bg-emerald-500/10 text-emerald-800 dark:text-emerald-300 px-4 py-2.5 text-xs font-medium flex items-center justify-between shadow-xs animate-in fade-in slide-in-from-top-1">
-					<div className="flex items-center gap-2">
-						<CheckCircle2 className="size-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
-						<span>{successNotice}</span>
-					</div>
-					<button
-						type="button"
-						onClick={() => setSuccessNotice(null)}
-						className="text-muted-foreground hover:text-foreground cursor-pointer"
-					>
-						<X className="size-3.5" />
-					</button>
-				</div>
-			)}
-
 			{/* MAIN 2-COLUMN COUNTER GRID */}
 			<div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
 				{/* LEFT COLUMN: PRODUCT SELECTION & CART TABLE (Col span 7 on large) */}
@@ -1411,7 +1381,6 @@ export function CounterView() {
 							{/* Bike Model Selector (shadcn Select) */}
 							<div className="sm:col-span-6 space-y-1">
 								<label className="text-[11px] font-semibold text-muted-foreground flex items-center gap-1">
-									<Bike className="size-3 text-primary" />
 									Target Bike Model:
 								</label>
 								<Select
@@ -2198,7 +2167,7 @@ export function CounterView() {
 									<span>Select Registered Khata Customer:</span>
 									<Link
 										href="/dashboard/ledger"
-										className="text-[10px] text-primary hover:underline flex items-center gap-0.5 font-bold"
+										className="text-[10px] text-foreground underline underline-offset-2 decoration-muted-foreground/70 hover:decoration-foreground flex items-center gap-0.5 hover:gap-1.5 transition-all font-bold"
 									>
 										Open Ledgers <ArrowRight className="size-2.5" />
 									</Link>
