@@ -15,6 +15,7 @@ import {
 import { and, eq, inArray, or, sql } from "drizzle-orm";
 import { z } from "zod";
 import { parseBackDateInput } from "@/lib/date-utils";
+import { rebuildVendorLedgerBalances } from "@/lib/vendors/recalculate-vendor-ledger";
 
 const patchPurchaseSchema = z.object({
 	vendorId: z.string().trim().min(1, "Vendor is required").max(50),
@@ -182,14 +183,7 @@ export async function DELETE(
 				.delete(vendorLedgerTransactions)
 				.where(eq(vendorLedgerTransactions.purchaseId, purchase.id));
 
-			if (netBalanceImpact !== 0) {
-				await tx
-					.update(vendors)
-					.set({
-						currentBalance: sql`${vendors.currentBalance} - ${netBalanceImpact.toFixed(2)}::numeric`,
-					})
-					.where(eq(vendors.id, purchase.vendorId));
-			}
+			await rebuildVendorLedgerBalances(tx, purchase.vendorId);
 
 			// 3. Delete the purchase (purchase_items cascades)
 			await tx.delete(purchases).where(eq(purchases.id, purchase.id));
@@ -509,6 +503,11 @@ export async function PATCH(
 					});
 				}
 			}
+
+			if (existing.vendorId !== vendorId) {
+				await rebuildVendorLedgerBalances(tx, existing.vendorId);
+			}
+			await rebuildVendorLedgerBalances(tx, vendorId);
 
 			// 4. Update purchase & replace items
 			await tx

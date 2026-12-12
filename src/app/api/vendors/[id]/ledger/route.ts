@@ -3,10 +3,14 @@ import { requireAdmin } from '@/lib/session';
 import { NextRequest, NextResponse } from 'next/server';
 import { db, getTxDb } from '@/db';
 import { vendors, vendorLedgerTransactions } from '@/schema';
-import { eq, desc, sql } from 'drizzle-orm';
+import { eq, asc, sql } from 'drizzle-orm';
 import { parseBackDateInput } from '@/lib/date-utils';
 import { vendorLedgerPostSchema } from '@/lib/purchases/purchase-validation';
 import { recordBankTransaction } from '@/lib/bank-ledger';
+import {
+  rebuildVendorLedgerBalances,
+  sortVendorTransactionsChronologically,
+} from '@/lib/vendors/recalculate-vendor-ledger';
 
 const vendorLedgerIdempotencyCache = new Map<string, { payload: any; expiresAt: number }>();
 
@@ -29,40 +33,61 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
       return NextResponse.json({ error: 'Vendor not found' }, { status: 404 });
     }
 
-    const [countRows, transactions] = await Promise.all([
-      db
-        .select({ count: sql<number>`count(*)` })
-        .from(vendorLedgerTransactions)
-        .where(eq(vendorLedgerTransactions.vendorId, id)),
-      db.query.vendorLedgerTransactions.findMany({
-        where: eq(vendorLedgerTransactions.vendorId, id),
-        orderBy: desc(vendorLedgerTransactions.transactionDate),
-        limit,
-        offset,
-      }),
-    ]);
+    const rawTransactions = await db.query.vendorLedgerTransactions.findMany({
+      where: eq(vendorLedgerTransactions.vendorId, id),
+      orderBy: [asc(vendorLedgerTransactions.transactionDate), asc(vendorLedgerTransactions.createdAt)],
+    });
 
-    const totalCount = Number(countRows[0]?.count || 0);
+    const openingBal = Number((parseFloat(vendor.openingBalance || '0') || 0).toFixed(2));
+    const orderedAsc = sortVendorTransactionsChronologically(rawTransactions);
+    let running = openingBal;
 
-    return NextResponse.json({
-      vendor: {
-        ...vendor,
-        openingBalance: parseFloat(vendor.openingBalance || '0'),
-        currentBalance: parseFloat(vendor.currentBalance || '0'),
-      },
-      transactions: transactions.map((t) => ({
+    const computedAsc = orderedAsc.map((t) => {
+      const amt = Number((parseFloat(t.amount || '0') || 0).toFixed(2));
+      const isRed = t.transactionType === 'PAYMENT' || t.transactionType === 'CREDIT_NOTE';
+      running = Number((isRed ? running - amt : running + amt).toFixed(2));
+      return {
         id: t.id,
         purchaseId: t.purchaseId,
         transactionType: t.transactionType,
-        amount: parseFloat(t.amount || '0'),
-        balanceAfter: parseFloat(t.balanceAfter || '0'),
+        amount: amt,
+        balanceAfter: running,
         paymentMode: t.paymentMode,
         referenceNumber: t.referenceNumber,
         proofAttachmentUrl: t.proofAttachmentUrl,
         description: t.description,
         transactionDate: t.transactionDate,
         createdAt: t.createdAt,
-      })),
+      };
+    });
+
+    if (openingBal !== 0) {
+      computedAsc.unshift({
+        id: `OPENING-${vendor.id}`,
+        purchaseId: null,
+        transactionType: 'OPENING',
+        amount: openingBal,
+        balanceAfter: openingBal,
+        paymentMode: 'Opening Balance',
+        referenceNumber: 'OPENING-BAL',
+        proofAttachmentUrl: null,
+        description: 'Initial opening balance brought forward',
+        transactionDate: vendor.createdAt,
+        createdAt: vendor.createdAt,
+      });
+    }
+
+    const newestFirst = [...computedAsc].reverse();
+    const totalCount = newestFirst.length;
+    const pagedTransactions = newestFirst.slice(offset, offset + limit);
+
+    return NextResponse.json({
+      vendor: {
+        ...vendor,
+        openingBalance: openingBal,
+        currentBalance: running,
+      },
+      transactions: pagedTransactions,
       pagination: {
         page,
         limit,
@@ -179,6 +204,8 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
         })
         .returning();
 
+      const syncedBalance = await rebuildVendorLedgerBalances(tx, id);
+
       if (transactionType === 'PAYMENT' && bankAccountId && cleanAmount > 0) {
         await recordBankTransaction(tx, {
           bankAccountId,
@@ -196,7 +223,13 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
         });
       }
 
-      return { updatedBal: postBalance, insertedTx: insertedRows[0] };
+      const [refreshedTx] = await tx
+        .select()
+        .from(vendorLedgerTransactions)
+        .where(eq(vendorLedgerTransactions.id, txId))
+        .limit(1);
+
+      return { updatedBal: syncedBalance, insertedTx: refreshedTx || insertedRows[0] };
     });
 
     const { updatedBal, insertedTx } = txResult;

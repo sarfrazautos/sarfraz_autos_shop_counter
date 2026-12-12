@@ -14,6 +14,7 @@ import {
 import { sql, and, eq, desc, gte, lte, inArray } from 'drizzle-orm';
 import { parseBackDateInput } from '@/lib/date-utils';
 import { createPurchaseSchema } from '@/lib/purchases/purchase-validation';
+import { rebuildVendorLedgerBalances } from '@/lib/vendors/recalculate-vendor-ledger';
 
 const purchaseIdempotencyCache = new Map<string, { payload: any; expiresAt: number }>();
 
@@ -463,6 +464,7 @@ export async function POST(req: NextRequest) {
     );
 
     await db.batch(batchStatements as [any, ...any[]]);
+    const finalSyncedBalance = await rebuildVendorLedgerBalances(db, vendorId);
 
     const responsePayload = {
       purchase: {

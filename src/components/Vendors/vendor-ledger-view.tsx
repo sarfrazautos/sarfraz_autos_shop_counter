@@ -260,8 +260,10 @@ export function VendorLedgerView() {
 		autoTable(doc, {
 			startY: 40,
 			head: [["Date", "Type", "Description / Ref", "Bill (+)", "Paid (-)", "Balance"]],
-			body: filteredVendorTransactions.map((tx) => {
+			body: [...filteredVendorTransactions].reverse().map((tx) => {
+				const isOpening = tx.transactionType === "OPENING";
 				const isBill = tx.transactionType === "BILL";
+				const isDebit = isOpening || isBill || tx.transactionType === "DEBIT_NOTE";
 				const dateStr = new Date(tx.transactionDate).toLocaleDateString("en-GB", {
 					day: "2-digit",
 					month: "short",
@@ -269,10 +271,10 @@ export function VendorLedgerView() {
 				});
 				return [
 					dateStr,
-					isBill ? "PURCHASE BILL" : "PAYMENT",
+					isOpening ? "OPENING BAL" : isBill ? "PURCHASE BILL" : "PAYMENT",
 					tx.referenceNumber ? `${tx.description} (Ref: ${tx.referenceNumber})` : tx.description,
-					isBill ? `Rs. ${tx.amount.toLocaleString()}` : "-",
-					!isBill ? `Rs. ${tx.amount.toLocaleString()}` : "-",
+					isDebit ? `Rs. ${tx.amount.toLocaleString()}` : "-",
+					!isDebit ? `Rs. ${tx.amount.toLocaleString()}` : "-",
 					`Rs. ${tx.balanceAfter.toLocaleString()}`,
 				];
 			}),
@@ -606,7 +608,9 @@ export function VendorLedgerView() {
 								</tr>
 							) : (
 								filteredVendorTransactions.map((tx) => {
+									const isOpening = tx.transactionType === "OPENING";
 									const isBill = tx.transactionType === "BILL";
+									const isDebit = isOpening || isBill || tx.transactionType === "DEBIT_NOTE";
 									const dateStr = new Date(tx.transactionDate).toLocaleDateString("en-GB", {
 										day: "2-digit",
 										month: "short",
@@ -621,17 +625,19 @@ export function VendorLedgerView() {
 												<Badge
 													variant="outline"
 													className={`text-[10px] font-bold gap-1 ${
-														isBill
+														isOpening
+															? "bg-slate-500/10 border-slate-500/30 text-slate-700 dark:text-slate-300"
+															: isDebit
 															? "bg-rose-500/10 border-rose-500/30 text-rose-700 dark:text-rose-300"
 															: "bg-emerald-500/10 border-emerald-500/30 text-emerald-700 dark:text-emerald-300"
 													}`}
 												>
-													{isBill ? (
+													{isOpening ? null : isDebit ? (
 														<ArrowUpRight className="size-2.5" />
 													) : (
 														<ArrowDownLeft className="size-2.5" />
 													)}
-													{isBill ? "Purchase Bill" : "Payment"}
+													{isOpening ? "Opening Balance" : isBill ? "Purchase Bill" : "Payment"}
 												</Badge>
 											</td>
 											<td className="py-2.5 px-3.5">
@@ -643,10 +649,10 @@ export function VendorLedgerView() {
 												)}
 											</td>
 											<td className="py-2.5 px-3.5 text-right font-mono font-bold text-rose-600 dark:text-rose-400">
-												{isBill ? `Rs. ${tx.amount.toLocaleString()}` : "—"}
+												{isDebit ? `Rs. ${tx.amount.toLocaleString()}` : "—"}
 											</td>
 											<td className="py-2.5 px-3.5 text-right font-mono font-bold text-emerald-600 dark:text-emerald-400">
-												{!isBill ? `Rs. ${tx.amount.toLocaleString()}` : "—"}
+												{!isDebit ? `Rs. ${tx.amount.toLocaleString()}` : "—"}
 											</td>
 											<td className="py-2.5 px-3.5 text-right font-mono font-black text-foreground">
 												Rs. {tx.balanceAfter.toLocaleString()}
