@@ -292,36 +292,6 @@ export function CustomerSearchSelect({
 			{/* Suggestions Floating Dropdown */}
 			{isOpen && (
 				<div className="absolute z-50 top-full left-0 right-0 mt-1.5 bg-popover text-popover-foreground border rounded-xl shadow-xl overflow-hidden animate-in fade-in-0 zoom-in-95">
-					{/* Header note */}
-					<div className="px-3 py-1.5 bg-muted/40 border-b flex items-center justify-between text-[11px] font-semibold text-muted-foreground">
-						<span className="flex items-center gap-1">
-							<User className="size-3 text-primary" />
-							{searchQuery ? `Search Results for "${searchQuery}"` : "Registered Khata Customers"}
-						</span>
-						<div className="flex items-center gap-2">
-							<span className="text-[10px] font-mono">
-								{displaySuggestions.length}
-								{totalCount > displaySuggestions.length && !searchQuery.trim()
-									? ` of ${totalCount}`
-									: ""}{" "}
-								{displaySuggestions.length === 1 ? "customer" : "customers"}
-							</span>
-							<Button
-								type="button"
-								size="sm"
-								variant="ghost"
-								onClick={(e) => {
-									e.stopPropagation();
-									setIsAddCustomerOpen(true);
-								}}
-								className="h-6 px-2 text-[10px] text-primary hover:text-primary hover:bg-primary/10 font-bold gap-1"
-							>
-								<UserPlus className="size-3" />
-								+ New Customer
-							</Button>
-						</div>
-					</div>
-
 					{/* Suggestions List */}
 					<div className="max-h-56 overflow-y-auto divide-y divide-border/40 p-1">
 						{!hasLoadedFromDb && !isSearchingApi ? (
@@ -371,14 +341,11 @@ export function CustomerSearchSelect({
 										}`}
 									>
 										<div className="flex items-center gap-2.5 min-w-0">
-											<div className="size-7 rounded-md bg-muted text-muted-foreground shrink-0 flex items-center justify-center font-bold text-[10px] border">
-												{cust.name.slice(0, 2).toUpperCase()}
-											</div>
 											<div className="min-w-0">
 												<div className="font-semibold truncate flex items-center gap-1.5">
 													<span>{cust.name}</span>
 													{(cust.defaultDiscountPercent || 0) > 0 && (
-														<Badge className="text-[9px] py-0 px-1.5 bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 border border-emerald-500/30 font-mono">
+														<Badge className="text-[8px] py-0 px-1 bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 border border-emerald-500/30 font-mono">
 															{cust.defaultDiscountPercent}% Disc
 														</Badge>
 													)}
@@ -397,11 +364,7 @@ export function CustomerSearchSelect({
 										</div>
 
 										<div className="text-right shrink-0">
-											<div
-												className={`font-bold text-xs ${
-													hasBalance ? "text-amber-700 dark:text-amber-400 font-mono" : "text-emerald-700 dark:text-emerald-400 font-medium"
-												}`}
-											>
+											<div className="font-bold text-xs text-foreground font-mono">
 												{hasBalance ? `Rs. ${cust.currentBalance?.toLocaleString()}` : "Zero Bal"}
 											</div>
 											<div className="text-[10px] text-muted-foreground">
