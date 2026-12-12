@@ -12,6 +12,8 @@ export interface TransferProductOption {
 	sku: string;
 	bikeModel: string;
 	unit: string;
+	price?: number;
+	retailPrice?: number;
 	costPrice?: number | string;
 	branches: {
 		branchId: string;

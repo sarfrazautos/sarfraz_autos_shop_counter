@@ -582,8 +582,20 @@ export function StockTransfersView() {
 													{prod.bikeModel}
 												</Badge>
 											</div>
-											<div className="text-[11px] text-muted-foreground flex items-center gap-3 mt-0.5">
-												<span>SKU: {prod.sku}</span>
+											<div className="text-[11px] text-muted-foreground flex flex-wrap items-center gap-2.5 mt-0.5">
+												<span className="font-mono">SKU: {prod.sku}</span>
+												<span>•</span>
+												<span className="font-mono font-bold text-foreground">
+													Rs. {Number(prod.price || prod.retailPrice || 0).toLocaleString()} (Wholesale)
+												</span>
+												{Number(prod.costPrice || 0) > 0 && (
+													<>
+														<span>•</span>
+														<span className="font-mono text-amber-700 dark:text-amber-400 font-semibold">
+															Cost: Rs. {Number(prod.costPrice).toLocaleString()}
+														</span>
+													</>
+												)}
 												<span>•</span>
 												<span className={fStock > 0 ? "text-emerald-600 font-semibold" : "text-rose-600 font-semibold"}>
 													{fromBranchObj?.shortName || "From"}: {fStock}
