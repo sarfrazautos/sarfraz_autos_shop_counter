@@ -42,7 +42,7 @@ export function AgingReportView() {
 	const [selectedRoute, setSelectedRoute] = useState("All Routes");
 	const [selectedSalesman, setSelectedSalesman] = useState("All Collectors");
 	const [searchQuery, setSearchQuery] = useState("");
-	const [filterMinDays, setFilterMinDays] = useState<"All" | "30+" | "60+" | "90+">("All");
+	const [filterMinDays, setFilterMinDays] = useState<"All" | "7+" | "15+" | "22+" | "28+">("All");
 	const [currentPage, setCurrentPage] = useState(1);
 
 	// TanStack Query for 12-item paginated aging receivables
@@ -78,20 +78,28 @@ export function AgingReportView() {
 		return summary ? summary.totalReceivables : filteredRows.reduce((sum, r) => sum + r.totalBalance, 0);
 	}, [summary, filteredRows]);
 
-	const total0To30 = useMemo(() => {
-		return summary ? summary.total0To30 : filteredRows.reduce((sum, r) => sum + r.bucket0To30, 0);
+	const total0To7 = useMemo(() => {
+		return summary ? summary.total0To7 : filteredRows.reduce((sum, r) => sum + r.bucket0To7, 0);
 	}, [summary, filteredRows]);
 
-	const total31To60 = useMemo(() => {
-		return summary ? summary.total31To60 : filteredRows.reduce((sum, r) => sum + r.bucket31To60, 0);
+	const total8To15 = useMemo(() => {
+		return summary ? summary.total8To15 : filteredRows.reduce((sum, r) => sum + r.bucket8To15, 0);
 	}, [summary, filteredRows]);
 
-	const total61To90 = useMemo(() => {
-		return summary ? summary.total61To90 : filteredRows.reduce((sum, r) => sum + r.bucket61To90, 0);
+	const total16To22 = useMemo(() => {
+		return summary ? summary.total16To22 : filteredRows.reduce((sum, r) => sum + r.bucket16To22, 0);
 	}, [summary, filteredRows]);
 
-	const totalAbove90 = useMemo(() => {
-		return summary ? summary.totalAbove90 : filteredRows.reduce((sum, r) => sum + r.bucketAbove90, 0);
+	const total23To28 = useMemo(() => {
+		return summary ? summary.total23To28 : filteredRows.reduce((sum, r) => sum + r.bucket23To28, 0);
+	}, [summary, filteredRows]);
+
+	const total8To28 = useMemo(() => {
+		return total8To15 + total16To22 + total23To28;
+	}, [total8To15, total16To22, total23To28]);
+
+	const totalAbove28 = useMemo(() => {
+		return summary ? summary.totalAbove28 : filteredRows.reduce((sum, r) => sum + r.bucketAbove28, 0);
 	}, [summary, filteredRows]);
 
 	// WhatsApp Overdue Payment Reminder
@@ -99,17 +107,17 @@ export function AgingReportView() {
 		let rawPhone = (row.phone || "").replace(/[^0-9]/g, "");
 		if (rawPhone.startsWith("0")) rawPhone = "92" + rawPhone.slice(1);
 
-		const overdueTotal = row.bucket31To60 + row.bucket61To90 + row.bucketAbove90;
 		const msg =
 			`*SARFRAZ AUTOS — PAYMENT RECOVERY REMINDER*\n` +
 			`━━━━━━━━━━━━━━━━━━━━━━━━━\n` +
 			`*Dear:* ${row.customerName} (${row.city})\n` +
 			`*Route:* ${row.route} | *Collector:* ${row.salesman}\n\n` +
-			`This is a friendly reminder that you have overdue bills awaiting clearance:\n` +
-			`• *Current (0-30 days):* Rs. ${row.bucket0To30.toLocaleString()}\n` +
-			`• *Due (31-60 days):* Rs. ${row.bucket31To60.toLocaleString()}\n` +
-			(row.bucket61To90 > 0 ? `• *High Overdue (61-90 days):* Rs. ${row.bucket61To90.toLocaleString()}\n` : "") +
-			(row.bucketAbove90 > 0 ? `• *CRITICAL OVERDUE (90+ days):* Rs. ${row.bucketAbove90.toLocaleString()}\n` : "") +
+			`This is a friendly reminder of your aging receivables:\n` +
+			`• *0–7 Days:* Rs. ${row.bucket0To7.toLocaleString()}\n` +
+			(row.bucket8To15 > 0 ? `• *8–15 Days:* Rs. ${row.bucket8To15.toLocaleString()}\n` : "") +
+			(row.bucket16To22 > 0 ? `• *16–22 Days:* Rs. ${row.bucket16To22.toLocaleString()}\n` : "") +
+			(row.bucket23To28 > 0 ? `• *23–28 Days:* Rs. ${row.bucket23To28.toLocaleString()}\n` : "") +
+			(row.bucketAbove28 > 0 ? `• *OVERDUE (28+ Days):* Rs. ${row.bucketAbove28.toLocaleString()}\n` : "") +
 			`━━━━━━━━━━━━━━━━━━━━━━━━━\n` +
 			`*TOTAL RECOVERABLE DUES:* Rs. ${row.totalBalance.toLocaleString()}\n` +
 			`━━━━━━━━━━━━━━━━━━━━━━━━━\n` +
@@ -173,52 +181,52 @@ export function AgingReportView() {
 					<p className="text-[11px] text-muted-foreground">Total money owed by wholesale dealers</p>
 				</div>
 
-				{/* 0 - 30 Days (Current) */}
+				{/* 0 - 7 Days (Current Week) */}
 				<div className="rounded-2xl border bg-card p-4 shadow-xs space-y-1">
 					<span className="text-[11px] font-bold uppercase tracking-wider text-emerald-700 dark:text-emerald-400 block">
-						0 – 30 Days (Current Bills)
+						0 – 7 Days (Current Week)
 					</span>
 					<div className="flex items-baseline justify-between">
 						<span className="text-2xl font-mono font-black text-emerald-600 dark:text-emerald-400">
-							Rs. {total0To30.toLocaleString()}
+							Rs. {total0To7.toLocaleString()}
 						</span>
 						<Badge variant="secondary" className="text-[10px] bg-emerald-50 text-emerald-700">
 							Normal Cycle
 						</Badge>
 					</div>
-					<p className="text-[11px] text-muted-foreground">Active running trade credit within term</p>
+					<p className="text-[11px] text-muted-foreground">Bills issued within last 7 days</p>
 				</div>
 
-				{/* 31 - 60 Days (Due for Follow-up) */}
+				{/* 8 - 28 Days (Follow-up) */}
 				<div className="rounded-2xl border bg-card p-4 shadow-xs space-y-1">
 					<span className="text-[11px] font-bold uppercase tracking-wider text-amber-700 dark:text-amber-400 block">
-						31 – 60 Days (Due for Follow-up)
+						8 – 28 Days (Due for Follow-up)
 					</span>
 					<div className="flex items-baseline justify-between">
 						<span className="text-2xl font-mono font-black text-amber-600 dark:text-amber-400">
-							Rs. {total31To60.toLocaleString()}
+							Rs. {total8To28.toLocaleString()}
 						</span>
 						<Badge variant="secondary" className="text-[10px] bg-amber-50 text-amber-700">
 							Action Needed
 						</Badge>
 					</div>
-					<p className="text-[11px] text-muted-foreground">Follow-up required by assigned salesman</p>
+					<p className="text-[11px] text-muted-foreground">8–15, 16–22 &amp; 23–28 day brackets</p>
 				</div>
 
-				{/* 61+ Days (Overdue & Critical) */}
+				{/* 28+ Days (Overdue & Critical) */}
 				<div className="rounded-2xl border bg-card p-4 shadow-xs space-y-1">
 					<span className="text-[11px] font-bold uppercase tracking-wider text-rose-700 dark:text-rose-400 block">
-						61 – 90+ Days (Critical Overdue)
+						28+ Days (Critical Overdue)
 					</span>
 					<div className="flex items-baseline justify-between">
 						<span className="text-2xl font-mono font-black text-rose-600 dark:text-rose-400">
-							Rs. {(total61To90 + totalAbove90).toLocaleString()}
+							Rs. {totalAbove28.toLocaleString()}
 						</span>
 						<Badge variant="destructive" className="text-[10px]">
 							Credit Hold Risk
 						</Badge>
 					</div>
-					<p className="text-[11px] text-muted-foreground">Overdue debt requiring management recovery</p>
+					<p className="text-[11px] text-muted-foreground">Overdue debt past 28 days</p>
 				</div>
 			</div>
 
@@ -226,7 +234,7 @@ export function AgingReportView() {
 			<div className="rounded-2xl border bg-card p-4 shadow-xs flex flex-wrap items-center justify-between gap-4">
 				{/* Days bracket quick filter on the LEFT */}
 				<div className="flex items-center gap-1 bg-muted/60 p-0.5 rounded-lg border">
-					{(["All", "30+", "60+", "90+"] as const).map((bracket) => (
+					{(["All", "7+", "15+", "22+", "28+"] as const).map((bracket) => (
 						<button
 							key={bracket}
 							type="button"
@@ -272,17 +280,20 @@ export function AgingReportView() {
 								<th className="py-2.5 px-3.5 text-right font-mono font-bold min-w-[110px]">
 									Total Balance
 								</th>
-								<th className="py-2.5 px-3.5 text-right text-emerald-700 dark:text-emerald-400 min-w-[95px]">
-									0–30 Days
+								<th className="py-2.5 px-3.5 text-right text-emerald-700 dark:text-emerald-400 min-w-[90px]">
+									0–7 Days
 								</th>
-								<th className="py-2.5 px-3.5 text-right text-amber-700 dark:text-amber-400 min-w-[95px]">
-									31–60 Days
+								<th className="py-2.5 px-3.5 text-right text-sky-700 dark:text-sky-400 min-w-[90px]">
+									8–15 Days
 								</th>
-								<th className="py-2.5 px-3.5 text-right text-orange-700 dark:text-orange-400 min-w-[95px]">
-									61–90 Days
+								<th className="py-2.5 px-3.5 text-right text-amber-700 dark:text-amber-400 min-w-[90px]">
+									16–22 Days
 								</th>
-								<th className="py-2.5 px-3.5 text-right text-rose-700 dark:text-rose-400 min-w-[95px]">
-									90+ Days
+								<th className="py-2.5 px-3.5 text-right text-orange-700 dark:text-orange-400 min-w-[90px]">
+									23–28 Days
+								</th>
+								<th className="py-2.5 px-3.5 text-right text-rose-700 dark:text-rose-400 min-w-[90px]">
+									28+ Days
 								</th>
 								<th className="py-2.5 px-3.5 text-center min-w-[140px]">Actions</th>
 							</tr>
@@ -290,19 +301,17 @@ export function AgingReportView() {
 						<tbody className="divide-y divide-border">
 							{filteredRows.length === 0 ? (
 								<tr>
-									<td colSpan={9} className="py-12 text-center text-muted-foreground">
+									<td colSpan={10} className="py-12 text-center text-muted-foreground">
 										No customer receivables found matching active filters.
 									</td>
 								</tr>
 							) : (
 								filteredRows.map((row) => {
-									const hasHighOverdue = row.bucket61To90 > 0 || row.bucketAbove90 > 0;
-
 									return (
 										<tr
 											key={row.id}
 											className={`hover:bg-muted/30 transition-colors font-mono ${
-												row.bucketAbove90 > 0 ? "bg-rose-500/5" : ""
+												row.bucketAbove28 > 0 ? "bg-rose-500/5" : ""
 											}`}
 										>
 											{/* Customer Name */}
@@ -337,24 +346,29 @@ export function AgingReportView() {
 												Rs. {row.totalBalance.toLocaleString()}
 											</td>
 
-											{/* 0-30 Days */}
+											{/* 0-7 Days */}
 											<td className="py-3 px-3.5 text-right text-emerald-700 dark:text-emerald-400 font-semibold">
-												{row.bucket0To30 > 0 ? `Rs. ${row.bucket0To30.toLocaleString()}` : "—"}
+												{row.bucket0To7 > 0 ? `Rs. ${row.bucket0To7.toLocaleString()}` : "—"}
 											</td>
 
-											{/* 31-60 Days */}
+											{/* 8-15 Days */}
+											<td className="py-3 px-3.5 text-right text-sky-700 dark:text-sky-400 font-semibold">
+												{row.bucket8To15 > 0 ? `Rs. ${row.bucket8To15.toLocaleString()}` : "—"}
+											</td>
+
+											{/* 16-22 Days */}
 											<td className="py-3 px-3.5 text-right text-amber-700 dark:text-amber-400 font-semibold">
-												{row.bucket31To60 > 0 ? `Rs. ${row.bucket31To60.toLocaleString()}` : "—"}
+												{row.bucket16To22 > 0 ? `Rs. ${row.bucket16To22.toLocaleString()}` : "—"}
 											</td>
 
-											{/* 61-90 Days */}
+											{/* 23-28 Days */}
 											<td className="py-3 px-3.5 text-right text-orange-700 dark:text-orange-400 font-bold">
-												{row.bucket61To90 > 0 ? `Rs. ${row.bucket61To90.toLocaleString()}` : "—"}
+												{row.bucket23To28 > 0 ? `Rs. ${row.bucket23To28.toLocaleString()}` : "—"}
 											</td>
 
-											{/* 90+ Days */}
+											{/* 28+ Days */}
 											<td className="py-3 px-3.5 text-right text-rose-600 dark:text-rose-400 font-black">
-												{row.bucketAbove90 > 0 ? `Rs. ${row.bucketAbove90.toLocaleString()}` : "—"}
+												{row.bucketAbove28 > 0 ? `Rs. ${row.bucketAbove28.toLocaleString()}` : "—"}
 											</td>
 
 											{/* Actions */}
@@ -394,11 +408,12 @@ export function AgingReportView() {
 					<span className="text-muted-foreground font-sans">
 						Total Active Accounts: <strong>{filteredRows.length}</strong>
 					</span>
-					<div className="flex items-center gap-5 font-mono">
-						<span>0-30d: <strong className="text-emerald-600">Rs. {total0To30.toLocaleString()}</strong></span>
-						<span>31-60d: <strong className="text-amber-600">Rs. {total31To60.toLocaleString()}</strong></span>
-						<span>61-90d: <strong className="text-orange-600">Rs. {total61To90.toLocaleString()}</strong></span>
-						<span>90d+: <strong className="text-rose-600">Rs. {totalAbove90.toLocaleString()}</strong></span>
+					<div className="flex flex-wrap items-center gap-4 font-mono">
+						<span>0-7d: <strong className="text-emerald-600">Rs. {total0To7.toLocaleString()}</strong></span>
+						<span>8-15d: <strong className="text-sky-600">Rs. {total8To15.toLocaleString()}</strong></span>
+						<span>16-22d: <strong className="text-amber-600">Rs. {total16To22.toLocaleString()}</strong></span>
+						<span>23-28d: <strong className="text-orange-600">Rs. {total23To28.toLocaleString()}</strong></span>
+						<span>28d+: <strong className="text-rose-600">Rs. {totalAbove28.toLocaleString()}</strong></span>
 						<span>Grand Total: <strong className="text-foreground text-sm font-black">Rs. {totalReceivables.toLocaleString()}</strong></span>
 					</div>
 				</div>

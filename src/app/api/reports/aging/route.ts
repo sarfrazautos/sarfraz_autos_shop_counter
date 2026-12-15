@@ -91,10 +91,11 @@ export async function GET(req: NextRequest) {
     const calculatedRows = allMatching.map((c) => {
       const balance = Number(c.currentBalance);
 
-      let bucket0To30 = 0;
-      let bucket31To60 = 0;
-      let bucket61To90 = 0;
-      let bucketAbove90 = 0;
+      let bucket0To7 = 0;
+      let bucket8To15 = 0;
+      let bucket16To22 = 0;
+      let bucket23To28 = 0;
+      let bucketAbove28 = 0;
       let unpaidInvoicesCount = 0;
 
       if (balance > 0) {
@@ -141,14 +142,16 @@ export async function GET(req: NextRequest) {
           if (slice.amount <= 0) continue;
           unpaidInvoicesCount += 1;
           const daysOld = Math.max(0, Math.floor((nowMs - slice.date.getTime()) / msPerDay));
-          if (daysOld <= 30) {
-            bucket0To30 = round2(bucket0To30 + slice.amount);
-          } else if (daysOld <= 60) {
-            bucket31To60 = round2(bucket31To60 + slice.amount);
-          } else if (daysOld <= 90) {
-            bucket61To90 = round2(bucket61To90 + slice.amount);
+          if (daysOld <= 7) {
+            bucket0To7 = round2(bucket0To7 + slice.amount);
+          } else if (daysOld <= 15) {
+            bucket8To15 = round2(bucket8To15 + slice.amount);
+          } else if (daysOld <= 22) {
+            bucket16To22 = round2(bucket16To22 + slice.amount);
+          } else if (daysOld <= 28) {
+            bucket23To28 = round2(bucket23To28 + slice.amount);
           } else {
-            bucketAbove90 = round2(bucketAbove90 + slice.amount);
+            bucketAbove28 = round2(bucketAbove28 + slice.amount);
           }
         }
       }
@@ -169,10 +172,11 @@ export async function GET(req: NextRequest) {
         route: c.route,
         salesman: c.salesman,
         totalBalance: balance,
-        bucket0To30,
-        bucket31To60,
-        bucket61To90,
-        bucketAbove90,
+        bucket0To7,
+        bucket8To15,
+        bucket16To22,
+        bucket23To28,
+        bucketAbove28,
         lastPaymentDate: lastPayDateStr,
         unpaidInvoicesCount,
       };
@@ -180,14 +184,17 @@ export async function GET(req: NextRequest) {
 
     // Filter by minDays if specified
     const filteredRows = calculatedRows.filter((row) => {
-      if (minDays === '30+') {
-        return row.bucket31To60 > 0 || row.bucket61To90 > 0 || row.bucketAbove90 > 0;
+      if (minDays === '7+') {
+        return row.bucket8To15 > 0 || row.bucket16To22 > 0 || row.bucket23To28 > 0 || row.bucketAbove28 > 0;
       }
-      if (minDays === '60+') {
-        return row.bucket61To90 > 0 || row.bucketAbove90 > 0;
+      if (minDays === '15+') {
+        return row.bucket16To22 > 0 || row.bucket23To28 > 0 || row.bucketAbove28 > 0;
       }
-      if (minDays === '90+') {
-        return row.bucketAbove90 > 0;
+      if (minDays === '22+') {
+        return row.bucket23To28 > 0 || row.bucketAbove28 > 0;
+      }
+      if (minDays === '28+') {
+        return row.bucketAbove28 > 0;
       }
       return true;
     });
@@ -195,12 +202,13 @@ export async function GET(req: NextRequest) {
     // Aggregate summary metrics
     const totals = {
       totalReceivables: filteredRows.reduce((sum, r) => sum + r.totalBalance, 0),
-      total0To30: filteredRows.reduce((sum, r) => sum + r.bucket0To30, 0),
-      total31To60: filteredRows.reduce((sum, r) => sum + r.bucket31To60, 0),
-      total61To90: filteredRows.reduce((sum, r) => sum + r.bucket61To90, 0),
-      totalAbove90: filteredRows.reduce((sum, r) => sum + r.bucketAbove90, 0),
+      total0To7: filteredRows.reduce((sum, r) => sum + r.bucket0To7, 0),
+      total8To15: filteredRows.reduce((sum, r) => sum + r.bucket8To15, 0),
+      total16To22: filteredRows.reduce((sum, r) => sum + r.bucket16To22, 0),
+      total23To28: filteredRows.reduce((sum, r) => sum + r.bucket23To28, 0),
+      totalAbove28: filteredRows.reduce((sum, r) => sum + r.bucketAbove28, 0),
       totalOverdue: filteredRows.reduce(
-        (sum, r) => sum + r.bucket31To60 + r.bucket61To90 + r.bucketAbove90,
+        (sum, r) => sum + r.bucket8To15 + r.bucket16To22 + r.bucket23To28 + r.bucketAbove28,
         0
       ),
     };

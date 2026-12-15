@@ -44,3 +44,7 @@ next-env.d.ts
 .neon
 HANDOFF.md
 /meeting.mp4
+brag-output/
+brag-output*/
+skills-lock.json
+*.mp4

@@ -6,10 +6,11 @@ export interface CustomerAgingRow {
 	route: string;
 	salesman: string;
 	totalBalance: number;
-	bucket0To30: number; // 0 - 30 days
-	bucket31To60: number; // 31 - 60 days
-	bucket61To90: number; // 61 - 90 days
-	bucketAbove90: number; // 90+ days (Overdue)
+	bucket0To7: number; // 0 - 7 days
+	bucket8To15: number; // 8 - 15 days
+	bucket16To22: number; // 16 - 22 days
+	bucket23To28: number; // 23 - 28 days
+	bucketAbove28: number; // 28+ days
 	lastPaymentDate: string;
 	unpaidInvoicesCount: number;
 }

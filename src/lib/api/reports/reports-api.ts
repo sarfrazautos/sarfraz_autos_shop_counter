@@ -2,10 +2,11 @@ import type { CustomerAgingRow } from '@/components/Reports/types';
 
 export interface AgingSummary {
   totalReceivables: number;
-  total0To30: number;
-  total31To60: number;
-  total61To90: number;
-  totalAbove90: number;
+  total0To7: number;
+  total8To15: number;
+  total16To22: number;
+  total23To28: number;
+  totalAbove28: number;
   totalOverdue: number;
 }
 
@@ -29,7 +30,7 @@ export interface FetchAgingReportParams {
   search?: string;
   route?: string;
   salesman?: string;
-  minDays?: 'All' | '30+' | '60+' | '90+';
+  minDays?: 'All' | '7+' | '15+' | '22+' | '28+';
 }
 
 export async function fetchAgingReport(params: FetchAgingReportParams = {}): Promise<AgingReportResponse> {
