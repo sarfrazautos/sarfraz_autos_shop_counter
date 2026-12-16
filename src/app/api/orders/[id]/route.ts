@@ -88,7 +88,8 @@ export async function GET(
     const o = order;
 
     // Fetch active trade schemes to reconstruct any free bonus units delivered
-    const [activeSchemes, ledgerTx, custRec] = await Promise.all([
+    const prodIds = Array.from(new Set(o.items.map((i) => i.productId)));
+    const [activeSchemes, ledgerTx, custRec, orderProducts] = await Promise.all([
       db.query.tradeSchemes.findMany({
         where: eq(tradeSchemes.status, 'Active'),
       }),
@@ -100,8 +101,15 @@ export async function GET(
             where: eq(customers.id, o.customerId),
           })
         : Promise.resolve(null),
+      prodIds.length > 0
+        ? db.query.products.findMany({
+            where: inArray(products.id, prodIds),
+            columns: { id: true, wholesalePrice: true, retailPrice: true },
+          })
+        : Promise.resolve([]),
     ]);
     const schemeByProdId = new Map(activeSchemes.map((s) => [s.productId, s]));
+    const prodRateById = new Map(orderProducts.map((p) => [p.id, p]));
     const openingBalance = ledgerTx
       ? Math.max(0, Number(ledgerTx.runningBalance || 0) - Number(ledgerTx.debitAmount || 0))
       : custRec
@@ -122,6 +130,12 @@ export async function GET(
         }
       }
 
+      const sch = schemeByProdId.get(i.productId);
+      const catProd = prodRateById.get(i.productId);
+      const standardRate = catProd
+        ? Number(o.orderType === 'Retail' ? catProd.retailPrice || catProd.wholesalePrice : catProd.wholesalePrice || catProd.retailPrice)
+        : Number(i.unitRate);
+
       return {
         id: i.id,
         productId: i.productId,
@@ -129,10 +143,24 @@ export async function GET(
         subLabel: `${i.sku} | ${i.bikeModel}`,
         quantity: i.quantity,
         rate: Number(i.unitRate),
+        standardRate,
+        pricingTier: i.pricingTier,
         total: Number(i.lineTotal),
         freeQuantity: freeQuantity > 0 ? freeQuantity : undefined,
         isSchemeApplied: Boolean(i.isSchemeApplied),
         isFixedRate: Boolean((i as { isFixedRate?: boolean }).isFixedRate),
+        tradeScheme: sch
+          ? {
+              id: sch.id,
+              title: sch.title,
+              schemeType: sch.schemeType,
+              buyQuantity: sch.buyQuantity,
+              freeQuantity: sch.freeQuantity,
+              netSchemeRate: sch.netSchemeRate ? Number(sch.netSchemeRate) : null,
+              applicableTier: sch.applicableTier,
+              status: sch.status,
+            }
+          : null,
       };
     });
 

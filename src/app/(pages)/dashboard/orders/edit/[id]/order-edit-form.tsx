@@ -30,9 +30,11 @@ import {
 	Search,
 	Plus,
 	Lock,
+	Zap,
 } from "lucide-react";
 import type { OrderStatus, OrderType } from "@/components/Orders/types";
 import { CustomerSearchSelect } from "@/components/Counter/customer-search-select";
+import { calculateNetRate } from "@/components/Counter/counter-view";
 import { fetchBankAccounts, type BankAccountItem } from "@/lib/api/bank-accounts/bank-accounts-api";
 import { fetchProducts } from "@/lib/api/products/products-api";
 import type { ProductItem } from "@/components/Products/types";
@@ -45,7 +47,11 @@ interface EditableOrderItem {
 	quantity: number;
 	freeQuantity: number;
 	isSchemeApplied?: boolean;
+	isNetScheme?: boolean;
 	isFixedRate?: boolean;
+	pricingTier?: string;
+	standardRate?: number;
+	tradeScheme?: ProductItem["tradeScheme"] | null;
 	rate: number;
 	total: number;
 }
@@ -139,18 +145,27 @@ export function OrderEditForm({ orderId }: { orderId: string }) {
 
 			if (Array.isArray(order.items) && order.items.length > 0) {
 				setItems(
-					order.items.map((it: any) => ({
-						id: it.id,
-						productId: it.productId || "",
-						name: it.name || "Item",
-						subLabel: it.subLabel || "",
-						quantity: Number(it.quantity) || 1,
-						freeQuantity: Number(it.freeQuantity) || 0,
-						isSchemeApplied: Boolean(it.isSchemeApplied || (Number(it.freeQuantity) || 0) > 0),
-						isFixedRate: Boolean(it.isFixedRate),
-						rate: Number(it.rate) || 0,
-						total: Number(it.total) || Number(it.quantity) * Number(it.rate),
-					}))
+					order.items.map((it: any) => {
+						const rateVal = Number(it.rate) || 0;
+						const stdRate = Number(it.standardRate || rateVal);
+						const isNet = it.pricingTier === "Net Scheme";
+						return {
+							id: it.id,
+							productId: it.productId || "",
+							name: it.name || "Item",
+							subLabel: it.subLabel || "",
+							quantity: Number(it.quantity) || 1,
+							freeQuantity: Number(it.freeQuantity) || 0,
+							isSchemeApplied: Boolean(it.isSchemeApplied || (Number(it.freeQuantity) || 0) > 0),
+							isNetScheme: isNet,
+							isFixedRate: Boolean(it.isFixedRate),
+							pricingTier: it.pricingTier,
+							standardRate: isNet ? stdRate : rateVal,
+							tradeScheme: it.tradeScheme || null,
+							rate: rateVal,
+							total: Number(it.total) || Number(it.quantity) * rateVal,
+						};
+					})
 				);
 			}
 		}
@@ -251,6 +266,28 @@ export function OrderEditForm({ orderId }: { orderId: string }) {
 		);
 	};
 
+	const toggleNetScheme = (index: number) => {
+		setItems((prev) =>
+			prev.map((it, i) => {
+				if (i !== index || !it.tradeScheme) return it;
+				const nextActive = !it.isNetScheme;
+				const stdRate = Number(it.standardRate || it.rate || 0);
+				const netRate = calculateNetRate(stdRate, it.tradeScheme);
+				const nextRate = nextActive ? netRate : stdRate;
+				return {
+					...it,
+					isNetScheme: nextActive,
+					isSchemeApplied: nextActive ? true : it.freeQuantity > 0,
+					pricingTier: nextActive ? "Net Scheme" : orderType,
+					freeQuantity: nextActive ? 0 : it.freeQuantity,
+					standardRate: stdRate,
+					rate: nextRate,
+					total: Number((it.quantity * nextRate).toFixed(2)),
+				};
+			})
+		);
+	};
+
 	const handleAddProduct = (prod: ProductItem) => {
 		const rate =
 			orderType === "Retail"
@@ -277,7 +314,11 @@ export function OrderEditForm({ orderId }: { orderId: string }) {
 					quantity: 1,
 					freeQuantity: 0,
 					isSchemeApplied: false,
+					isNetScheme: false,
 					isFixedRate: Boolean(prod.isFixedRate),
+					pricingTier: orderType,
+					standardRate: rate,
+					tradeScheme: prod.tradeScheme || null,
 					rate,
 					total: rate,
 				},
@@ -325,8 +366,9 @@ export function OrderEditForm({ orderId }: { orderId: string }) {
 					name: it.name,
 					quantity: it.quantity,
 					freeQuantity: it.freeQuantity || 0,
-					isSchemeApplied: Boolean(it.isSchemeApplied || (it.freeQuantity || 0) > 0),
+					isSchemeApplied: Boolean(it.isSchemeApplied || (it.freeQuantity || 0) > 0 || it.isNetScheme),
 					isFixedRate: Boolean(it.isFixedRate),
+					pricingTier: it.isNetScheme ? "Net Scheme" : orderType,
 					unitRate: it.rate,
 					rate: it.rate,
 					lineTotal: it.quantity * it.rate,
@@ -674,23 +716,44 @@ export function OrderEditForm({ orderId }: { orderId: string }) {
 													{it.subLabel}
 												</div>
 											)}
-											<button
-												type="button"
-												onClick={() => toggleFixedRate(idx)}
-												className={`mt-1 text-[9.5px] font-bold px-2 py-0.5 rounded-full border transition-colors cursor-pointer inline-flex items-center gap-1 ${
-													it.isFixedRate
-														? "bg-amber-600 text-white border-amber-700 shadow-2xs"
-														: "bg-muted/40 hover:bg-muted text-muted-foreground border-border hover:border-amber-400"
-												}`}
-												title={
-													it.isFixedRate
-														? "Fixed Rate ON — Overall bill % discount will NOT apply to this item. Click to allow discount."
-														: "Click to mark Fixed Rate (exempt from overall bill % discount)"
-												}
-											>
-												<Lock className="size-2.5" />
-												<span>{it.isFixedRate ? "Fixed (No Disc)" : "Fixed"}</span>
-											</button>
+											<div className="mt-1 flex items-center gap-1.5 flex-wrap">
+												{it.tradeScheme && (
+													<button
+														type="button"
+														onClick={() => toggleNetScheme(idx)}
+														className={`text-[9.5px] font-bold px-2 py-0.5 rounded-full border transition-colors cursor-pointer inline-flex items-center gap-1 ${
+															it.isNetScheme
+																? "bg-amber-500 text-white border-amber-600 shadow-2xs"
+																: "bg-muted/40 hover:bg-muted text-muted-foreground border-border hover:border-amber-400"
+														}`}
+														title={
+															it.isNetScheme
+																? "Net Scheme Active (Cash Discount, 0 Free). Click to revert to Normal Rate."
+																: "Switch to Net Scheme (Cash Discount, 0 Free)"
+														}
+													>
+														<Zap className="size-2.5" />
+														<span>{it.isNetScheme ? "Net Active" : "Net Scheme"}</span>
+													</button>
+												)}
+												<button
+													type="button"
+													onClick={() => toggleFixedRate(idx)}
+													className={`text-[9.5px] font-bold px-2 py-0.5 rounded-full border transition-colors cursor-pointer inline-flex items-center gap-1 ${
+														it.isFixedRate
+															? "bg-amber-600 text-white border-amber-700 shadow-2xs"
+															: "bg-muted/40 hover:bg-muted text-muted-foreground border-border hover:border-amber-400"
+													}`}
+													title={
+														it.isFixedRate
+															? "Fixed Rate ON — Overall bill % discount will NOT apply to this item. Click to allow discount."
+															: "Click to mark Fixed Rate (exempt from overall bill % discount)"
+													}
+												>
+													<Lock className="size-2.5" />
+													<span>{it.isFixedRate ? "Fixed (No Disc)" : "Fixed"}</span>
+												</button>
+											</div>
 										</td>
 										<td className="py-2.5 px-3 text-center">
 											<Input

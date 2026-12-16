@@ -129,6 +129,7 @@ export async function GET(req: NextRequest) {
           }
         }
 
+        const sch = schemeByProdId.get(i.productId);
         return {
           id: i.id,
           productId: i.productId,
@@ -136,10 +137,23 @@ export async function GET(req: NextRequest) {
           subLabel: `${i.sku} | ${i.bikeModel}`,
           quantity: i.quantity,
           rate: Number(i.unitRate),
+          pricingTier: i.pricingTier,
           total: Number(i.lineTotal),
           freeQuantity: freeQuantity > 0 ? freeQuantity : undefined,
           isSchemeApplied: Boolean(i.isSchemeApplied),
           isFixedRate: Boolean((i as { isFixedRate?: boolean }).isFixedRate),
+          tradeScheme: sch
+            ? {
+                id: sch.id,
+                title: sch.title,
+                schemeType: sch.schemeType,
+                buyQuantity: sch.buyQuantity,
+                freeQuantity: sch.freeQuantity,
+                netSchemeRate: sch.netSchemeRate ? Number(sch.netSchemeRate) : null,
+                applicableTier: sch.applicableTier,
+                status: sch.status,
+              }
+            : null,
         };
       });
 

@@ -17,6 +17,7 @@ import {
 	RefreshCw,
 	ShieldAlert,
 	Zap,
+	Lock,
 } from "lucide-react";
 import { format } from "date-fns";
 import { toast } from "sonner";
@@ -40,6 +41,7 @@ interface ReturnCartItem {
 	quantity: number;
 	tradeScheme?: ProductItem["tradeScheme"];
 	isNetScheme: boolean;
+	isFixedRate: boolean;
 }
 
 interface SaleReturnRecord {
@@ -169,6 +171,7 @@ export function SaleReturnsView() {
 								rate?: number;
 								unitRate?: number;
 								quantity?: number;
+								isFixedRate?: boolean;
 							}) => {
 								const catalogProd = productById.get(it.productId);
 								const itemRate = Number(it.rate ?? it.unitRate ?? 0);
@@ -186,6 +189,7 @@ export function SaleReturnsView() {
 									quantity: Number(it.quantity ?? 1),
 									tradeScheme: scheme,
 									isNetScheme: isNet,
+									isFixedRate: Boolean(it.isFixedRate ?? catalogProd?.isFixedRate),
 								};
 							}
 						)
@@ -291,6 +295,7 @@ export function SaleReturnsView() {
 					quantity: 1,
 					tradeScheme: p.tradeScheme || null,
 					isNetScheme: false,
+					isFixedRate: Boolean(p.isFixedRate),
 				},
 			];
 		});
@@ -300,6 +305,14 @@ export function SaleReturnsView() {
 	const eligibleSchemeCount = cart.filter((c) => Boolean(c.tradeScheme)).length;
 	const allNetSchemeActive =
 		eligibleSchemeCount > 0 && cart.filter((c) => Boolean(c.tradeScheme)).every((c) => c.isNetScheme);
+
+	const toggleItemFixedRate = (prodId: string) => {
+		setCart((prev) =>
+			prev.map((item) =>
+				item.productId === prodId ? { ...item, isFixedRate: !item.isFixedRate } : item
+			)
+		);
+	};
 
 	const toggleItemNetScheme = (prodId: string) => {
 		setCart((prev) =>
@@ -343,14 +356,21 @@ export function SaleReturnsView() {
 	const grossReturnAmount = Number(
 		cart.reduce((s, c) => s + c.unitRate * c.quantity, 0).toFixed(2)
 	);
+	const discountableReturnAmount = Number(
+		cart.reduce((s, c) => (c.isFixedRate ? s : s + c.unitRate * c.quantity), 0).toFixed(2)
+	);
+	const fixedReturnAmount = Number((grossReturnAmount - discountableReturnAmount).toFixed(2));
 	const parsedDiscountVal = parseFloat(discountInput) || 0;
 	const discountAmount = useMemo(() => {
 		if (parsedDiscountVal <= 0 || grossReturnAmount <= 0) return 0;
 		if (discountType === "percent") {
-			return Math.min(grossReturnAmount, Number(((grossReturnAmount * parsedDiscountVal) / 100).toFixed(2)));
+			return Math.min(
+				discountableReturnAmount,
+				Number(((discountableReturnAmount * parsedDiscountVal) / 100).toFixed(2))
+			);
 		}
 		return Math.min(grossReturnAmount, Number(parsedDiscountVal.toFixed(2)));
-	}, [parsedDiscountVal, discountType, grossReturnAmount]);
+	}, [parsedDiscountVal, discountType, grossReturnAmount, discountableReturnAmount]);
 	const totalReturnAmount = Math.max(0, Number((grossReturnAmount - discountAmount).toFixed(2)));
 
 	const handleSubmitReturn = async (e: React.FormEvent) => {
@@ -676,27 +696,46 @@ export function SaleReturnsView() {
 											<div className="text-[10px] text-muted-foreground">
 												{item.sku} • {item.bikeModel}
 											</div>
-											{item.tradeScheme && (
-												<div className="mt-1 flex items-center gap-1.5">
-													<button
-														type="button"
-														onClick={() => toggleItemNetScheme(item.productId)}
-														className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-bold border transition-all cursor-pointer ${
-															item.isNetScheme
-																? "bg-amber-500 text-white border-amber-600 shadow-2xs"
-																: "bg-muted/70 text-foreground border-border hover:bg-amber-500/10 hover:border-amber-400"
-														}`}
-													>
-														<Zap className="size-2.5" />
-														{item.isNetScheme ? "Net Scheme Active" : "Apply Net Scheme"}
-													</button>
-													{item.isNetScheme && (
-														<span className="text-[10px] text-muted-foreground line-through font-mono">
-															Rs. {item.standardRate.toLocaleString()}
-														</span>
-													)}
-												</div>
-											)}
+											<div className="mt-1 flex items-center gap-1.5 flex-wrap">
+												{item.tradeScheme && (
+													<>
+														<button
+															type="button"
+															onClick={() => toggleItemNetScheme(item.productId)}
+															className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-bold border transition-all cursor-pointer ${
+																item.isNetScheme
+																	? "bg-amber-500 text-white border-amber-600 shadow-2xs"
+																	: "bg-muted/70 text-foreground border-border hover:bg-amber-500/10 hover:border-amber-400"
+															}`}
+														>
+															<Zap className="size-2.5" />
+															{item.isNetScheme ? "Net Scheme Active" : "Apply Net Scheme"}
+														</button>
+														{item.isNetScheme && (
+															<span className="text-[10px] text-muted-foreground line-through font-mono">
+																Rs. {item.standardRate.toLocaleString()}
+															</span>
+														)}
+													</>
+												)}
+												<button
+													type="button"
+													onClick={() => toggleItemFixedRate(item.productId)}
+													className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[9.5px] font-bold border transition-all cursor-pointer ${
+														item.isFixedRate
+															? "bg-amber-600 text-white border-amber-700 shadow-2xs"
+															: "bg-muted/40 hover:bg-muted text-muted-foreground border-border hover:border-amber-400"
+													}`}
+													title={
+														item.isFixedRate
+															? "Fixed Rate ON — % return discount will NOT apply to this item."
+															: "Click to mark Fixed Rate (exempt from % return discount)"
+													}
+												>
+													<Lock className="size-2.5" />
+													<span>{item.isFixedRate ? "Fixed (No Disc)" : "Fixed"}</span>
+												</button>
+											</div>
 										</td>
 										<td className="py-2.5 px-3 text-right">
 											<Input
@@ -944,6 +983,17 @@ export function SaleReturnsView() {
 									{discountType === "percent" ? "%" : "PKR"}
 								</span>
 							</div>
+							{fixedReturnAmount > 0 && (
+								<div className="flex items-center justify-between text-[10px] bg-amber-500/10 border border-amber-500/30 rounded px-2 py-1 text-amber-800 dark:text-amber-300 font-semibold">
+									<span className="flex items-center gap-1">
+										<Lock className="size-2.5" />
+										Fixed (No % Disc): Rs. {fixedReturnAmount.toLocaleString()}
+									</span>
+									<span className="font-mono">
+										% on Rs. {discountableReturnAmount.toLocaleString()}
+									</span>
+								</div>
+							)}
 						</div>
 						<div className="p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/20 space-y-1">
 							<div className="flex items-center justify-between text-xs text-muted-foreground">
