@@ -41,6 +41,7 @@ const patchOrderSchema = z.object({
         pricingTier: z.string().trim().max(50).optional(),
         unitRate: z.coerce.number().finite().min(0).max(10_000_000).optional(),
         isSchemeApplied: z.boolean().optional(),
+        isFixedRate: z.boolean().optional(),
         quantity: z.coerce.number().int().min(1).max(100_000),
         freeQuantity: z.coerce.number().int().min(0).max(100_000).optional(),
       })
@@ -131,6 +132,7 @@ export async function GET(
         total: Number(i.lineTotal),
         freeQuantity: freeQuantity > 0 ? freeQuantity : undefined,
         isSchemeApplied: Boolean(i.isSchemeApplied),
+        isFixedRate: Boolean((i as { isFixedRate?: boolean }).isFixedRate),
       };
     });
 
@@ -327,6 +329,7 @@ export async function PATCH(
             schemeRate: schemeRateStr,
             quantity: it.quantity,
             freeQuantity: freeQty,
+            isFixedRate: Boolean(it.isFixedRate),
             lineTotal: lineTotal.toFixed(2),
           };
         });

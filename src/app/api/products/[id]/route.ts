@@ -116,6 +116,7 @@ export async function GET(
         unit: prod.unit,
         imageUrl: prod.imageUrl || '/logo.png',
         status: prod.status,
+        isFixedRate: Boolean(prod.isFixedRate),
         branches: branchesList,
         historySummary: {
           totalSoldQty,
@@ -195,6 +196,7 @@ export async function PUT(
       lowStockThreshold,
       status,
       imageUrl,
+      isFixedRate,
       saddarStock,
       gulshanStock,
       dhaStock,
@@ -233,6 +235,7 @@ export async function PUT(
         lowStockThreshold: lowStockThreshold !== undefined ? Number(lowStockThreshold) : existing.lowStockThreshold,
         status: status !== undefined ? status : existing.status,
         imageUrl: imageUrl !== undefined ? imageUrl : existing.imageUrl,
+        isFixedRate: isFixedRate !== undefined ? Boolean(isFixedRate) : existing.isFixedRate,
         updatedAt: new Date(),
       })
       .where(eq(products.id, id));

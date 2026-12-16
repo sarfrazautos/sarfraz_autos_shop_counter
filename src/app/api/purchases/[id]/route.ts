@@ -38,6 +38,7 @@ const patchPurchaseSchema = z.object({
 				quantity: z.coerce.number().int().min(1).max(1_000_000),
 				freeQuantity: z.coerce.number().int().min(0).max(1_000_000).default(0),
 				isNetScheme: z.boolean().default(false),
+				isFixedRate: z.boolean().default(false),
 				schemeNote: z.string().trim().max(255).nullable().optional(),
 			})
 		)
@@ -100,6 +101,7 @@ export async function GET(
 				quantity: it.quantity,
 				freeQuantity: it.freeQuantity,
 				isNetScheme: it.isNetScheme,
+				isFixedRate: Boolean((it as { isFixedRate?: boolean }).isFixedRate),
 				schemeNote: it.schemeNote,
 				lineTotal: parseFloat(it.lineTotal || "0"),
 			})),
@@ -284,6 +286,7 @@ export async function PATCH(
 		}
 
 		let subtotal = 0;
+		let discountableSubtotal = 0;
 		const newStockAgg = new Map<string, { totalQty: number; latestRate: string }>();
 		const newItemRows = items.map((it, idx) => {
 			const prod = prodMap.get(it.productId)!;
@@ -292,6 +295,10 @@ export async function PATCH(
 			const freeQty = Math.round(it.freeQuantity || 0);
 			const lineTotal = Number((rate * qty).toFixed(2));
 			subtotal = Number((subtotal + lineTotal).toFixed(2));
+			const itemFixed = Boolean(it.isFixedRate);
+			if (!itemFixed) {
+				discountableSubtotal = Number((discountableSubtotal + lineTotal).toFixed(2));
+			}
 
 			const prevAgg = newStockAgg.get(prod.id);
 			newStockAgg.set(prod.id, {
@@ -309,6 +316,7 @@ export async function PATCH(
 				quantity: qty,
 				freeQuantity: freeQty,
 				isNetScheme: Boolean(it.isNetScheme),
+				isFixedRate: itemFixed,
 				schemeNote: it.schemeNote?.trim() || null,
 				lineTotal: lineTotal.toFixed(2),
 			};
@@ -318,7 +326,7 @@ export async function PATCH(
 			discountAmount !== undefined
 				? Math.min(subtotal, Math.max(0, Number(discountAmount.toFixed(2))))
 				: discountMode === "percent"
-				? Math.min(subtotal, Number(((subtotal * Math.max(0, discountInput)) / 100).toFixed(2)))
+				? Math.min(discountableSubtotal, Number(((discountableSubtotal * Math.max(0, discountInput)) / 100).toFixed(2)))
 				: Math.min(subtotal, Math.max(0, Number(discountInput.toFixed(2))));
 
 		const netTotal = Math.max(0, Number((subtotal - computedDiscount).toFixed(2)));

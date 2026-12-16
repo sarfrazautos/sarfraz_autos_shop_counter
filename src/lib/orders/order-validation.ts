@@ -8,6 +8,7 @@ export const orderItemInputSchema = z.object({
 	unitRate: z.coerce.number().finite().min(0).max(10_000_000).optional(),
 	isSchemeApplied: z.boolean().optional(),
 	isSchemeActive: z.boolean().optional(),
+	isFixedRate: z.boolean().optional().default(false),
 	quantity: z.coerce.number().int("Quantity must be a whole number").min(1, "Quantity must be at least 1").max(100_000),
 	freeQuantity: z.coerce.number().int().min(0).max(100_000).default(0),
 });

@@ -152,6 +152,7 @@ export async function GET(req: NextRequest) {
           imageUrl: p.imageUrl || '/logo.png',
           status: p.status,
           isPinned: Boolean(p.isPinned),
+          isFixedRate: Boolean(p.isFixedRate),
           updatedAt: p.updatedAt ? new Date(p.updatedAt).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }) : 'Recent',
           branches: branchStockList,
           tradeScheme: activeScheme,
@@ -174,6 +175,7 @@ export async function GET(req: NextRequest) {
         imageUrl: p.imageUrl || '/logo.png',
         status: p.status,
         isPinned: Boolean(p.isPinned),
+        isFixedRate: Boolean(p.isFixedRate),
         updatedAt: p.updatedAt ? new Date(p.updatedAt).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }) : 'Recent',
         branches: branchStockList,
         tradeScheme: activeScheme,
@@ -222,6 +224,7 @@ export async function POST(req: NextRequest) {
       unit = 'Pcs',
       imageUrl = '/logo.png',
       status = 'In Stock',
+      isFixedRate = false,
       saddarStock,
       gulshanStock,
       dhaStock,
@@ -246,6 +249,7 @@ export async function POST(req: NextRequest) {
       unit,
       imageUrl,
       status: Number(totalStock) === 0 ? 'Out of Stock' : Number(totalStock) <= Number(lowStockThreshold) ? 'Low Stock' : status,
+      isFixedRate: Boolean(isFixedRate),
     });
 
     // 2. Insert branch stocks

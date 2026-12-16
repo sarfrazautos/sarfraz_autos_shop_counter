@@ -119,6 +119,7 @@ export async function GET(req: NextRequest) {
         quantity: it.quantity,
         freeQuantity: it.freeQuantity,
         isNetScheme: it.isNetScheme,
+        isFixedRate: Boolean((it as { isFixedRate?: boolean }).isFixedRate),
         schemeNote: it.schemeNote,
         lineTotal: parseFloat(it.lineTotal || '0'),
       })),
@@ -223,6 +224,7 @@ export async function POST(req: NextRequest) {
     }
 
     let subtotal = 0;
+    let discountableSubtotal = 0;
     const cleanItems: Array<{
       id: string;
       purchaseId: string;
@@ -234,6 +236,7 @@ export async function POST(req: NextRequest) {
       quantity: number;
       freeQuantity: number;
       isNetScheme: boolean;
+      isFixedRate: boolean;
       schemeNote: string | null;
       lineTotal: string;
       totalReceivedQty: number;
@@ -265,11 +268,16 @@ export async function POST(req: NextRequest) {
 
       const lineTotal = Number((it.purchaseRate * it.quantity).toFixed(2));
       subtotal = Number((subtotal + lineTotal).toFixed(2));
+      const itemFixed = Boolean(it.isFixedRate);
+      if (!itemFixed) {
+        discountableSubtotal = Number((discountableSubtotal + lineTotal).toFixed(2));
+      }
 
       const schemeParts: string[] = [];
       if (it.discountPercent > 0) schemeParts.push(`${it.discountPercent}% Disc`);
       if (it.freeQuantity > 0) schemeParts.push(`+${it.freeQuantity} Free`);
       if (it.isNetScheme) schemeParts.push('Net Scheme');
+      if (itemFixed) schemeParts.push('Fixed');
 
       cleanItems.push({
         id: `${purchaseId}-ITM-${index + 1}`,
@@ -282,6 +290,7 @@ export async function POST(req: NextRequest) {
         quantity: it.quantity,
         freeQuantity: it.freeQuantity,
         isNetScheme: it.isNetScheme,
+        isFixedRate: itemFixed,
         schemeNote: it.schemeNote || (schemeParts.length > 0 ? schemeParts.join(' • ') : null),
         lineTotal: lineTotal.toFixed(2),
         totalReceivedQty: it.quantity + it.freeQuantity,
@@ -297,7 +306,7 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({ error: 'Percentage discount cannot exceed 100%.' }, { status: 400 });
       }
       rawDiscLabel = pct;
-      computedDiscount = Number(((subtotal * pct) / 100).toFixed(2));
+      computedDiscount = Number(((discountableSubtotal * pct) / 100).toFixed(2));
     } else {
       const flat = discountAmount ?? discountInput ?? 0;
       if (flat > subtotal) {
@@ -322,14 +331,16 @@ export async function POST(req: NextRequest) {
     // Aggregate per-product stock additions in case same product appears on multiple lines
     const stockAgg = new Map<
       string,
-      { totalQty: number; paidQty: number; billAmount: number; latestRate: string }
+      { totalQty: number; paidQty: number; billAmount: number; discountableBillAmount: number; latestRate: string }
     >();
     for (const it of cleanItems) {
       const prev = stockAgg.get(it.productId);
+      const lineAmt = Number(it.purchaseRate) * it.quantity;
       stockAgg.set(it.productId, {
         totalQty: (prev?.totalQty || 0) + it.totalReceivedQty,
         paidQty: (prev?.paidQty || 0) + it.quantity,
-        billAmount: (prev?.billAmount || 0) + Number(it.purchaseRate) * it.quantity,
+        billAmount: (prev?.billAmount || 0) + lineAmt,
+        discountableBillAmount: (prev?.discountableBillAmount || 0) + (it.isFixedRate ? 0 : lineAmt),
         latestRate: it.purchaseRate,
       });
     }
@@ -397,15 +408,23 @@ export async function POST(req: NextRequest) {
       // Landed cost per piece = money actually paid for this product (after the bill
       // discount) spread over every piece received, including the free/bonus units.
       // The bill discount is applied once here only.
-      const billDiscountRatio = subtotal > 0 ? computedDiscount / subtotal : 0;
+      const billDiscountRatio =
+        discountMode === 'percent'
+          ? discountableSubtotal > 0
+            ? computedDiscount / discountableSubtotal
+            : 0
+          : subtotal > 0
+          ? computedDiscount / subtotal
+          : 0;
       const paidForProduct = agg.billAmount;
       const totalPieces = agg.totalQty;
-      const unitCostBeforeDiscount =
-        totalPieces > 0 && paidForProduct > 0
-          ? paidForProduct / totalPieces
-          : Number(agg.latestRate);
+      const productDiscount =
+        discountMode === 'percent'
+          ? agg.discountableBillAmount * billDiscountRatio
+          : agg.billAmount * billDiscountRatio;
+      const netPaidForProduct = Math.max(0, paidForProduct - productDiscount);
       const effectiveLandedCost = Number(
-        (unitCostBeforeDiscount * (1 - billDiscountRatio)).toFixed(2)
+        (totalPieces > 0 && paidForProduct > 0 ? netPaidForProduct / totalPieces : Number(agg.latestRate)).toFixed(2)
       ).toFixed(2);
 
       batchStatements.push(

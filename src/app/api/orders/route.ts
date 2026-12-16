@@ -139,6 +139,7 @@ export async function GET(req: NextRequest) {
           total: Number(i.lineTotal),
           freeQuantity: freeQuantity > 0 ? freeQuantity : undefined,
           isSchemeApplied: Boolean(i.isSchemeApplied),
+          isFixedRate: Boolean((i as { isFixedRate?: boolean }).isFixedRate),
         };
       });
 
@@ -439,6 +440,7 @@ export async function POST(req: NextRequest) {
         schemeRate: schemeRateStr,
         quantity: it.quantity,
         freeQuantity: freeQty,
+        isFixedRate: Boolean(it.isFixedRate),
         lineTotal: lineTotal.toFixed(2),
       };
     });

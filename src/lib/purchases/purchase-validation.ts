@@ -25,6 +25,7 @@ export const purchaseItemInputSchema = z.object({
 	freeQuantity: z.coerce.number().int("Free quantity must be a whole number").min(0).max(100_000).default(0),
 	discountPercent: z.coerce.number().finite().min(0).max(100).default(0),
 	isNetScheme: z.boolean().default(false),
+	isFixedRate: z.boolean().default(false),
 	schemeNote: z.string().trim().max(100).nullable().optional(),
 });
 

@@ -27,6 +27,7 @@ export interface ProductItem {
 	unit: string; // "Pcs", "Sets", "Box", "Kit"
 	status: "In Stock" | "Low Stock" | "Out of Stock";
 	isPinned?: boolean;
+	isFixedRate?: boolean;
 	updatedAt: string;
 	tradeScheme?: {
 		id: string;

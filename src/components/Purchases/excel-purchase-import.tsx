@@ -16,6 +16,7 @@ import {
 	MessageCircle,
 	Calendar,
 	AlertTriangle,
+	Lock,
 } from "lucide-react";
 import { toast } from "sonner";
 import type { ExcelImportRow } from "./types";
@@ -288,6 +289,7 @@ export function ExcelPurchaseImport({
 				quantity: item.quantity,
 				freeQuantity: item.freeQuantity,
 				isNetScheme: false,
+				isFixedRate: Boolean(linkedProduct?.isFixedRate),
 				schemeNote: item.freeQuantity > 0 ? `+${item.freeQuantity} Free` : undefined,
 				lineTotal: item.lineTotal,
 				needsReview: item.needsReview || !linkedProduct,
@@ -589,15 +591,22 @@ export function ExcelPurchaseImport({
 		setRows((prev) => prev.filter((r) => r.id !== id));
 	};
 
+	const toggleRowFixedRate = (id: string) => {
+		setRows((prev) => prev.map((r) => (r.id === id ? { ...r, isFixedRate: !r.isFixedRate } : r)));
+	};
+
 	// Totals
 	const totalBilledQty = rows.reduce((sum, r) => sum + r.quantity, 0);
 	const totalFreeQty = rows.reduce((sum, r) => sum + r.freeQuantity, 0);
 	const totalDeliveredQty = totalBilledQty + totalFreeQty;
 	const grossSubtotal = Number(rows.reduce((sum, r) => sum + r.lineTotal, 0).toFixed(2));
+	const discountableSubtotal = Number(
+		rows.reduce((sum, r) => (r.isFixedRate ? sum : sum + r.lineTotal), 0).toFixed(2)
+	);
 	const rawDiscountVal = parseFloat(discountInput.replace(/[^0-9.]/g, "")) || 0;
 	const discountValue =
 		discountMode === "percent"
-			? Math.min(grossSubtotal, Number(((grossSubtotal * Math.max(0, rawDiscountVal)) / 100).toFixed(2)))
+			? Math.min(discountableSubtotal, Number(((discountableSubtotal * Math.max(0, rawDiscountVal)) / 100).toFixed(2)))
 			: Math.min(grossSubtotal, Math.max(0, rawDiscountVal));
 	const totalBillAmount = Math.max(0, Number((grossSubtotal - discountValue).toFixed(2)));
 
@@ -989,6 +998,23 @@ export function ExcelPurchaseImport({
 															{row.schemeNote}
 														</span>
 													)}
+													<button
+														type="button"
+														onClick={() => toggleRowFixedRate(row.id)}
+														className={`text-[9.5px] font-bold px-2 py-0.5 rounded-full border transition-colors cursor-pointer inline-flex items-center gap-1 ${
+															row.isFixedRate
+																? "bg-amber-600 text-white border-amber-700 shadow-2xs"
+																: "bg-muted/40 hover:bg-muted text-muted-foreground border-border hover:border-amber-400"
+														}`}
+														title={
+															row.isFixedRate
+																? "Fixed Rate ON — Overall bill % discount will NOT apply to this item."
+																: "Click to mark Fixed Rate (exempt from overall bill % discount)"
+														}
+													>
+														<Lock className="size-2.5" />
+														<span>{row.isFixedRate ? "Fixed (No Disc)" : "Fixed"}</span>
+													</button>
 													{!row.productId && (
 														<select
 															value=""

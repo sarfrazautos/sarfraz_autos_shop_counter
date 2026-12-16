@@ -14,6 +14,7 @@ export interface PurchaseItem {
 	savedPurchaseRate?: number;
 	savedQuantity?: number;
 	isNetScheme: boolean;
+	isFixedRate?: boolean;
 	schemeNote?: string | null;
 	lineTotal: number;
 }
@@ -67,6 +68,7 @@ export interface ExcelImportRow {
 	savedPurchaseRate?: number;
 	savedQuantity?: number;
 	isNetScheme: boolean;
+	isFixedRate?: boolean;
 	schemeNote?: string;
 	lineTotal: number;
 	needsReview?: boolean;

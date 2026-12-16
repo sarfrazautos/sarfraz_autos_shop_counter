@@ -61,6 +61,7 @@ export const products = pgTable(
     imageUrl: text('image_url').default('/logo.png').notNull(),
     status: varchar('status', { length: 30 }).default('In Stock').notNull(), // 'In Stock' | 'Low Stock' | 'Out of Stock'
     isPinned: boolean('is_pinned').default(false).notNull(),
+    isFixedRate: boolean('is_fixed_rate').default(false).notNull(),
     createdAt: timestamp('created_at').defaultNow().notNull(),
     updatedAt: timestamp('updated_at').defaultNow().notNull(),
   },
@@ -222,6 +223,7 @@ export const orderItems = pgTable(
     schemeRate: numeric('scheme_rate', { precision: 10, scale: 2 }),
     quantity: integer('quantity').notNull(),
     freeQuantity: integer('free_quantity').default(0).notNull(),
+    isFixedRate: boolean('is_fixed_rate').default(false).notNull(),
     lineTotal: numeric('line_total', { precision: 12, scale: 2 }).notNull(),
   },
   (table) => [index('order_items_order_idx').on(table.orderId)]
@@ -609,6 +611,7 @@ export const purchaseItems = pgTable(
     quantity: integer('quantity').notNull(),
     freeQuantity: integer('free_quantity').default(0).notNull(),
     isNetScheme: boolean('is_net_scheme').default(false).notNull(),
+    isFixedRate: boolean('is_fixed_rate').default(false).notNull(),
     schemeNote: varchar('scheme_note', { length: 100 }),
     lineTotal: numeric('line_total', { precision: 12, scale: 2 }).notNull(),
   },

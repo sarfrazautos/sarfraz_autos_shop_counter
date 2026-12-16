@@ -30,6 +30,7 @@ import {
 	ImageIcon,
 	UploadCloud,
 	Loader2,
+	Lock,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -152,6 +153,7 @@ export function AddProductForm() {
 	const [costPrice, setCostPrice] = useState<number>(0);
 	const [retailPrice, setRetailPrice] = useState<number>(0);
 	const [wholesalePrice, setWholesalePrice] = useState<number>(0);
+	const [isFixedRate, setIsFixedRate] = useState<boolean>(false);
 
 	// Stock & Inventory
 	const [stockStatus, setStockStatus] = useState<"In Stock" | "Low Stock" | "Out of Stock">("In Stock");
@@ -250,6 +252,7 @@ export function AddProductForm() {
 				unit: "Pcs",
 				imageUrl: productImage || "/logo.png",
 				status: totalStock === 0 ? "Out of Stock" : totalStock <= LOW_STOCK_THRESHOLD ? "Low Stock" : "In Stock",
+				isFixedRate,
 				saddarStock,
 				gulshanStock,
 				dhaStock,
@@ -933,6 +936,33 @@ export function AddProductForm() {
 									+Rs. {wholesaleProfit.toLocaleString()} ({wholesaleMarginPercent}% profit)
 								</strong>
 							</div>
+						</div>
+
+						{/* Default Fixed Rate Toggle */}
+						<div className="rounded-lg border border-amber-500/25 bg-amber-500/5 p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+							<div className="space-y-0.5">
+								<div className="flex items-center gap-1.5 text-xs font-semibold text-foreground">
+									<Lock className="size-3.5 text-amber-600 dark:text-amber-400" />
+									<span>Default Fixed Rate (No % Bill Discount)</span>
+								</div>
+								<p className="text-[11px] text-muted-foreground">
+									When enabled, this item is automatically marked <strong>Fixed</strong> in Counter POS, Sale Edit, and Purchase Entry so overall bill % discounts do not apply to it.
+								</p>
+							</div>
+							<Button
+								type="button"
+								variant={isFixedRate ? "default" : "outline"}
+								size="sm"
+								onClick={() => setIsFixedRate((v) => !v)}
+								className={`shrink-0 gap-1.5 cursor-pointer text-xs font-semibold ${
+									isFixedRate
+										? "bg-amber-600 hover:bg-amber-700 text-white border-amber-600"
+										: "border-amber-500/40 text-amber-700 dark:text-amber-300 hover:bg-amber-500/10"
+								}`}
+							>
+								<Lock className="size-3.5" />
+								{isFixedRate ? "Fixed Rate ON" : "Mark as Fixed Rate"}
+							</Button>
 						</div>
 					</div>
 

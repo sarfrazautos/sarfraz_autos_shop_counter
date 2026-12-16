@@ -20,6 +20,7 @@ import {
 	Paperclip,
 	ArrowLeft,
 	MessageCircle,
+	Lock,
 } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -138,6 +139,7 @@ export function PurchaseEntryForm({ editPurchaseId }: PurchaseEntryFormProps = {
 								quantity: number;
 								freeQuantity: number;
 								isNetScheme?: boolean;
+								isFixedRate?: boolean;
 								schemeNote?: string | null;
 								lineTotal: number;
 							}) => ({
@@ -152,6 +154,7 @@ export function PurchaseEntryForm({ editPurchaseId }: PurchaseEntryFormProps = {
 								quantity: Number(it.quantity || 1),
 								freeQuantity: Number(it.freeQuantity || 0),
 								isNetScheme: Boolean(it.isNetScheme),
+								isFixedRate: Boolean(it.isFixedRate),
 								schemeNote: it.schemeNote || undefined,
 								lineTotal: Number(it.lineTotal || 0),
 							}))
@@ -243,6 +246,7 @@ export function PurchaseEntryForm({ editPurchaseId }: PurchaseEntryFormProps = {
 			quantity: 1,
 			freeQuantity: 0,
 			isNetScheme: false,
+			isFixedRate: Boolean(prod.isFixedRate),
 			lineTotal: catalogCost,
 		};
 		setItems((prev) => [newItem, ...prev]);
@@ -344,6 +348,12 @@ export function PurchaseEntryForm({ editPurchaseId }: PurchaseEntryFormProps = {
 		setItems((prev) => prev.filter((_, i) => i !== index));
 	};
 
+	const toggleFixedRate = (index: number) => {
+		setItems((prev) =>
+			prev.map((it, i) => (i === index ? { ...it, isFixedRate: !it.isFixedRate } : it))
+		);
+	};
+
 	const handleLoadReorderQueue = async () => {
 		setIsLoadingReorder(true);
 		setError(null);
@@ -411,18 +421,22 @@ export function PurchaseEntryForm({ editPurchaseId }: PurchaseEntryFormProps = {
 			if (!res.ok || !data.success) {
 				throw new Error(data.error || "Failed to load sold/minus stock items");
 			}
-			const loaded: PurchaseItem[] = (data.items || []).map((it: any) => ({
-				productId: it.productId,
-				productName: it.productName,
-				sku: it.sku,
-				bikeModel: it.bikeModel,
-				purchaseRate: Number(it.purchaseRate) || 0,
-				quantity: Number(it.quantity) || 1,
-				freeQuantity: 0,
-				isNetScheme: false,
-				schemeNote: it.schemeNote || "Sold / Minus Stock",
-				lineTotal: Number(it.lineTotal) || 0,
-			}));
+			const loaded: PurchaseItem[] = (data.items || []).map((it: any) => {
+				const matchedProd = productsList.find((p) => p.id === it.productId);
+				return {
+					productId: it.productId,
+					productName: it.productName,
+					sku: it.sku,
+					bikeModel: it.bikeModel,
+					purchaseRate: Number(it.purchaseRate) || 0,
+					quantity: Number(it.quantity) || 1,
+					freeQuantity: 0,
+					isNetScheme: false,
+					isFixedRate: Boolean(matchedProd?.isFixedRate),
+					schemeNote: it.schemeNote || "Sold / Minus Stock",
+					lineTotal: Number(it.lineTotal) || 0,
+				};
+			});
 
 			if (loaded.length === 0) {
 				setSuccessMsg("All stock is balanced! No negative or unpurchased sold items found in this branch.");
@@ -446,10 +460,14 @@ export function PurchaseEntryForm({ editPurchaseId }: PurchaseEntryFormProps = {
 	const totalFreeQty = items.reduce((sum, it) => sum + it.freeQuantity, 0);
 	const totalDelivered = totalBilledQty + totalFreeQty;
 	const grossSubtotal = Number(items.reduce((sum, it) => sum + it.lineTotal, 0).toFixed(2));
+	const discountableSubtotal = Number(
+		items.reduce((sum, it) => (it.isFixedRate ? sum : sum + it.lineTotal), 0).toFixed(2)
+	);
+	const fixedSubtotal = Number((grossSubtotal - discountableSubtotal).toFixed(2));
 	const rawDiscountVal = parseFloat(discountInput.replace(/[^0-9.]/g, "")) || 0;
 	const discountValue =
 		discountMode === "percent"
-			? Math.min(grossSubtotal, Number(((grossSubtotal * Math.max(0, rawDiscountVal)) / 100).toFixed(2)))
+			? Math.min(discountableSubtotal, Number(((discountableSubtotal * Math.max(0, rawDiscountVal)) / 100).toFixed(2)))
 			: Math.min(grossSubtotal, Number(Math.max(0, rawDiscountVal).toFixed(2)));
 	const totalBillPKR = Math.max(0, Number((grossSubtotal - discountValue).toFixed(2)));
 
@@ -832,6 +850,23 @@ export function PurchaseEntryForm({ editPurchaseId }: PurchaseEntryFormProps = {
 														{it.productId && (
 															<LastPurchaseBadge productId={it.productId} />
 														)}
+														<button
+															type="button"
+															onClick={() => toggleFixedRate(idx)}
+															className={`text-[9.5px] font-bold px-2 py-0.5 rounded-full border transition-colors cursor-pointer inline-flex items-center gap-1 ${
+																it.isFixedRate
+																	? "bg-amber-600 text-white border-amber-700 shadow-2xs"
+																	: "bg-muted/40 hover:bg-muted text-muted-foreground border-border hover:border-amber-400"
+															}`}
+															title={
+																it.isFixedRate
+																	? "Fixed Rate ON — Overall bill % discount will NOT apply to this item. Click to allow discount."
+																	: "Click to mark Fixed Rate (exempt from overall bill % discount)"
+															}
+														>
+															<Lock className="size-2.5" />
+															<span>{it.isFixedRate ? "Fixed (No Disc)" : "Fixed"}</span>
+														</button>
 													</div>
 												</td>
 												{/* List Price Input */}
@@ -1057,6 +1092,17 @@ export function PurchaseEntryForm({ editPurchaseId }: PurchaseEntryFormProps = {
 										<span className="text-muted-foreground">Gross Subtotal</span>
 										<span className="font-mono font-bold">Rs. {grossSubtotal.toLocaleString()}</span>
 									</div>
+									{fixedSubtotal > 0 && (
+										<div className="flex items-center justify-between text-[11px] bg-amber-500/10 border border-amber-500/30 rounded-lg px-2 py-1 text-amber-800 dark:text-amber-300 font-semibold">
+											<span className="flex items-center gap-1">
+												<Lock className="size-3" />
+												Fixed (No % Disc): Rs. {fixedSubtotal.toLocaleString()}
+											</span>
+											<span className="font-mono text-[10px]">
+												% on Rs. {discountableSubtotal.toLocaleString()}
+											</span>
+										</div>
+									)}
 									<div className="flex items-center justify-between gap-2">
 										<div className="flex items-center gap-1.5">
 											<span className="text-muted-foreground">Bill Discount</span>

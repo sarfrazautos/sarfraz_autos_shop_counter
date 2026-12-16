@@ -29,6 +29,7 @@ import {
 	FileText,
 	Search,
 	Plus,
+	Lock,
 } from "lucide-react";
 import type { OrderStatus, OrderType } from "@/components/Orders/types";
 import { CustomerSearchSelect } from "@/components/Counter/customer-search-select";
@@ -44,6 +45,7 @@ interface EditableOrderItem {
 	quantity: number;
 	freeQuantity: number;
 	isSchemeApplied?: boolean;
+	isFixedRate?: boolean;
 	rate: number;
 	total: number;
 }
@@ -145,6 +147,7 @@ export function OrderEditForm({ orderId }: { orderId: string }) {
 						quantity: Number(it.quantity) || 1,
 						freeQuantity: Number(it.freeQuantity) || 0,
 						isSchemeApplied: Boolean(it.isSchemeApplied || (Number(it.freeQuantity) || 0) > 0),
+						isFixedRate: Boolean(it.isFixedRate),
 						rate: Number(it.rate) || 0,
 						total: Number(it.total) || Number(it.quantity) * Number(it.rate),
 					}))
@@ -157,20 +160,30 @@ export function OrderEditForm({ orderId }: { orderId: string }) {
 		return items.reduce((sum, it) => sum + (Number(it.quantity) || 0) * (Number(it.rate) || 0), 0);
 	}, [items]);
 
+	const discountableSubtotal = useMemo(() => {
+		return items.reduce(
+			(sum, it) => (it.isFixedRate ? sum : sum + (Number(it.quantity) || 0) * (Number(it.rate) || 0)),
+			0
+		);
+	}, [items]);
+
+	const fixedSubtotal = subtotal - discountableSubtotal;
+
 	const discountAmount = useMemo(() => {
 		const raw = parseFloat(discountInput.replace(/[^0-9.]/g, "")) || 0;
 		if (discountMode === "percent") {
-			return Math.min(subtotal, Math.round((subtotal * Math.max(0, raw)) / 100));
+			return Math.min(discountableSubtotal, Math.round((discountableSubtotal * Math.max(0, raw)) / 100));
 		}
 		return Math.min(subtotal, Math.max(0, raw));
-	}, [subtotal, discountMode, discountInput]);
+	}, [subtotal, discountableSubtotal, discountMode, discountInput]);
 
 	const handleSwitchToPercent = () => {
 		if (discountMode === "percent") return;
 		setDiscountMode("percent");
 		const cur = parseFloat(discountInput) || 0;
-		if (subtotal > 0 && cur > 0 && cur <= subtotal) {
-			const pct = ((cur / subtotal) * 100).toFixed(1).replace(/\.0$/, "");
+		const base = discountableSubtotal > 0 ? discountableSubtotal : subtotal;
+		if (base > 0 && cur > 0 && cur <= base) {
+			const pct = ((cur / base) * 100).toFixed(1).replace(/\.0$/, "");
 			setDiscountInput(pct);
 		}
 	};
@@ -232,6 +245,12 @@ export function OrderEditForm({ orderId }: { orderId: string }) {
 		setItems((prev) => prev.filter((_, i) => i !== index));
 	};
 
+	const toggleFixedRate = (index: number) => {
+		setItems((prev) =>
+			prev.map((it, i) => (i === index ? { ...it, isFixedRate: !it.isFixedRate } : it))
+		);
+	};
+
 	const handleAddProduct = (prod: ProductItem) => {
 		const rate =
 			orderType === "Retail"
@@ -258,6 +277,7 @@ export function OrderEditForm({ orderId }: { orderId: string }) {
 					quantity: 1,
 					freeQuantity: 0,
 					isSchemeApplied: false,
+					isFixedRate: Boolean(prod.isFixedRate),
 					rate,
 					total: rate,
 				},
@@ -306,6 +326,7 @@ export function OrderEditForm({ orderId }: { orderId: string }) {
 					quantity: it.quantity,
 					freeQuantity: it.freeQuantity || 0,
 					isSchemeApplied: Boolean(it.isSchemeApplied || (it.freeQuantity || 0) > 0),
+					isFixedRate: Boolean(it.isFixedRate),
 					unitRate: it.rate,
 					rate: it.rate,
 					lineTotal: it.quantity * it.rate,
@@ -653,6 +674,23 @@ export function OrderEditForm({ orderId }: { orderId: string }) {
 													{it.subLabel}
 												</div>
 											)}
+											<button
+												type="button"
+												onClick={() => toggleFixedRate(idx)}
+												className={`mt-1 text-[9.5px] font-bold px-2 py-0.5 rounded-full border transition-colors cursor-pointer inline-flex items-center gap-1 ${
+													it.isFixedRate
+														? "bg-amber-600 text-white border-amber-700 shadow-2xs"
+														: "bg-muted/40 hover:bg-muted text-muted-foreground border-border hover:border-amber-400"
+												}`}
+												title={
+													it.isFixedRate
+														? "Fixed Rate ON — Overall bill % discount will NOT apply to this item. Click to allow discount."
+														: "Click to mark Fixed Rate (exempt from overall bill % discount)"
+												}
+											>
+												<Lock className="size-2.5" />
+												<span>{it.isFixedRate ? "Fixed (No Disc)" : "Fixed"}</span>
+											</button>
 										</td>
 										<td className="py-2.5 px-3 text-center">
 											<Input
@@ -716,6 +754,17 @@ export function OrderEditForm({ orderId }: { orderId: string }) {
 						<Banknote className="size-4 text-primary" />
 						Financials & Payments
 					</h3>
+					{fixedSubtotal > 0 && (
+						<div className="flex items-center justify-between text-[11px] bg-amber-500/10 border border-amber-500/30 rounded-lg px-2.5 py-1 text-amber-800 dark:text-amber-300 font-semibold">
+							<span className="flex items-center gap-1">
+								<Lock className="size-3" />
+								Fixed Items (No % Disc): Rs. {fixedSubtotal.toLocaleString()}
+							</span>
+							<span className="font-mono text-[10px]">
+								% Disc on Rs. {discountableSubtotal.toLocaleString()}
+							</span>
+						</div>
+					)}
 
 					<div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-3.5">
 						<div className="space-y-1">

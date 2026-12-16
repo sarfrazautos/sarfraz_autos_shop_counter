@@ -572,6 +572,7 @@ export function CounterView() {
 				wholesaleRate: product.price,
 				schemeRate: netSchemeRate,
 				isSchemeActive: false, // Default to Normal Scheme (10+1 free pieces)
+				isFixedRate: Boolean(product.isFixedRate),
 				tradeScheme: product.tradeScheme || null,
 				quantity: inputQuantity > 0 ? inputQuantity : 1,
 				unit: product.unit,
@@ -1243,6 +1244,7 @@ export function CounterView() {
 							: (isSchemeOn && (ci.schemeRate || (sch.hasScheme ? sch.effectiveRate : null))),
 						quantity: ci.quantity,
 						freeQuantity: (isSchemeOn && sch.freeUnits > 0) ? sch.freeUnits : 0,
+						isFixedRate: Boolean(ci.isFixedRate),
 						lineTotal: ci.rate * ci.quantity,
 					};
 				}),
