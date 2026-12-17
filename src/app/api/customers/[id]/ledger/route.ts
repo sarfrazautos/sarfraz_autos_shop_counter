@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import { requireAdmin } from '@/lib/session';
+import { requireAdmin, requireMasterAdmin } from '@/lib/session';
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { db, getTxDb } from '@/db';
@@ -7,7 +7,7 @@ import { customers, customerLedgerTransactions } from '@/schema';
 import { sql, and, asc, eq, desc } from 'drizzle-orm';
 import { parseBackDateInput } from '@/lib/date-utils';
 import { isAllowedBlobUrl } from '@/lib/purchases/purchase-validation';
-import { recordBankTransaction } from '@/lib/bank-ledger';
+import { recordBankTransaction, reverseBankTransactionsByReference } from '@/lib/bank-ledger';
 import { rebuildCustomerLedgerBalances } from '@/lib/customers/recalculate-customer-ledger';
 
 const customerLedgerPostSchema = z.object({
@@ -308,6 +308,67 @@ export async function POST(
     console.error('POST /api/customers/[id]/ledger error:', error);
     return NextResponse.json(
       { success: false, error: 'Failed to record ledger transaction' },
+      { status: 500 }
+    );
+  }
+}
+
+export async function DELETE(
+  req: NextRequest,
+  { params }: { params: Promise<{ id: string }> }
+) {
+  try {
+    const authCheck = await requireMasterAdmin(req);
+    if (authCheck.errorResponse) return authCheck.errorResponse;
+
+    const { id: customerId } = await params;
+    const { searchParams } = new URL(req.url);
+    const txId = searchParams.get('txId')?.trim();
+
+    if (!txId) {
+      return NextResponse.json({ success: false, error: 'Transaction ID is required' }, { status: 400 });
+    }
+
+    const existing = await db.query.customerLedgerTransactions.findFirst({
+      where: and(
+        eq(customerLedgerTransactions.id, txId),
+        eq(customerLedgerTransactions.customerId, customerId)
+      ),
+    });
+
+    if (!existing) {
+      return NextResponse.json({ success: false, error: 'Ledger entry not found' }, { status: 404 });
+    }
+
+    if (existing.transactionType === 'Opening Balance') {
+      return NextResponse.json(
+        { success: false, error: 'Opening Balance cannot be deleted directly.' },
+        { status: 400 }
+      );
+    }
+
+    const newBalance = await getTxDb().transaction(async (tx) => {
+      await reverseBankTransactionsByReference(tx, txId);
+      await tx
+        .delete(customerLedgerTransactions)
+        .where(
+          and(
+            eq(customerLedgerTransactions.id, txId),
+            eq(customerLedgerTransactions.customerId, customerId)
+          )
+        );
+      return rebuildCustomerLedgerBalances(tx, customerId);
+    });
+
+    return NextResponse.json({
+      success: true,
+      data: { id: txId, newBalance },
+      message: `Deleted ledger entry ${existing.voucherNumber}.`,
+    });
+  } catch (error) {
+    console.error('DELETE /api/customers/[id]/ledger error:', error);
+    return NextResponse.json(
+      { success: false, error: 'Failed to delete ledger entry' },
       { status: 500 }
     );
   }

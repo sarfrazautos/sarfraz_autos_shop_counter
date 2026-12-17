@@ -18,7 +18,26 @@ import {
 	ShieldAlert,
 	Zap,
 	Lock,
+	Pencil,
 } from "lucide-react";
+import {
+	Dialog,
+	DialogContent,
+	DialogHeader,
+	DialogTitle,
+	DialogDescription,
+	DialogFooter,
+} from "@/components/ui/dialog";
+import {
+	AlertDialog,
+	AlertDialogAction,
+	AlertDialogCancel,
+	AlertDialogContent,
+	AlertDialogDescription,
+	AlertDialogFooter,
+	AlertDialogHeader,
+	AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 import { format } from "date-fns";
 import { toast } from "sonner";
 import { Calendar } from "@/components/ui/calendar";
@@ -111,6 +130,25 @@ export function SaleReturnsView() {
 
 	// History search
 	const [historySearch, setHistorySearch] = useState("");
+
+	// Edit & Delete Dialog state
+	const [editingReturn, setEditingReturn] = useState<SaleReturnRecord | null>(null);
+	const [editCustomerId, setEditCustomerId] = useState("walkin");
+	const [editBranchId, setEditBranchId] = useState("main");
+	const [editReturnType, setEditReturnType] = useState<"Normal Return" | "Claim">("Normal Return");
+	const [editRefundMode, setEditRefundMode] = useState<"Ledger Credit" | "Cash Refund" | "Bank Refund">("Cash Refund");
+	const [editBankAccountId, setEditBankAccountId] = useState("");
+	const [editReturnDate, setEditReturnDate] = useState("");
+	const [editReason, setEditReason] = useState("");
+	const [editDiscountAmount, setEditDiscountAmount] = useState<string>("0");
+	const [editItems, setEditItems] = useState<
+		{ productId: string; productName: string; sku: string; bikeModel: string; unitRate: number; quantity: number }[]
+	>([]);
+	const [editProductSearch, setEditProductSearch] = useState("");
+	const [isSavingEdit, setIsSavingEdit] = useState(false);
+
+	const [deleteTarget, setDeleteTarget] = useState<SaleReturnRecord | null>(null);
+	const [isDeletingReturn, setIsDeletingReturn] = useState(false);
 
 	const selectedReturnDateObj = useMemo(() => {
 		if (!returnDate) return undefined;
@@ -393,6 +431,134 @@ export function SaleReturnsView() {
 		return Math.min(grossReturnAmount, Number(parsedDiscountVal.toFixed(2)));
 	}, [parsedDiscountVal, discountType, grossReturnAmount, discountableReturnAmount]);
 	const totalReturnAmount = Math.max(0, Number((grossReturnAmount - discountAmount).toFixed(2)));
+
+	const openEditReturnDialog = (ret: SaleReturnRecord) => {
+		setEditingReturn(ret);
+		setEditCustomerId(ret.customerId || "walkin");
+		setEditBranchId(ret.branchId || "main");
+		setEditReturnType(ret.returnType === "Claim" ? "Claim" : "Normal Return");
+		setEditRefundMode(
+			ret.refundMode === "Ledger Credit"
+				? "Ledger Credit"
+				: ret.refundMode === "Bank Refund"
+				? "Bank Refund"
+				: "Cash Refund"
+		);
+		setEditBankAccountId(bankAccounts[0]?.id || "");
+		setEditReturnDate(ret.returnDate ? new Date(ret.returnDate).toISOString().split("T")[0] : "");
+		const grossSum = ret.items.reduce((s, i) => s + Number(i.unitRate || 0) * Number(i.quantity || 0), 0);
+		const inferredDisc = Math.max(0, Number((grossSum - Number(ret.totalAmount || 0)).toFixed(2)));
+		setEditDiscountAmount(inferredDisc > 0 ? String(inferredDisc) : "0");
+		setEditReason((ret.reason || "").replace(/\s*\[Disc:\s*-Rs\.[^\]]+\]/gi, "").trim());
+		setEditItems(
+			ret.items.map((it) => ({
+				productId: it.productId,
+				productName: it.productName,
+				sku: it.sku,
+				bikeModel: it.bikeModel,
+				unitRate: Number(it.unitRate || 0),
+				quantity: Number(it.quantity || 1),
+			}))
+		);
+		setEditProductSearch("");
+	};
+
+	const editMatchingProducts = useMemo(() => {
+		const term = editProductSearch.trim().toLowerCase();
+		if (!term) return [];
+		return products
+			.filter(
+				(p) =>
+					p.name.toLowerCase().includes(term) ||
+					p.sku.toLowerCase().includes(term) ||
+					p.bikeModel.toLowerCase().includes(term)
+			)
+			.slice(0, 8);
+	}, [products, editProductSearch]);
+
+	const handleSaveEditReturn = async (e: React.FormEvent) => {
+		e.preventDefault();
+		if (!editingReturn) return;
+		if (editItems.length === 0) {
+			toast.error("Sale return must have at least one item.");
+			return;
+		}
+		if (editRefundMode === "Ledger Credit" && editCustomerId === "walkin") {
+			toast.error("Walk-in returns must use Cash Refund or Bank Refund.");
+			return;
+		}
+
+		setIsSavingEdit(true);
+		try {
+			const res = await fetch(`/api/sale-returns/${encodeURIComponent(editingReturn.id)}`, {
+				method: "PATCH",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({
+					customerId: editCustomerId,
+					branchId: editBranchId,
+					returnType: editReturnType,
+					refundMode: editRefundMode,
+					bankAccountId: editRefundMode === "Bank Refund" ? editBankAccountId || null : null,
+					returnDate: editReturnDate || undefined,
+					reason: editReason,
+					discountAmount: parseFloat(editDiscountAmount) || 0,
+					items: editItems.map((it) => ({
+						productId: it.productId,
+						quantity: Math.max(1, Math.round(it.quantity || 1)),
+						unitRate: Math.max(0, Number(it.unitRate || 0)),
+					})),
+				}),
+			});
+			const json = await res.json();
+			if (!res.ok || !json.success) {
+				throw new Error(json.error || "Failed to update sale return");
+			}
+			toast.success(json.message || "Sale return updated!");
+			setEditingReturn(null);
+			await fetchReturns(historySearch);
+			fetch("/api/claims?status=Pending")
+				.then((r) => r.json())
+				.then((cData) => {
+					if (cData.success && cData.summary) {
+						setPendingClaimsCount(Number(cData.summary.pendingCount || 0));
+					}
+				})
+				.catch(() => {});
+		} catch (err: unknown) {
+			toast.error(err instanceof Error ? err.message : "Failed to update sale return");
+		} finally {
+			setIsSavingEdit(false);
+		}
+	};
+
+	const handleConfirmDeleteReturn = async () => {
+		if (!deleteTarget) return;
+		setIsDeletingReturn(true);
+		try {
+			const res = await fetch(`/api/sale-returns/${encodeURIComponent(deleteTarget.id)}`, {
+				method: "DELETE",
+			});
+			const json = await res.json();
+			if (!res.ok || !json.success) {
+				throw new Error(json.error || "Failed to delete sale return");
+			}
+			toast.success(json.message || "Sale return deleted.");
+			setDeleteTarget(null);
+			await fetchReturns(historySearch);
+			fetch("/api/claims?status=Pending")
+				.then((r) => r.json())
+				.then((cData) => {
+					if (cData.success && cData.summary) {
+						setPendingClaimsCount(Number(cData.summary.pendingCount || 0));
+					}
+				})
+				.catch(() => {});
+		} catch (err: unknown) {
+			toast.error(err instanceof Error ? err.message : "Failed to delete sale return");
+		} finally {
+			setIsDeletingReturn(false);
+		}
+	};
 
 	const handleSubmitReturn = async (e: React.FormEvent) => {
 		e.preventDefault();
@@ -1186,6 +1352,30 @@ export function SaleReturnsView() {
 													<MessageCircle className="size-3" />
 													WA
 												</Button>
+												{!isStaffUser && (
+													<>
+														<Button
+															type="button"
+															variant="outline"
+															size="xs"
+															onClick={() => openEditReturnDialog(ret)}
+															className="h-7 px-2 text-blue-600 border-blue-500/30 hover:bg-blue-500/10 cursor-pointer"
+															title="Edit Sale Return"
+														>
+															<Pencil className="size-3" />
+														</Button>
+														<Button
+															type="button"
+															variant="outline"
+															size="xs"
+															onClick={() => setDeleteTarget(ret)}
+															className="h-7 px-2 text-rose-600 border-rose-500/30 hover:bg-rose-500/10 cursor-pointer"
+															title="Delete Sale Return"
+														>
+															<Trash2 className="size-3" />
+														</Button>
+													</>
+												)}
 											</div>
 										</td>
 									</tr>
@@ -1197,6 +1387,293 @@ export function SaleReturnsView() {
 			</div>
 			</>
 			)}
+
+			{/* Edit Sale Return Modal */}
+			<Dialog open={Boolean(editingReturn)} onOpenChange={(open) => !open && setEditingReturn(null)}>
+				<DialogContent className="w-[95vw] sm:max-w-3xl max-h-[90vh] overflow-y-auto p-5">
+					<DialogHeader>
+						<DialogTitle className="text-base font-bold flex items-center gap-2">
+							<Pencil className="size-4 text-primary" />
+							Edit Sale Return #{editingReturn?.returnNumber}
+						</DialogTitle>
+						<DialogDescription className="text-xs">
+							Update returned items, quantities, rates, refund mode, or branch. Stock and customer Khata adjust automatically.
+						</DialogDescription>
+					</DialogHeader>
+
+					<form onSubmit={handleSaveEditReturn} className="space-y-4">
+						<div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+							<div className="space-y-1">
+								<label className="text-[11px] font-semibold">Customer</label>
+								<CustomerSearchSelect
+									selectedCustomerId={editCustomerId}
+									onSelectCustomer={(c) => {
+										const nextId = c.id || "walkin";
+										setEditCustomerId(nextId);
+										if (nextId === "walkin" && editRefundMode === "Ledger Credit") {
+											setEditRefundMode("Cash Refund");
+										}
+									}}
+								/>
+							</div>
+							<div className="space-y-1">
+								<label className="text-[11px] font-semibold">Branch</label>
+								<select
+									value={editBranchId}
+									onChange={(e) => setEditBranchId(e.target.value)}
+									className="w-full h-9 px-2.5 rounded-lg border text-xs bg-background font-semibold"
+								>
+									{branches.map((b) => (
+										<option key={b.id} value={b.id}>
+											{b.shortName} — {b.name}
+										</option>
+									))}
+								</select>
+							</div>
+							<div className="space-y-1">
+								<label className="text-[11px] font-semibold">Return Type</label>
+								<select
+									value={editReturnType}
+									onChange={(e) => setEditReturnType(e.target.value as "Normal Return" | "Claim")}
+									className="w-full h-9 px-2.5 rounded-lg border text-xs bg-background font-semibold"
+								>
+									<option value="Normal Return">Normal Return (Restock)</option>
+									<option value="Claim">Claim (Damaged / Company Pool)</option>
+								</select>
+							</div>
+							<div className="space-y-1">
+								<label className="text-[11px] font-semibold">Refund Mode</label>
+								<select
+									value={editRefundMode}
+									onChange={(e) =>
+										setEditRefundMode(e.target.value as "Ledger Credit" | "Cash Refund" | "Bank Refund")
+									}
+									className="w-full h-9 px-2.5 rounded-lg border text-xs bg-background font-semibold"
+								>
+									{editCustomerId !== "walkin" && (
+										<option value="Ledger Credit">Credit to Customer Khata</option>
+									)}
+									<option value="Cash Refund">Cash Refund</option>
+									<option value="Bank Refund">Bank Refund</option>
+								</select>
+							</div>
+							{editRefundMode === "Bank Refund" && (
+								<div className="space-y-1 sm:col-span-2">
+									<label className="text-[11px] font-semibold">Bank Account</label>
+									<select
+										value={editBankAccountId}
+										onChange={(e) => setEditBankAccountId(e.target.value)}
+										className="w-full h-9 px-2.5 rounded-lg border text-xs bg-background font-semibold"
+									>
+										<option value="">-- Select Bank Account --</option>
+										{bankAccounts.map((b) => (
+											<option key={b.id} value={b.id}>
+												{b.bankName} — {b.accountNumber}
+											</option>
+										))}
+									</select>
+								</div>
+							)}
+							<div className="space-y-1">
+								<label className="text-[11px] font-semibold">Return Date</label>
+								<Input
+									type="date"
+									value={editReturnDate}
+									onChange={(e) => setEditReturnDate(e.target.value)}
+									className="h-9 text-xs font-mono"
+								/>
+							</div>
+							<div className="space-y-1">
+								<label className="text-[11px] font-semibold">Minus Discount (PKR)</label>
+								<Input
+									type="text"
+									inputMode="decimal"
+									value={editDiscountAmount}
+									onChange={(e) => setEditDiscountAmount(e.target.value.replace(/[^0-9.]/g, ""))}
+									className="h-9 text-xs font-mono"
+								/>
+							</div>
+							<div className="space-y-1 sm:col-span-2">
+								<label className="text-[11px] font-semibold">Reason / Note</label>
+								<Input
+									value={editReason}
+									onChange={(e) => setEditReason(e.target.value)}
+									placeholder="Reason for return..."
+									className="h-9 text-xs"
+								/>
+							</div>
+						</div>
+
+						{/* Add Product inside Edit */}
+						<div className="space-y-1.5">
+							<label className="text-[11px] font-semibold">Add Item to Return</label>
+							<Input
+								value={editProductSearch}
+								onChange={(e) => setEditProductSearch(e.target.value)}
+								placeholder="Search product name or SKU..."
+								className="h-8 text-xs"
+							/>
+							{editMatchingProducts.length > 0 && (
+								<div className="border rounded-lg divide-y max-h-40 overflow-y-auto bg-background">
+									{editMatchingProducts.map((p) => (
+										<button
+											key={p.id}
+											type="button"
+											onClick={() => {
+												setEditItems((prev) => {
+													const idx = prev.findIndex((i) => i.productId === p.id);
+													if (idx >= 0) {
+														return prev.map((i, k) =>
+															k === idx ? { ...i, quantity: i.quantity + 1 } : i
+														);
+													}
+													return [
+														...prev,
+														{
+															productId: p.id,
+															productName: p.name,
+															sku: p.sku,
+															bikeModel: p.bikeModel,
+															unitRate: Number(p.price || 0),
+															quantity: 1,
+														},
+													];
+												});
+												setEditProductSearch("");
+											}}
+											className="w-full px-3 py-1.5 text-left text-xs hover:bg-muted/50 flex items-center justify-between cursor-pointer"
+										>
+											<span className="truncate font-medium">
+												{p.name} ({p.sku})
+											</span>
+											<span className="font-mono font-bold text-primary shrink-0">
+												+ Rs. {Number(p.price || 0).toLocaleString()}
+											</span>
+										</button>
+									))}
+								</div>
+							)}
+						</div>
+
+						<div className="border rounded-xl overflow-x-auto">
+							<table className="w-full text-xs text-left">
+								<thead className="bg-muted/40 text-muted-foreground border-b">
+									<tr>
+										<th className="py-2 px-3">Product</th>
+										<th className="py-2 px-3 text-right w-28">Rate (PKR)</th>
+										<th className="py-2 px-3 text-center w-24">Qty</th>
+										<th className="py-2 px-3 text-right w-28">Total</th>
+										<th className="py-2 px-2 w-8"></th>
+									</tr>
+								</thead>
+								<tbody className="divide-y">
+									{editItems.map((it, idx) => (
+										<tr key={it.productId}>
+											<td className="py-2 px-3">
+												<div className="font-semibold">{it.productName}</div>
+												<div className="text-[10px] text-muted-foreground">
+													{it.sku} • {it.bikeModel}
+												</div>
+											</td>
+											<td className="py-2 px-3 text-right">
+												<Input
+													type="text"
+													inputMode="decimal"
+													value={it.unitRate}
+													onChange={(e) => {
+														const v = parseFloat(e.target.value.replace(/[^0-9.]/g, "")) || 0;
+														setEditItems((prev) =>
+															prev.map((row, k) => (k === idx ? { ...row, unitRate: v } : row))
+														);
+													}}
+													className="h-7 w-24 ml-auto text-right font-mono text-xs"
+												/>
+											</td>
+											<td className="py-2 px-3 text-center">
+												<Input
+													type="number"
+													min={1}
+													value={it.quantity}
+													onChange={(e) => {
+														const q = Math.max(1, parseInt(e.target.value, 10) || 1);
+														setEditItems((prev) =>
+															prev.map((row, k) => (k === idx ? { ...row, quantity: q } : row))
+														);
+													}}
+													className="h-7 w-20 mx-auto text-center font-mono text-xs"
+												/>
+											</td>
+											<td className="py-2 px-3 text-right font-mono font-bold">
+												Rs. {(it.unitRate * it.quantity).toLocaleString()}
+											</td>
+											<td className="py-2 px-2 text-center">
+												{editItems.length > 1 && (
+													<button
+														type="button"
+														onClick={() => setEditItems((prev) => prev.filter((_, k) => k !== idx))}
+														className="text-muted-foreground hover:text-rose-600 cursor-pointer"
+													>
+														<Trash2 className="size-3.5" />
+													</button>
+												)}
+											</td>
+										</tr>
+									))}
+								</tbody>
+							</table>
+						</div>
+
+						<div className="flex items-center justify-between text-xs bg-muted/40 rounded-lg px-3 py-2 border">
+							<span className="font-semibold text-muted-foreground">Net Return Credit / Refund:</span>
+							<span className="font-mono font-black text-emerald-600 text-sm">
+								Rs.{" "}
+								{Math.max(
+									0,
+									editItems.reduce((s, i) => s + i.unitRate * i.quantity, 0) -
+										(parseFloat(editDiscountAmount) || 0)
+								).toLocaleString()}
+							</span>
+						</div>
+
+						<DialogFooter>
+							<Button type="button" variant="outline" size="sm" onClick={() => setEditingReturn(null)}>
+								Cancel
+							</Button>
+							<Button type="submit" size="sm" disabled={isSavingEdit} className="gap-1.5 cursor-pointer">
+								{isSavingEdit && <Loader2 className="size-3.5 animate-spin" />}
+								Save Changes
+							</Button>
+						</DialogFooter>
+					</form>
+				</DialogContent>
+			</Dialog>
+
+			{/* Delete Sale Return Confirmation Dialog */}
+			<AlertDialog open={Boolean(deleteTarget)} onOpenChange={(open) => !open && setDeleteTarget(null)}>
+				<AlertDialogContent>
+					<AlertDialogHeader>
+						<AlertDialogTitle>Delete Sale Return #{deleteTarget?.returnNumber}?</AlertDialogTitle>
+						<AlertDialogDescription>
+							Are you sure you want to delete this sale return ({deleteTarget?.customerName} — Rs.{" "}
+							{deleteTarget?.totalAmount.toLocaleString()})? This will reverse the returned stock / claim pool,
+							customer Khata credit, and any linked bank refund transaction.
+						</AlertDialogDescription>
+					</AlertDialogHeader>
+					<AlertDialogFooter>
+						<AlertDialogCancel disabled={isDeletingReturn}>Cancel</AlertDialogCancel>
+						<AlertDialogAction
+							onClick={(e) => {
+								e.preventDefault();
+								handleConfirmDeleteReturn();
+							}}
+							disabled={isDeletingReturn}
+							className="bg-rose-600 hover:bg-rose-700 text-white"
+						>
+							{isDeletingReturn ? "Deleting..." : "Yes, Delete Return"}
+						</AlertDialogAction>
+					</AlertDialogFooter>
+				</AlertDialogContent>
+			</AlertDialog>
 		</div>
 	);
 }

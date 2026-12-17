@@ -34,7 +34,18 @@ import {
 	Receipt,
 	AlertTriangle,
 	Building2,
+	Trash2,
 } from "lucide-react";
+import {
+	AlertDialog,
+	AlertDialogAction,
+	AlertDialogCancel,
+	AlertDialogContent,
+	AlertDialogDescription,
+	AlertDialogFooter,
+	AlertDialogHeader,
+	AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 import { VendorLedgerView } from "@/components/Vendors/vendor-ledger-view";
 import { InvoiceSheet } from "@/components/Orders/invoice-sheet";
 import type { OrderRecord } from "@/components/Orders/types";
@@ -93,6 +104,8 @@ export function LedgerView() {
 	const [invoiceOrder, setInvoiceOrder] = useState<OrderRecord | null>(null);
 	const [isInvoiceOpen, setIsInvoiceOpen] = useState(false);
 	const [loadingVoucherId, setLoadingVoucherId] = useState<string | null>(null);
+	const [deleteTargetTx, setDeleteTargetTx] = useState<{ id: string; voucherNo: string } | null>(null);
+	const [isDeletingTx, setIsDeletingTx] = useState(false);
 	const [invoiceLookupError, setInvoiceLookupError] = useState<string | null>(null);
 	const [fromDate, setFromDate] = useState<string>("");
 	const [toDate, setToDate] = useState<string>("");
@@ -1345,12 +1358,13 @@ export function LedgerView() {
 										<th className="py-2.5 px-3.5 text-right text-rose-600">Debit (Dr)</th>
 										<th className="py-2.5 px-3.5 text-right text-emerald-600">Credit (Cr)</th>
 										<th className="py-2.5 px-3.5 text-right font-mono font-bold">Balance (Rs.)</th>
+										<th className="py-2.5 px-2 text-center w-10"></th>
 									</tr>
 								</thead>
 								<tbody className="divide-y divide-border">
 									{filteredTransactions.length === 0 ? (
 										<tr>
-											<td colSpan={8} className="py-12 text-center text-muted-foreground text-xs">
+											<td colSpan={9} className="py-12 text-center text-muted-foreground text-xs">
 												No transaction vouchers recorded for this customer account.
 											</td>
 										</tr>
@@ -1440,6 +1454,18 @@ export function LedgerView() {
 												</td>
 												<td className="py-3 px-3.5 text-right font-black text-foreground text-sm">
 													Rs. {tx.balance.toLocaleString()}
+												</td>
+												<td className="py-3 px-2 text-center">
+													{!tx.id.startsWith("HIST-ORD-") && tx.type !== "Opening Balance" && (
+														<button
+															type="button"
+															onClick={() => setDeleteTargetTx({ id: tx.id, voucherNo: tx.voucherNo })}
+															className="p-1 rounded text-muted-foreground hover:text-rose-600 hover:bg-rose-500/10 cursor-pointer transition-colors"
+															title={`Delete ${tx.voucherNo}`}
+														>
+															<Trash2 className="size-3.5" />
+														</button>
+													)}
 												</td>
 											</tr>
 										))
@@ -1850,6 +1876,47 @@ export function LedgerView() {
 			)}
 				</>
 			)}
+
+			<AlertDialog open={Boolean(deleteTargetTx)} onOpenChange={(open) => !open && setDeleteTargetTx(null)}>
+				<AlertDialogContent>
+					<AlertDialogHeader>
+						<AlertDialogTitle>Delete {deleteTargetTx?.voucherNo}?</AlertDialogTitle>
+						<AlertDialogDescription>Are you sure you want to delete this?</AlertDialogDescription>
+					</AlertDialogHeader>
+					<AlertDialogFooter>
+						<AlertDialogCancel disabled={isDeletingTx}>Cancel</AlertDialogCancel>
+						<AlertDialogAction
+							disabled={isDeletingTx}
+							onClick={async (e) => {
+								e.preventDefault();
+								if (!deleteTargetTx) return;
+								setIsDeletingTx(true);
+								try {
+									const res = await fetch(
+										`/api/customers/${encodeURIComponent(currentAccount.id)}/ledger?txId=${encodeURIComponent(deleteTargetTx.id)}`,
+										{ method: "DELETE" }
+									);
+									const json = await res.json();
+									if (!res.ok || !json.success) {
+										throw new Error(json.error || "Failed to delete entry");
+									}
+									showNotice(json.message || "Deleted!");
+									setDeleteTargetTx(null);
+									queryClient.invalidateQueries({ queryKey: queryKeys.ledger.all });
+									queryClient.invalidateQueries({ queryKey: queryKeys.customers.all });
+								} catch (err: unknown) {
+									alert(err instanceof Error ? err.message : "Failed to delete entry");
+								} finally {
+									setIsDeletingTx(false);
+								}
+							}}
+							className="bg-rose-600 hover:bg-rose-700 text-white"
+						>
+							{isDeletingTx ? "Deleting..." : "Delete"}
+						</AlertDialogAction>
+					</AlertDialogFooter>
+				</AlertDialogContent>
+			</AlertDialog>
 		</div>
 	);
 }

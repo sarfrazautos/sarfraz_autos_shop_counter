@@ -1,0 +1,432 @@
+import crypto from 'node:crypto';
+import { NextRequest, NextResponse } from 'next/server';
+import { z } from 'zod';
+import { and, eq, inArray, sql } from 'drizzle-orm';
+import { db, getTxDb } from '@/db';
+import {
+	saleReturns,
+	saleReturnItems,
+	claimItems,
+	products,
+	productBranchStock,
+	branches,
+	customers,
+	customerLedgerTransactions,
+} from '@/schema';
+import { requireMasterAdmin } from '@/lib/session';
+import { parseBackDateInput } from '@/lib/date-utils';
+import { rebuildCustomerLedgerBalances } from '@/lib/customers/recalculate-customer-ledger';
+import { recordBankTransaction, reverseBankTransactionsByReference } from '@/lib/bank-ledger';
+
+const patchSaleReturnSchema = z.object({
+	customerId: z.string().trim().min(1).max(50).optional(),
+	branchId: z.string().trim().min(1).max(50).optional(),
+	returnType: z.enum(['Normal Return', 'Claim']).optional(),
+	refundMode: z.enum(['Ledger Credit', 'Cash Refund', 'Bank Refund']).optional(),
+	bankAccountId: z.string().trim().max(50).nullable().optional(),
+	returnDate: z.string().trim().max(30).nullable().optional(),
+	reason: z.string().trim().max(500).nullable().optional(),
+	discountAmount: z.coerce.number().finite().min(0).max(10_000_000).optional(),
+	items: z
+		.array(
+			z.object({
+				productId: z.string().trim().min(1).max(50),
+				quantity: z.coerce.number().int().min(1).max(100_000),
+				unitRate: z.coerce.number().finite().min(0).max(10_000_000),
+			})
+		)
+		.min(1, 'At least 1 returned item is required')
+		.max(200),
+});
+
+export async function PATCH(
+	req: NextRequest,
+	{ params }: { params: Promise<{ id: string }> }
+) {
+	try {
+		const authCheck = await requireMasterAdmin(req);
+		if (authCheck.errorResponse) return authCheck.errorResponse;
+
+		const { id } = await params;
+		const cleanId = decodeURIComponent(id).trim();
+		const body = await req.json();
+		const parsed = patchSaleReturnSchema.safeParse(body);
+		if (!parsed.success) {
+			return NextResponse.json(
+				{ success: false, error: parsed.error.issues[0]?.message || 'Invalid update payload' },
+				{ status: 400 }
+			);
+		}
+
+		const existing = await db.query.saleReturns.findFirst({
+			where: eq(saleReturns.id, cleanId),
+			with: { items: true },
+		});
+
+		if (!existing) {
+			return NextResponse.json({ success: false, error: 'Sale return not found' }, { status: 404 });
+		}
+
+		const data = parsed.data;
+		const nextCustomerId = data.customerId ?? existing.customerId;
+		const nextBranchId = data.branchId ?? existing.branchId;
+		const nextReturnType = (data.returnType ?? existing.returnType ?? 'Normal Return') as 'Normal Return' | 'Claim';
+		const nextRefundMode = (data.refundMode ?? existing.refundMode) as 'Ledger Credit' | 'Cash Refund' | 'Bank Refund';
+		const nextBankAccountId = data.bankAccountId ?? null;
+		const effectiveReturnDate = data.returnDate ? parseBackDateInput(data.returnDate) : existing.returnDate;
+
+		if (nextRefundMode === 'Ledger Credit' && nextCustomerId === 'walkin') {
+			return NextResponse.json(
+				{ success: false, error: 'Walk-in returns must use Cash Refund or Bank Refund.' },
+				{ status: 400 }
+			);
+		}
+
+		const [branchRecord, customerRecord] = await Promise.all([
+			db.query.branches.findFirst({ where: eq(branches.id, nextBranchId) }),
+			nextCustomerId !== 'walkin'
+				? db.query.customers.findFirst({ where: eq(customers.id, nextCustomerId) })
+				: Promise.resolve(null),
+		]);
+
+		if (!branchRecord) {
+			return NextResponse.json({ success: false, error: 'Selected branch not found' }, { status: 404 });
+		}
+		if (nextCustomerId !== 'walkin' && !customerRecord) {
+			return NextResponse.json({ success: false, error: 'Selected customer not found' }, { status: 404 });
+		}
+
+		const prodIds = Array.from(new Set(data.items.map((it) => it.productId)));
+		const catalogProducts = await db.select().from(products).where(inArray(products.id, prodIds));
+		const prodMap = new Map(catalogProducts.map((p) => [p.id, p]));
+		for (const pid of prodIds) {
+			if (!prodMap.has(pid)) {
+				return NextResponse.json({ success: false, error: `Unknown product ID: ${pid}` }, { status: 400 });
+			}
+		}
+
+		let totalQuantity = 0;
+		let grossTotal = 0;
+		const newStockAddByProd = new Map<string, number>();
+
+		const newItemRows = data.items.map((it, idx) => {
+			const prod = prodMap.get(it.productId)!;
+			const unitRate = Number(it.unitRate.toFixed(2));
+			const lineTotal = Number((unitRate * it.quantity).toFixed(2));
+			totalQuantity += it.quantity;
+			grossTotal = Number((grossTotal + lineTotal).toFixed(2));
+			newStockAddByProd.set(prod.id, (newStockAddByProd.get(prod.id) || 0) + it.quantity);
+
+			return {
+				id: `SRI-${existing.id}-${crypto.randomUUID().slice(0, 6)}-${idx + 1}`,
+				returnId: existing.id,
+				productId: prod.id,
+				productName: prod.name,
+				sku: prod.sku,
+				bikeModel: prod.bikeModel,
+				unitRate: unitRate.toFixed(2),
+				quantity: it.quantity,
+				lineTotal: lineTotal.toFixed(2),
+			};
+		});
+
+		const cleanDiscount = Math.min(grossTotal, Math.max(0, Number((data.discountAmount ?? 0).toFixed(2))));
+		const netReturnAmount = Math.max(0, Number((grossTotal - cleanDiscount).toFixed(2)));
+		const nextCustomerName = customerRecord ? customerRecord.name : 'Walk-in Retail Rider';
+		const rawReason = data.reason !== undefined ? data.reason?.trim() || '' : (existing.reason || '').replace(/\s*\[Disc:\s*-Rs\.[^\]]+\]/gi, '').trim();
+		const finalReason =
+			cleanDiscount > 0
+				? `${rawReason ? `${rawReason} ` : ''}[Disc: -Rs. ${cleanDiscount.toLocaleString()}]`
+				: rawReason || null;
+
+		await getTxDb().transaction(async (tx) => {
+			// 1. Reverse old claimItems or Normal Return stock
+			if (existing.returnType === 'Claim') {
+				await tx.delete(claimItems).where(eq(claimItems.returnId, existing.id));
+			} else {
+				const oldQtyByProd = new Map<string, number>();
+				for (const oldIt of existing.items) {
+					if (oldIt.productId) {
+						oldQtyByProd.set(oldIt.productId, (oldQtyByProd.get(oldIt.productId) || 0) + Number(oldIt.quantity || 0));
+					}
+				}
+				for (const [prodId, qty] of oldQtyByProd.entries()) {
+					if (qty <= 0) continue;
+					await tx
+						.update(productBranchStock)
+						.set({
+							stockQuantity: sql`${productBranchStock.stockQuantity} - ${qty}`,
+							updatedAt: new Date(),
+						})
+						.where(and(eq(productBranchStock.productId, prodId), eq(productBranchStock.branchId, existing.branchId)));
+
+					const updatedProd = await tx
+						.update(products)
+						.set({
+							totalStock: sql`${products.totalStock} - ${qty}`,
+							updatedAt: new Date(),
+						})
+						.where(eq(products.id, prodId))
+						.returning({ totalStock: products.totalStock, lowStockThreshold: products.lowStockThreshold });
+
+					if (updatedProd[0]) {
+						const nt = updatedProd[0].totalStock;
+						await tx
+							.update(products)
+							.set({ status: nt <= 0 ? 'Out of Stock' : nt <= updatedProd[0].lowStockThreshold ? 'Low Stock' : 'In Stock' })
+							.where(eq(products.id, prodId));
+					}
+				}
+			}
+
+			// 2. Apply new claimItems or Normal Return stock
+			if (nextReturnType === 'Claim') {
+				const discountScale = grossTotal > 0 ? netReturnAmount / grossTotal : 1;
+				await tx.insert(claimItems).values(
+					newItemRows.map((row, idx) => ({
+						id: `CLM-${existing.id}-${crypto.randomUUID().slice(0, 6)}-${idx + 1}`,
+						returnId: existing.id,
+						returnNumber: existing.returnNumber,
+						productId: row.productId,
+						productName: row.productName,
+						sku: row.sku,
+						bikeModel: row.bikeModel,
+						customerId: customerRecord ? customerRecord.id : 'walkin',
+						customerName: nextCustomerName,
+						branchId: nextBranchId,
+						quantity: row.quantity,
+						unitRate: row.unitRate,
+						lineTotal: (Number(row.lineTotal) * discountScale).toFixed(2),
+						reason: rawReason || null,
+						status: 'Pending',
+						sentAt: null,
+						companyNote: null,
+						claimDate: effectiveReturnDate,
+						createdAt: new Date(),
+					}))
+				);
+			} else {
+				for (const [prodId, qty] of newStockAddByProd.entries()) {
+					const existingBs = await tx.query.productBranchStock.findFirst({
+						where: and(eq(productBranchStock.productId, prodId), eq(productBranchStock.branchId, nextBranchId)),
+					});
+					if (existingBs) {
+						await tx
+							.update(productBranchStock)
+							.set({
+								stockQuantity: sql`${productBranchStock.stockQuantity} + ${qty}`,
+								updatedAt: new Date(),
+							})
+							.where(eq(productBranchStock.id, existingBs.id));
+					} else {
+						await tx.insert(productBranchStock).values({
+							id: `PBS-${crypto.randomUUID().slice(0, 12)}`,
+							productId: prodId,
+							branchId: nextBranchId,
+							stockQuantity: qty,
+							updatedAt: new Date(),
+						});
+					}
+
+					const updatedProd = await tx
+						.update(products)
+						.set({
+							totalStock: sql`${products.totalStock} + ${qty}`,
+							updatedAt: new Date(),
+						})
+						.where(eq(products.id, prodId))
+						.returning({ totalStock: products.totalStock, lowStockThreshold: products.lowStockThreshold });
+
+					if (updatedProd[0]) {
+						const nt = updatedProd[0].totalStock;
+						await tx
+							.update(products)
+							.set({ status: nt <= 0 ? 'Out of Stock' : nt <= updatedProd[0].lowStockThreshold ? 'Low Stock' : 'In Stock' })
+							.where(eq(products.id, prodId));
+					}
+				}
+			}
+
+			// 3. Replace saleReturnItems & update saleReturns header
+			await tx.delete(saleReturnItems).where(eq(saleReturnItems.returnId, existing.id));
+			await tx.insert(saleReturnItems).values(newItemRows);
+
+			await tx
+				.update(saleReturns)
+				.set({
+					customerId: customerRecord ? customerRecord.id : 'walkin',
+					customerName: nextCustomerName,
+					branchId: nextBranchId,
+					returnType: nextReturnType,
+					refundMode: nextRefundMode,
+					totalItems: newItemRows.length,
+					totalQuantity,
+					totalAmount: netReturnAmount.toFixed(2),
+					reason: finalReason,
+					returnDate: effectiveReturnDate,
+				})
+				.where(eq(saleReturns.id, existing.id));
+
+			// 4. Sync Customer Ledger ('Return Adjustment')
+			await tx
+				.delete(customerLedgerTransactions)
+				.where(
+					and(
+						eq(customerLedgerTransactions.voucherNumber, existing.returnNumber),
+						eq(customerLedgerTransactions.transactionType, 'Return Adjustment')
+					)
+				);
+
+			if (existing.customerId && existing.customerId !== 'walkin' && existing.customerId !== nextCustomerId) {
+				await rebuildCustomerLedgerBalances(tx, existing.customerId);
+			}
+
+			if (nextRefundMode === 'Ledger Credit' && customerRecord && netReturnAmount > 0) {
+				await tx.insert(customerLedgerTransactions).values({
+					id: `CLT-${crypto.randomUUID().slice(0, 12)}`,
+					customerId: customerRecord.id,
+					orderId: existing.orderId,
+					voucherNumber: existing.returnNumber,
+					transactionType: 'Return Adjustment',
+					description: `Sale Return #${existing.returnNumber}${
+						existing.invoiceNumber ? ` (Inv #${existing.invoiceNumber})` : ''
+					} — ${totalQuantity} pcs returned${
+						cleanDiscount > 0 ? ` (Disc -Rs. ${cleanDiscount.toLocaleString()})` : ''
+					} [edited by ${authCheck.user.email}]`,
+					debitAmount: '0.00',
+					creditAmount: netReturnAmount.toFixed(2),
+					runningBalance: '0.00',
+					collectorName: authCheck.user.name || 'Counter Cashier',
+					proofUrl: null,
+					transactionDate: effectiveReturnDate,
+				});
+			}
+
+			if (customerRecord) {
+				await rebuildCustomerLedgerBalances(tx, customerRecord.id);
+			}
+
+			// 5. Sync Bank Ledger
+			await reverseBankTransactionsByReference(tx, existing.id);
+			if (nextRefundMode === 'Bank Refund' && nextBankAccountId && netReturnAmount > 0) {
+				await recordBankTransaction(tx, {
+					bankAccountId: nextBankAccountId,
+					sourceType: 'Customer Refund',
+					referenceId: existing.id,
+					voucherNumber: existing.returnNumber,
+					partyName: nextCustomerName,
+					description: `Sale Return Bank Refund #${existing.returnNumber} [edited by ${authCheck.user.email}]`,
+					inflowAmount: 0,
+					outflowAmount: netReturnAmount,
+					createdByUserId: authCheck.user.email,
+					transactionDate: effectiveReturnDate,
+				});
+			}
+		});
+
+		return NextResponse.json({
+			success: true,
+			message: `Sale Return #${existing.returnNumber} updated successfully!`,
+		});
+	} catch (error) {
+		console.error('PATCH /api/sale-returns/[id] error:', error);
+		return NextResponse.json(
+			{ success: false, error: 'Failed to update sale return' },
+			{ status: 500 }
+		);
+	}
+}
+
+export async function DELETE(
+	req: NextRequest,
+	{ params }: { params: Promise<{ id: string }> }
+) {
+	try {
+		const authCheck = await requireMasterAdmin(req);
+		if (authCheck.errorResponse) return authCheck.errorResponse;
+
+		const { id } = await params;
+		const cleanId = decodeURIComponent(id).trim();
+
+		const existing = await db.query.saleReturns.findFirst({
+			where: eq(saleReturns.id, cleanId),
+			with: { items: true },
+		});
+
+		if (!existing) {
+			return NextResponse.json({ success: false, error: 'Sale return not found' }, { status: 404 });
+		}
+
+		await getTxDb().transaction(async (tx) => {
+			// 1. Reverse claimItems or Normal Return stock
+			if (existing.returnType === 'Claim') {
+				await tx.delete(claimItems).where(eq(claimItems.returnId, existing.id));
+			} else {
+				const qtyByProd = new Map<string, number>();
+				for (const item of existing.items) {
+					if (item.productId) {
+						qtyByProd.set(item.productId, (qtyByProd.get(item.productId) || 0) + Number(item.quantity || 0));
+					}
+				}
+				for (const [prodId, qty] of qtyByProd.entries()) {
+					if (qty <= 0) continue;
+					await tx
+						.update(productBranchStock)
+						.set({
+							stockQuantity: sql`${productBranchStock.stockQuantity} - ${qty}`,
+							updatedAt: new Date(),
+						})
+						.where(and(eq(productBranchStock.productId, prodId), eq(productBranchStock.branchId, existing.branchId)));
+
+					const updatedProd = await tx
+						.update(products)
+						.set({
+							totalStock: sql`${products.totalStock} - ${qty}`,
+							updatedAt: new Date(),
+						})
+						.where(eq(products.id, prodId))
+						.returning({ totalStock: products.totalStock, lowStockThreshold: products.lowStockThreshold });
+
+					if (updatedProd[0]) {
+						const nt = updatedProd[0].totalStock;
+						await tx
+							.update(products)
+							.set({ status: nt <= 0 ? 'Out of Stock' : nt <= updatedProd[0].lowStockThreshold ? 'Low Stock' : 'In Stock' })
+							.where(eq(products.id, prodId));
+					}
+				}
+			}
+
+			// 2. Remove linked Return Adjustment from customer ledger & rebuild balance
+			await tx
+				.delete(customerLedgerTransactions)
+				.where(
+					and(
+						eq(customerLedgerTransactions.voucherNumber, existing.returnNumber),
+						eq(customerLedgerTransactions.transactionType, 'Return Adjustment')
+					)
+				);
+
+			if (existing.customerId && existing.customerId !== 'walkin') {
+				await rebuildCustomerLedgerBalances(tx, existing.customerId);
+			}
+
+			// 3. Reverse any Bank Refund transaction
+			await reverseBankTransactionsByReference(tx, existing.id);
+
+			// 4. Delete saleReturn (cascade deletes saleReturnItems)
+			await tx.delete(saleReturns).where(eq(saleReturns.id, existing.id));
+		});
+
+		return NextResponse.json({
+			success: true,
+			message: `Sale Return #${existing.returnNumber} deleted and stock/ledger reversed.`,
+		});
+	} catch (error) {
+		console.error('DELETE /api/sale-returns/[id] error:', error);
+		return NextResponse.json(
+			{ success: false, error: 'Failed to delete sale return' },
+			{ status: 500 }
+		);
+	}
+}
