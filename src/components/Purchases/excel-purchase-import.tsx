@@ -17,6 +17,8 @@ import {
 	Calendar,
 	AlertTriangle,
 	Lock,
+	Search,
+	X,
 } from "lucide-react";
 import { toast } from "sonner";
 import type { ExcelImportRow } from "./types";
@@ -182,6 +184,10 @@ export function ExcelPurchaseImport({
 	const [discountInput, setDiscountInput] = useState<string>("0");
 	const [remarks, setRemarks] = useState<string>("");
 	const [billTotals, setBillTotals] = useState<{ gross?: number; discount?: number; net?: number }>({});
+	const [editingPickerRowId, setEditingPickerRowId] = useState<string | null>(null);
+	const [pickerSearch, setPickerSearch] = useState<string>("");
+	const [pickerResults, setPickerResults] = useState<ProductItem[] | null>(null);
+	const [isSearchingPicker, setIsSearchingPicker] = useState<boolean>(false);
 
 	useEffect(() => {
 		const todayPkt = new Date(Date.now() + 5 * 60 * 60 * 1000).toISOString().split("T")[0];
@@ -408,10 +414,61 @@ export function ExcelPurchaseImport({
 							productName: matched.name,
 							sku: matched.sku,
 							bikeModel: matched.bikeModel,
+							isFixedRate: Boolean(matched.isFixedRate),
 							needsReview: r.quantity <= 0 || r.purchaseRate < 0,
 						}
 					: r
 			)
+		);
+		setEditingPickerRowId(null);
+		setPickerSearch("");
+		setPickerResults(null);
+	};
+
+	const handleClearCatalogProduct = (rowId: string) => {
+		setRows((prev) =>
+			prev.map((r) =>
+				r.id === rowId
+					? {
+							...r,
+							productId: undefined,
+							needsReview: true,
+						}
+					: r
+			)
+		);
+		setEditingPickerRowId(rowId);
+		setPickerSearch("");
+		setPickerResults(null);
+	};
+
+	const handleRunPickerSearch = async (queryText: string) => {
+		const trimmed = queryText.trim();
+		if (!trimmed) {
+			setPickerResults(null);
+			return;
+		}
+		setIsSearchingPicker(true);
+		try {
+			const res = await fetch(`/api/products?search=${encodeURIComponent(trimmed)}&limit=25`);
+			const json = await res.json();
+			if (res.ok && json.success && Array.isArray(json.data)) {
+				setPickerResults(json.data);
+				return;
+			}
+		} catch {
+			// Fallback to local catalogProducts below
+		} finally {
+			setIsSearchingPicker(false);
+		}
+		const tokens = trimmed.toLowerCase().split(/\s+/).filter(Boolean);
+		setPickerResults(
+			catalogProducts
+				.filter((p) => {
+					const hay = `${p.name} ${p.sku} ${p.bikeModel}`.toLowerCase();
+					return tokens.every((t) => hay.includes(t));
+				})
+				.slice(0, 25)
 		);
 	};
 
@@ -1019,21 +1076,135 @@ export function ExcelPurchaseImport({
 														<Lock className="size-2.5" />
 														<span>{row.isFixedRate ? "Fixed (No Disc)" : "Fixed"}</span>
 													</button>
-													{!row.productId && (
-														<select
-															value=""
-															onChange={(e) => handleAssignCatalogProduct(row.id, e.target.value)}
-															className="h-6 px-1.5 rounded border border-amber-500/50 bg-amber-500/10 text-[10px] font-semibold text-amber-800 dark:text-amber-300"
-														>
-															<option value="">Link catalog item...</option>
-															{catalogProducts.map((p) => (
-																<option key={p.id} value={p.id}>
-																	{p.name} ({p.sku})
-																</option>
-															))}
-														</select>
+													{row.productId && (
+														<div className="inline-flex items-center gap-1">
+															<button
+																type="button"
+																onClick={() => {
+																	if (editingPickerRowId === row.id) {
+																		setEditingPickerRowId(null);
+																		setPickerSearch("");
+																		setPickerResults(null);
+																	} else {
+																		setEditingPickerRowId(row.id);
+																		setPickerSearch("");
+																		setPickerResults(null);
+																	}
+																}}
+																className="text-[9.5px] font-semibold px-2 py-0.5 rounded-full border border-sky-500/40 bg-sky-500/10 text-sky-700 dark:text-sky-300 hover:bg-sky-500/20 cursor-pointer inline-flex items-center gap-1"
+																title="Change linked catalog product"
+															>
+																<Search className="size-2.5" />
+																<span>{editingPickerRowId === row.id ? "Close" : "Change"}</span>
+															</button>
+															<button
+																type="button"
+																onClick={() => handleClearCatalogProduct(row.id)}
+																className="text-[9.5px] font-semibold px-1.5 py-0.5 rounded-full border border-rose-500/40 bg-rose-500/10 text-rose-700 dark:text-rose-300 hover:bg-rose-500/20 cursor-pointer inline-flex items-center"
+																title="Unlink / remove wrong product match"
+															>
+																<X className="size-2.5" />
+															</button>
+														</div>
 													)}
 												</div>
+												{(!row.productId || editingPickerRowId === row.id) && (
+													<div className="mt-1.5 rounded-lg border border-amber-500/40 bg-amber-500/5 p-1.5 space-y-1">
+														<div className="flex items-center gap-1">
+															<div className="relative flex-1">
+																<Search className="size-3 text-muted-foreground absolute left-2 top-1/2 -translate-y-1/2" />
+																<Input
+																	type="text"
+																	value={editingPickerRowId === row.id ? pickerSearch : ""}
+																	onFocus={() => {
+																		if (editingPickerRowId !== row.id) {
+																			setEditingPickerRowId(row.id);
+																			setPickerSearch("");
+																			setPickerResults(null);
+																		}
+																	}}
+																	onChange={(e) => {
+																		setEditingPickerRowId(row.id);
+																		setPickerSearch(e.target.value);
+																		if (!e.target.value.trim()) setPickerResults(null);
+																	}}
+																	onKeyDown={(e) => {
+																		if (e.key === "Enter") {
+																			e.preventDefault();
+																			handleRunPickerSearch(
+																				editingPickerRowId === row.id ? pickerSearch : ""
+																			);
+																		}
+																	}}
+																	placeholder="Type product name (e.g. brake shoe) and click Search..."
+																	className="h-7 pl-6 text-[11px] bg-background"
+																/>
+															</div>
+															<Button
+																type="button"
+																size="xs"
+																disabled={
+																	isSearchingPicker ||
+																	!(editingPickerRowId === row.id ? pickerSearch.trim() : "")
+																}
+																onClick={() =>
+																	handleRunPickerSearch(
+																		editingPickerRowId === row.id ? pickerSearch : ""
+																	)
+																}
+																className="h-7 px-2.5 text-[10px] font-bold gap-1 cursor-pointer"
+															>
+																{isSearchingPicker && editingPickerRowId === row.id ? (
+																	<Loader2 className="size-3 animate-spin" />
+																) : (
+																	<Search className="size-3" />
+																)}
+																Search
+															</Button>
+															{row.productId && (
+																<button
+																	type="button"
+																	onClick={() => {
+																		setEditingPickerRowId(null);
+																		setPickerSearch("");
+																		setPickerResults(null);
+																	}}
+																	className="h-7 px-2 text-[10px] font-semibold rounded border bg-background hover:bg-muted cursor-pointer"
+																>
+																	Cancel
+																</button>
+															)}
+														</div>
+														{editingPickerRowId === row.id && pickerResults !== null && (
+															<div className="max-h-44 overflow-y-auto rounded border bg-background divide-y">
+																{pickerResults.length === 0 ? (
+																	<div className="px-2.5 py-2 text-[10px] text-muted-foreground">
+																		No matching catalog items found.
+																	</div>
+																) : (
+																	pickerResults.map((p) => (
+																		<button
+																			key={p.id}
+																			type="button"
+																			onClick={() => handleAssignCatalogProduct(row.id, p.id)}
+																			className="w-full px-2.5 py-1.5 text-left text-[11px] hover:bg-primary/10 flex items-center justify-between gap-2 cursor-pointer"
+																		>
+																			<div className="min-w-0">
+																				<div className="font-semibold text-foreground truncate">{p.name}</div>
+																				<div className="text-[10px] font-mono text-muted-foreground">
+																					{p.sku} • {p.bikeModel}
+																				</div>
+																			</div>
+																			<span className="text-[10px] font-mono font-bold text-primary shrink-0">
+																				Cost: Rs. {Number(p.costPrice || 0).toLocaleString()}
+																			</span>
+																		</button>
+																	))
+																)}
+															</div>
+														)}
+													</div>
+												)}
 											</td>
 											<td className="py-2 px-3 text-right">
 												<Input
