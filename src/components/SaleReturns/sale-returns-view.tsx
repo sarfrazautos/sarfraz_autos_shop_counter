@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect, useMemo, useCallback } from "react";
+import React, { useState, useEffect, useMemo, useCallback, useRef } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
@@ -27,6 +27,7 @@ import { escapeHtml } from "@/lib/security/html-escape";
 import { CustomerSearchSelect } from "@/components/Counter/customer-search-select";
 import { calculateNetRate } from "@/components/Counter/counter-view";
 import { ClaimManagementPanel } from "./claim-management-panel";
+import { fetchBankAccounts, type BankAccountItem } from "@/lib/api/bank-accounts/bank-accounts-api";
 import type { BranchOption } from "@/components/StockTransfers/types";
 import type { ProductItem } from "@/components/Products/types";
 import type { CustomerProfile } from "@/components/Counter/types";
@@ -92,6 +93,8 @@ export function SaleReturnsView() {
 	const [pendingClaimsCount, setPendingClaimsCount] = useState<number>(0);
 	const [returnType, setReturnType] = useState<"Normal Return" | "Claim">("Normal Return");
 	const [refundMode, setRefundMode] = useState<"Ledger Credit" | "Cash Refund" | "Bank Refund">("Cash Refund");
+	const [bankAccounts, setBankAccounts] = useState<BankAccountItem[]>([]);
+	const [selectedBankId, setSelectedBankId] = useState<string>("");
 	const [returnDate, setReturnDate] = useState<string>("");
 	const [isDatePickerOpen, setIsDatePickerOpen] = useState(false);
 	const [reason, setReason] = useState<string>("");
@@ -101,8 +104,9 @@ export function SaleReturnsView() {
 	const [discountInput, setDiscountInput] = useState<string>("");
 	const [isSubmitting, setIsSubmitting] = useState(false);
 
-	const productById = useMemo(() => {
-		return new Map(products.map((p) => [p.id, p]));
+	const productByIdRef = useRef<Map<string, ProductItem>>(new Map());
+	useEffect(() => {
+		productByIdRef.current = new Map(products.map((p) => [p.id, p]));
 	}, [products]);
 
 	// History search
@@ -150,8 +154,16 @@ export function SaleReturnsView() {
 			if (ord.branchId) setBranchId(ord.branchId);
 			const invSubtotal = Number(ord.subtotalAmount ?? ord.totalAmount ?? 0);
 			const invDiscount = Number(ord.discountAmount ?? 0);
-			if (invDiscount > 0 && invSubtotal > 0) {
-				const pct = Number(((invDiscount / invSubtotal) * 100).toFixed(2));
+			const invDiscountable = Array.isArray(ord.items)
+				? ord.items.reduce(
+						(s: number, it: { isFixedRate?: boolean; total?: number; rate?: number; quantity?: number }) =>
+							it.isFixedRate ? s : s + Number(it.total ?? (Number(it.rate || 0) * Number(it.quantity || 0))),
+						0
+				  )
+				: invSubtotal;
+			const discBase = invDiscountable > 0 ? invDiscountable : invSubtotal;
+			if (invDiscount > 0 && discBase > 0) {
+				const pct = Number(((invDiscount / discBase) * 100).toFixed(2));
 				setDiscountType("percent");
 				setDiscountInput(String(pct));
 			} else {
@@ -173,7 +185,7 @@ export function SaleReturnsView() {
 								quantity?: number;
 								isFixedRate?: boolean;
 							}) => {
-								const catalogProd = productById.get(it.productId);
+								const catalogProd = productByIdRef.current.get(it.productId);
 								const itemRate = Number(it.rate ?? it.unitRate ?? 0);
 								const stdRate = Number(catalogProd?.price || itemRate);
 								const scheme = catalogProd?.tradeScheme || null;
@@ -201,7 +213,7 @@ export function SaleReturnsView() {
 		} finally {
 			setIsLookingUpInv(false);
 		}
-	}, [productById]);
+	}, []);
 
 	useEffect(() => {
 		let cancelled = false;
@@ -245,6 +257,15 @@ export function SaleReturnsView() {
 			.then((cData) => {
 				if (!cancelled && cData.success && cData.summary) {
 					setPendingClaimsCount(Number(cData.summary.pendingCount || 0));
+				}
+			})
+			.catch(() => {});
+
+		fetchBankAccounts(true)
+			.then((bRes) => {
+				if (!cancelled && bRes.success && Array.isArray(bRes.data)) {
+					setBankAccounts(bRes.data);
+					if (bRes.data.length > 0) setSelectedBankId(bRes.data[0].id);
 				}
 			})
 			.catch(() => {});
@@ -400,6 +421,7 @@ export function SaleReturnsView() {
 					branchId,
 					returnType,
 					refundMode,
+					bankAccountId: refundMode === "Bank Refund" ? selectedBankId || null : null,
 					returnDate: returnDate || undefined,
 					reason: reason || undefined,
 					discountAmount,
@@ -937,6 +959,25 @@ export function SaleReturnsView() {
 								<option value="Bank Refund">Bank Refund</option>
 							</select>
 						</div>
+						{refundMode === "Bank Refund" && (
+							<div className="space-y-1">
+								<label className="text-[11px] font-semibold text-foreground">
+									Select Bank Account (for Refund Outflow)
+								</label>
+								<select
+									value={selectedBankId}
+									onChange={(e) => setSelectedBankId(e.target.value)}
+									className="w-full h-9 px-2.5 rounded-lg border text-xs bg-background font-semibold"
+								>
+									<option value="">-- Select Bank Account --</option>
+									{bankAccounts.map((b) => (
+										<option key={b.id} value={b.id}>
+											{b.bankName} — {b.accountNumber} (Rs. {(b.currentBalance ?? 0).toLocaleString()})
+										</option>
+									))}
+								</select>
+							</div>
+						)}
 						<div className="space-y-1">
 							<div className="flex items-center justify-between">
 								<label className="text-[11px] font-semibold text-foreground">

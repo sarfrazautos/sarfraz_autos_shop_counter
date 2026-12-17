@@ -34,6 +34,8 @@ export const createPurchaseSchema = z.object({
 	invoiceNumber: z.string().trim().min(1).max(100).optional(),
 	branchId: z.string().trim().min(1).max(50).default("main"),
 	paidAmount: z.coerce.number().finite().min(0, "Paid amount cannot be negative").max(100_000_000).default(0),
+	paymentMode: z.enum(["Cash", "Online / Bank"]).optional().default("Cash"),
+	bankAccountId: z.string().trim().max(50).nullable().optional(),
 	discountMode: z.enum(["percent", "fixed"]).default("percent"),
 	discountInput: z.coerce.number().finite().min(0).optional(),
 	discountAmount: z.coerce.number().finite().min(0).optional(),

@@ -120,9 +120,17 @@ export function PurchaseEntryForm({ editPurchaseId }: PurchaseEntryFormProps = {
 					const mode = p.discountMode === "fixed" ? "fixed" : "percent";
 					setDiscountMode(mode);
 					const sub = Number(p.subtotalAmount || 0);
+					const discountableSub = Array.isArray(p.items)
+						? p.items.reduce(
+								(s: number, it: { isFixedRate?: boolean; lineTotal?: number }) =>
+									it.isFixedRate ? s : s + Number(it.lineTotal || 0),
+								0
+						  )
+						: sub;
+					const discBase = discountableSub > 0 ? discountableSub : sub;
 					const discAmt = Number(p.discountAmount || 0);
-					if (mode === "percent" && sub > 0 && discAmt > 0) {
-						setDiscountInput(String(Number(((discAmt / sub) * 100).toFixed(2))));
+					if (mode === "percent" && discBase > 0 && discAmt > 0) {
+						setDiscountInput(String(Number(((discAmt / discBase) * 100).toFixed(2))));
 					} else {
 						setDiscountInput(String(discAmt || 0));
 					}

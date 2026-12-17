@@ -2,7 +2,7 @@
 
 import { useQuery } from "@tanstack/react-query";
 import { queryKeys } from "@/lib/query-keys";
-import { fetchOrders } from "@/lib/api/orders/orders-api";
+import { fetchDashboardAnalytics } from "@/lib/api/dashboard/analytics-api";
 import { fetchProducts } from "@/lib/api/products/products-api";
 import { cn } from "@/lib/utils";
 import {
@@ -19,9 +19,9 @@ import {
 } from "lucide-react";
 
 export function DashboardStats() {
-	const { data: ordersData } = useQuery({
-		queryKey: queryKeys.orders.list({ page: 1 }),
-		queryFn: () => fetchOrders({ page: 1 }),
+	const { data: analyticsData } = useQuery({
+		queryKey: ["dashboard-analytics", 30],
+		queryFn: () => fetchDashboardAnalytics(30),
 		staleTime: 1000 * 60 * 5,
 	});
 
@@ -31,12 +31,10 @@ export function DashboardStats() {
 		staleTime: 1000 * 60 * 5,
 	});
 
-	const orders = ordersData?.data || [];
-	// Exclude cancelled orders from total revenue, completed count, and dispatched units
-	const validOrders = orders.filter((o) => o.status !== "Cancelled");
-	const totalSales = validOrders.reduce((sum, o) => sum + (o.totalAmount || 0), 0);
-	const totalOrdersCount = validOrders.length;
-	const totalUnits = validOrders.reduce((sum, o) => sum + (o.totalQuantity || 0), 0);
+	const summary = analyticsData?.data?.summary;
+	const totalSales = summary?.totalSalesPKR || 0;
+	const totalOrdersCount = summary?.totalOrders || 0;
+	const totalUnits = summary?.totalUnitsSold || 0;
 	const totalProducts = productsData?.pagination?.totalCount || 0;
 
 	const stats = [

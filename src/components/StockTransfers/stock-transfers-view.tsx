@@ -79,7 +79,7 @@ export function StockTransfersView() {
 	const [editRemarks, setEditRemarks] = useState("");
 	const [editDate, setEditDate] = useState("");
 	const [editItems, setEditItems] = useState<
-		{ productId: string; productName: string; sku: string; quantity: number; unitCost: number }[]
+		{ productId: string; productName: string; sku: string; quantity: number; freeQuantity: number; unitCost: number }[]
 	>([]);
 	const [isSavingEdit, setIsSavingEdit] = useState(false);
 	const [deleteTarget, setDeleteTarget] = useState<StockTransferRecord | null>(null);
@@ -343,13 +343,23 @@ export function StockTransfersView() {
 		setEditRemarks(trf.remarks || "");
 		setEditDate(new Date(trf.transferDate).toISOString().split("T")[0]);
 		setEditItems(
-			trf.items.map((it) => ({
-				productId: it.productId,
-				productName: it.productName,
-				sku: it.sku,
-				quantity: it.quantity,
-				unitCost: Number(it.unitCost || 0),
-			}))
+			trf.items.map((it) => {
+				const cost = Number(it.unitCost || 0);
+				const lineTot = Number(it.lineTotal || 0);
+				const billedQty =
+					cost > 0 && lineTot > 0 && lineTot < it.quantity * cost
+						? Math.max(1, Math.round(lineTot / cost))
+						: it.quantity;
+				const freeQuantity = Math.max(0, it.quantity - billedQty);
+				return {
+					productId: it.productId,
+					productName: it.productName,
+					sku: it.sku,
+					quantity: billedQty,
+					freeQuantity,
+					unitCost: cost,
+				};
+			})
 		);
 	};
 
@@ -392,6 +402,7 @@ export function StockTransfersView() {
 					items: editItems.map((it) => ({
 						productId: it.productId,
 						quantity: it.quantity,
+						freeQuantity: it.freeQuantity || 0,
 						unitCost: it.unitCost,
 					})),
 				}),

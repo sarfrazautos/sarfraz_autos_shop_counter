@@ -7,6 +7,7 @@ import {
   orders,
   customerLedgerTransactions,
   vendorLedgerTransactions,
+  saleReturns,
   branches,
 } from '@/schema';
 import { and, desc, eq, ne, sql } from 'drizzle-orm';
@@ -43,7 +44,7 @@ async function computeLiveDayCashFlows(branchId: string, registerDate: string) {
 
   const cashOrders = dayOrders
     .map((o) => {
-      const netCash = Math.max(0, Number(o.cashReceived || 0) - Number(o.changeReturned || 0));
+      const netCash = Number((Number(o.cashReceived || 0) - Number(o.changeReturned || 0)).toFixed(2));
       return {
         id: o.id,
         invoiceNumber: o.invoiceNumber,
@@ -53,7 +54,7 @@ async function computeLiveDayCashFlows(branchId: string, registerDate: string) {
         time: o.createdAt.toISOString(),
       };
     })
-    .filter((o) => o.netCash > 0);
+    .filter((o) => o.netCash !== 0);
 
   const cashSalesTotal = cashOrders.reduce((s, o) => s + o.netCash, 0);
 
@@ -117,10 +118,46 @@ async function computeLiveDayCashFlows(branchId: string, registerDate: string) {
 
   const vendorCashPaidTotal = vendorCashPayments.reduce((s, v) => s + v.amount, 0);
 
+  // 4. Customer Cash Payouts (PKT date match)
+  const customerPayoutRows = await db
+    .select({
+      debitAmount: customerLedgerTransactions.debitAmount,
+    })
+    .from(customerLedgerTransactions)
+    .where(
+      and(
+        sql`to_char(${customerLedgerTransactions.transactionDate} AT TIME ZONE 'Asia/Karachi', 'YYYY-MM-DD') = ${registerDate}`,
+        eq(customerLedgerTransactions.transactionType, 'Cash Payout')
+      )
+    );
+  const customerCashPayoutsTotal = customerPayoutRows.reduce(
+    (s, r) => s + Number(r.debitAmount || 0),
+    0
+  );
+
+  // 5. Sale Return Cash Refunds (PKT date & branch match)
+  const returnConds = [
+    sql`to_char(${saleReturns.returnDate} AT TIME ZONE 'Asia/Karachi', 'YYYY-MM-DD') = ${registerDate}`,
+    eq(saleReturns.refundMode, 'Cash Refund'),
+  ];
+  if (branchId !== 'all') {
+    returnConds.push(eq(saleReturns.branchId, branchId));
+  }
+  const returnCashRows = await db
+    .select({ totalAmount: saleReturns.totalAmount })
+    .from(saleReturns)
+    .where(and(...returnConds));
+  const saleReturnCashRefundsTotal = returnCashRows.reduce(
+    (s, r) => s + Number(r.totalAmount || 0),
+    0
+  );
+
   return {
     cashSalesTotal,
     cashRecoveriesTotal,
     vendorCashPaidTotal,
+    customerCashPayoutsTotal,
+    saleReturnCashRefundsTotal,
     cashOrders,
     cashRecoveries,
     vendorCashPayments,
@@ -190,6 +227,8 @@ export async function GET(req: NextRequest) {
       liveFlows.cashRecoveriesTotal +
       manualCashInTotal -
       liveFlows.vendorCashPaidTotal -
+      liveFlows.customerCashPayoutsTotal -
+      liveFlows.saleReturnCashRefundsTotal -
       manualExpensesOutTotal;
 
     return NextResponse.json({
@@ -222,6 +261,8 @@ export async function GET(req: NextRequest) {
           cashRecoveries: liveFlows.cashRecoveriesTotal,
           manualCashIn: manualCashInTotal,
           vendorCashPaid: liveFlows.vendorCashPaidTotal,
+          customerCashPayouts: liveFlows.customerCashPayoutsTotal,
+          saleReturnCashRefunds: liveFlows.saleReturnCashRefundsTotal,
           manualExpensesOut: manualExpensesOutTotal,
           expectedClosingCash,
         },

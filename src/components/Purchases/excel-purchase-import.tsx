@@ -679,6 +679,7 @@ export function ExcelPurchaseImport({
 						quantity: r.quantity,
 						freeQuantity: r.freeQuantity,
 						isNetScheme: r.isNetScheme,
+						isFixedRate: Boolean(r.isFixedRate),
 						schemeNote: r.schemeNote,
 					})),
 				}),
@@ -692,14 +693,17 @@ export function ExcelPurchaseImport({
 			const okMsg = `Imported ${rows.length} spare parts (${totalDeliveredQty} pieces) into ${targetBranchId} inventory!`;
 			setSuccessNotice(okMsg);
 			toast.success(okMsg);
+			const serverTotal = Number(data.purchase?.totalAmount ?? totalBillAmount);
+			const serverPaid = Number(data.purchase?.paidAmount ?? (paidAmount || 0));
+			const serverDue = Number(data.purchase?.balanceDue ?? Math.max(0, serverTotal - serverPaid));
 			setSavedSummary({
 				invoiceNumber: data.purchase?.invoiceNumber || finalInv,
 				vendorName: vendor?.name || "Vendor",
 				vendorPhone: vendor?.phone,
 				purchaseDate: purchaseDate || new Date().toISOString().split("T")[0],
-				netTotal: totalBillAmount,
-				paidAmount: paidAmount || 0,
-				balanceDue: Math.max(0, totalBillAmount - (paidAmount || 0)),
+				netTotal: serverTotal,
+				paidAmount: serverPaid,
+				balanceDue: serverDue,
 				totalUnits: totalDeliveredQty,
 			});
 			setRows([]);

@@ -59,7 +59,7 @@ export async function fetchOrderById(id: string): Promise<{ success: boolean; da
 
 export async function createOrder(payload: any): Promise<{
   success: boolean;
-  data: { orderId: string; invoiceNumber: string; totalAmount: number };
+  data: { orderId: string; invoiceNumber: string; totalAmount: number; changeReturned?: number; netBalanceAdded?: number };
   message?: string;
 }> {
   const res = await fetch('/api/orders', {

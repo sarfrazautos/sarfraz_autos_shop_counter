@@ -36,6 +36,7 @@ export interface OrderRecord {
 	subtotalAmount?: number; // Gross items subtotal before discount
 	shippingCharges: number;
 	cashReceived: number;
+	changeReturned?: number;
 	netBill: number;
 	finalBalance: number;
 	openingBalance?: number;

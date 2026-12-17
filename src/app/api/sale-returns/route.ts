@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
-import { and, desc, eq, inArray, sql } from 'drizzle-orm';
+import { and, desc, eq, inArray, or, sql } from 'drizzle-orm';
 import { db, getTxDb } from '@/db';
 import {
 	saleReturns,
@@ -17,6 +17,8 @@ import {
 } from '@/schema';
 import { requirePermission } from '@/lib/session';
 import { parseBackDateInput } from '@/lib/date-utils';
+import { rebuildCustomerLedgerBalances } from '@/lib/customers/recalculate-customer-ledger';
+import { recordBankTransaction } from '@/lib/bank-ledger';
 
 const createSaleReturnSchema = z.object({
 	orderId: z.string().trim().max(50).nullable().optional(),
@@ -25,6 +27,7 @@ const createSaleReturnSchema = z.object({
 	branchId: z.string().trim().min(1).max(50).default('main'),
 	returnType: z.enum(['Normal Return', 'Claim']).default('Normal Return'),
 	refundMode: z.enum(['Ledger Credit', 'Cash Refund', 'Bank Refund']).default('Ledger Credit'),
+	bankAccountId: z.string().trim().max(50).nullable().optional(),
 	returnDate: z.string().trim().max(30).nullable().optional(),
 	reason: z.string().trim().max(500).nullable().optional(),
 	discountAmount: z.coerce.number().finite().min(0).max(10_000_000).optional(),
@@ -135,6 +138,7 @@ export async function POST(req: NextRequest) {
 			branchId: requestedBranchId,
 			returnType,
 			refundMode,
+			bankAccountId,
 			returnDate,
 			reason,
 			discountAmount,
@@ -151,14 +155,18 @@ export async function POST(req: NextRequest) {
 			);
 		}
 
+		const cleanOrderKey = orderId ? orderId.trim().replace(/^#/, '') : null;
+		const cleanInvKey = invoiceNumber ? invoiceNumber.trim().replace(/^#/, '') : null;
+		const orderLookupKey = cleanOrderKey || cleanInvKey;
+
 		const [branchRecord, customerRecord, linkedOrder] = await Promise.all([
 			db.query.branches.findFirst({ where: eq(branches.id, branchId) }),
 			customerId !== 'walkin'
 				? db.query.customers.findFirst({ where: eq(customers.id, customerId) })
 				: Promise.resolve(null),
-			orderId
+			orderLookupKey
 				? db.query.orders.findFirst({
-						where: eq(orders.id, orderId),
+						where: or(eq(orders.id, orderLookupKey), eq(orders.invoiceNumber, orderLookupKey)),
 						with: { items: true },
 					})
 				: Promise.resolve(null),
@@ -253,6 +261,7 @@ export async function POST(req: NextRequest) {
 			await tx.insert(saleReturnItems).values(returnItemRows);
 
 			if (returnType === 'Claim') {
+				const discountScale = totalAmount > 0 ? netReturnAmount / totalAmount : 1;
 				await tx.insert(claimItems).values(
 					returnItemRows.map((row, idx) => ({
 						id: `CLM-${returnId}-${idx + 1}`,
@@ -267,7 +276,7 @@ export async function POST(req: NextRequest) {
 						branchId,
 						quantity: row.quantity,
 						unitRate: row.unitRate,
-						lineTotal: row.lineTotal,
+						lineTotal: (Number(row.lineTotal) * discountScale).toFixed(2),
 						reason: reason?.trim() || null,
 						status: 'Pending',
 						sentAt: null,
@@ -303,14 +312,48 @@ export async function POST(req: NextRequest) {
 						});
 					}
 
-					await tx
+					const updatedProdRows = await tx
 						.update(products)
 						.set({
 							totalStock: sql`${products.totalStock} + ${qty}`,
 							updatedAt: new Date(),
 						})
-						.where(eq(products.id, prodId));
+						.where(eq(products.id, prodId))
+						.returning({ totalStock: products.totalStock, lowStockThreshold: products.lowStockThreshold });
+
+					if (updatedProdRows[0]) {
+						const nextTotal = updatedProdRows[0].totalStock;
+						await tx
+							.update(products)
+							.set({
+								status:
+									nextTotal <= 0
+										? 'Out of Stock'
+										: nextTotal <= updatedProdRows[0].lowStockThreshold
+										? 'Low Stock'
+										: 'In Stock',
+							})
+							.where(eq(products.id, prodId));
+					}
 				}
+			}
+
+			// Record Bank Refund outflow if Bank Refund with a selected bankAccountId
+			if (refundMode === 'Bank Refund' && bankAccountId && netReturnAmount > 0) {
+				await recordBankTransaction(tx, {
+					bankAccountId,
+					sourceType: 'Customer Refund',
+					referenceId: returnId,
+					voucherNumber: returnNumber,
+					partyName: customerName,
+					description: `Sale Return Bank Refund #${returnNumber}${
+						linkedOrder ? ` (Inv #${linkedOrder.invoiceNumber})` : ''
+					} [by ${authCheck.user.email}]`,
+					inflowAmount: 0,
+					outflowAmount: netReturnAmount,
+					createdByUserId: authCheck.user.email,
+					transactionDate: effectiveReturnDate,
+				});
 			}
 
 			// Credit Customer Khata Ledger if Ledger Credit
@@ -345,6 +388,10 @@ export async function POST(req: NextRequest) {
 					proofUrl: null,
 					transactionDate: effectiveReturnDate,
 				});
+
+				if (returnDate) {
+					await rebuildCustomerLedgerBalances(tx, customerRecord.id);
+				}
 			}
 
 			await tx.insert(notifications).values({
@@ -373,7 +420,7 @@ export async function POST(req: NextRequest) {
 				id: returnId,
 				returnNumber,
 				returnType,
-				totalAmount,
+				totalAmount: netReturnAmount,
 				totalQuantity,
 			},
 			message:

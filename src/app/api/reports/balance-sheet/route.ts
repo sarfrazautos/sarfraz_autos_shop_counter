@@ -1,7 +1,7 @@
 import { requireAdmin } from '@/lib/session';
 import { NextRequest, NextResponse } from 'next/server';
 import { db } from '@/db';
-import { products, productBranchStock, branches, vendors, customers, couriers, cashRegisterSessions } from '@/schema';
+import { products, productBranchStock, branches, vendors, customers, couriers, cashRegisterSessions, bankAccounts } from '@/schema';
 import { desc, eq } from 'drizzle-orm';
 
 export async function GET(req: NextRequest) {
@@ -13,7 +13,7 @@ export async function GET(req: NextRequest) {
     const branchId = searchParams.get('branchId') || 'all';
 
     // 1. Fetch all branches, products with branch stock, vendors, customers, couriers, and latest cash register sessions dynamically
-    const [allBranches, allProducts, allVendors, allCustomers, allCouriers, allCashSessions] = await Promise.all([
+    const [allBranches, allProducts, allVendors, allCustomers, allCouriers, allCashSessions, allBanks] = await Promise.all([
       db.query.branches.findMany(),
       db.query.products.findMany({
         with: {
@@ -25,6 +25,9 @@ export async function GET(req: NextRequest) {
       db.query.couriers.findMany(),
       db.query.cashRegisterSessions.findMany({
         orderBy: [desc(cashRegisterSessions.registerDate), desc(cashRegisterSessions.updatedAt)],
+      }),
+      db.query.bankAccounts.findMany({
+        where: eq(bankAccounts.isActive, true),
       }),
     ]);
 
@@ -68,11 +71,10 @@ export async function GET(req: NextRequest) {
           if (qty < 0) {
             negativeStockItemsCount += 1;
             negativeStockUnits += Math.abs(qty);
-          } else {
-            totalStockUnits += qty;
-            totalStockCostValue += qty * costPrice;
-            totalStockWholesaleValue += qty * wholesalePrice;
           }
+          totalStockUnits += qty;
+          totalStockCostValue += qty * costPrice;
+          totalStockWholesaleValue += qty * wholesalePrice;
         }
       }
     }
@@ -114,16 +116,25 @@ export async function GET(req: NextRequest) {
     for (const cs of allCashSessions) {
       if (branchId !== 'all' && cs.branchId !== branchId) continue;
       if (!latestCashByBranch.has(cs.branchId)) {
+        const expectedVal = Number(cs.expectedClosingCash || 0);
         const val =
           cs.status === 'Closed' && cs.actualCountedCash !== null
             ? Number(cs.actualCountedCash || 0)
-            : Number(cs.expectedClosingCash || cs.openingCash || 0);
+            : expectedVal > 0
+            ? expectedVal
+            : Number(cs.openingCash || 0);
         latestCashByBranch.set(cs.branchId, val);
       }
     }
     const totalCashInHand = Array.from(latestCashByBranch.values()).reduce((s, v) => s + v, 0);
+    const totalBankBalance = allBanks.reduce((s, b) => s + Number(b.currentBalance || 0), 0);
 
-    const totalAssets = totalStockCostValue + totalCustomerReceivable + totalCourierReceivable + totalCashInHand;
+    const totalAssets =
+      totalStockCostValue +
+      totalCustomerReceivable +
+      totalCourierReceivable +
+      totalCashInHand +
+      totalBankBalance;
     const netPosition = totalAssets - totalVendorPayable;
 
     return NextResponse.json({
@@ -143,6 +154,7 @@ export async function GET(req: NextRequest) {
           totalCustomerReceivable: Math.round(totalCustomerReceivable),
           totalCourierReceivable: Math.round(totalCourierReceivable),
           totalCashInHand: Math.round(totalCashInHand),
+          totalBankBalance: Math.round(totalBankBalance),
           activeCustomersWithReceivable: customerRows.filter((c) => c.currentBalance > 0).length,
           totalCustomersCount: customerRows.length,
           totalAssets: Math.round(totalAssets),

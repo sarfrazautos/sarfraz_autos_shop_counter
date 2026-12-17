@@ -2,10 +2,11 @@ import crypto from 'node:crypto';
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { and, asc, eq, or } from 'drizzle-orm';
-import { db } from '@/db';
+import { db, getTxDb } from '@/db';
 import { branches, branchSettlementTransactions } from '@/schema';
 import { requireAdmin } from '@/lib/session';
 import { parseBackDateInput } from '@/lib/date-utils';
+import { recordBankTransaction } from '@/lib/bank-ledger';
 
 const recordBranchPaymentSchema = z
 	.object({
@@ -17,6 +18,7 @@ const recordBranchPaymentSchema = z
 			.positive('Payment amount must be greater than zero')
 			.max(100_000_000),
 		paymentMode: z.enum(['Cash', 'Bank Transfer', 'Cheque']).default('Cash'),
+		bankAccountId: z.string().trim().max(50).nullable().optional(),
 		referenceNumber: z.string().trim().max(100).nullable().optional(),
 		notes: z.string().trim().max(500).nullable().optional(),
 		transactionDate: z.string().trim().max(30).nullable().optional(),
@@ -206,6 +208,7 @@ export async function POST(req: NextRequest) {
 			receiverBranchId,
 			amount,
 			paymentMode,
+			bankAccountId,
 			referenceNumber,
 			notes,
 			transactionDate,
@@ -227,25 +230,44 @@ export async function POST(req: NextRequest) {
 		const cleanAmount = Number(amount.toFixed(2));
 		const id = `BST-PAY-${crypto.randomUUID().slice(0, 10).toUpperCase()}`;
 
-		const [inserted] = await db
-			.insert(branchSettlementTransactions)
-			.values({
-				id,
-				fromBranchId: payerBranchId,
-				toBranchId: receiverBranchId,
-				transferId: null,
-				transactionType: 'PAYMENT',
-				amount: cleanAmount.toFixed(2),
-				paymentMode,
-				referenceNumber: referenceNumber?.trim() || null,
-				notes:
-					notes?.trim() ||
-					`Settlement payment: ${payerBranch.shortName} -> ${receiverBranch.shortName} via ${paymentMode}`,
-				transactionDate: effectiveDate,
-				createdByUserId: authCheck.user.email,
-				createdAt: new Date(),
-			})
-			.returning();
+		const inserted = await getTxDb().transaction(async (tx) => {
+			const [row] = await tx
+				.insert(branchSettlementTransactions)
+				.values({
+					id,
+					fromBranchId: payerBranchId,
+					toBranchId: receiverBranchId,
+					transferId: null,
+					transactionType: 'PAYMENT',
+					amount: cleanAmount.toFixed(2),
+					paymentMode,
+					referenceNumber: referenceNumber?.trim() || null,
+					notes:
+						notes?.trim() ||
+						`Settlement payment: ${payerBranch.shortName} -> ${receiverBranch.shortName} via ${paymentMode}`,
+					transactionDate: effectiveDate,
+					createdByUserId: authCheck.user.email,
+					createdAt: new Date(),
+				})
+				.returning();
+
+			if (paymentMode === 'Bank Transfer' && bankAccountId) {
+				await recordBankTransaction(tx, {
+					bankAccountId,
+					sourceType: 'Manual Adjustment',
+					referenceId: id,
+					voucherNumber: referenceNumber?.trim() || id,
+					partyName: `${payerBranch.shortName} -> ${receiverBranch.shortName}`,
+					description: `Branch Settlement (${payerBranch.shortName} -> ${receiverBranch.shortName})`,
+					inflowAmount: 0,
+					outflowAmount: cleanAmount,
+					createdByUserId: authCheck.user.email,
+					transactionDate: effectiveDate,
+				});
+			}
+
+			return row;
+		});
 
 		return NextResponse.json({
 			success: true,

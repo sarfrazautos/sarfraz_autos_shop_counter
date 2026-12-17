@@ -38,6 +38,9 @@ interface BalanceSheetData {
 		activeVendorsWithPayable: number;
 		totalVendorsCount: number;
 		totalCustomerReceivable: number;
+		totalCourierReceivable?: number;
+		totalCashInHand?: number;
+		totalBankBalance?: number;
 		activeCustomersWithReceivable: number;
 		totalCustomersCount: number;
 		totalAssets: number;
@@ -209,7 +212,7 @@ export function BalanceSheetView() {
 								Rs. {s.netPosition.toLocaleString()}
 							</div>
 							<p className="text-[11px] text-muted-foreground">
-								(Stock + Receivables) − Vendor Payables
+								(Stock + Receivables + Courier + Cash: Rs. {(s.totalCashInHand || 0).toLocaleString()} + Bank: Rs. {(s.totalBankBalance || 0).toLocaleString()}) − Payables
 							</p>
 						</div>
 					</div>

@@ -184,11 +184,19 @@ export function InvoiceSheet({ order, isOpen, onClose }: InvoiceSheetProps) {
 		return isFixed ? sum + it.total : sum;
 	}, 0);
 	const discountableGross = Math.max(0, grossSubtotal - fixedItemsTotal);
-	const discountRatio = discountableGross > 0 && discountAmount > 0 ? (discountAmount / discountableGross) : 0;
+	const discountRatio =
+		discountableGross > 0 && discountAmount > 0
+			? Math.min(1, discountAmount / discountableGross)
+			: 0;
 	const { rows: billRows, totalDeliveredPieces } = expandBillRows(order.items, discountRatio);
 	const openingBal = order.openingBalance ?? 0;
 	const shippingCharges = Number(order.shippingCharges || 0);
-	const totalPaidOnOrder = (order.cashReceived || 0) + (order.onlineReceived || 0);
+	const rawPaidOnOrder = (order.cashReceived || 0) + (order.onlineReceived || 0);
+	const effectiveChange =
+		order.changeReturned !== undefined
+			? Number(order.changeReturned || 0)
+			: Math.max(0, rawPaidOnOrder - order.netBill);
+	const totalPaidOnOrder = Math.max(0, rawPaidOnOrder - effectiveChange);
 	const cumulativeFinalBalance = Math.max(0, openingBal + order.netBill - totalPaidOnOrder);
 
 	// Calculate pagination pages

@@ -2,7 +2,7 @@ import { requireAdmin } from '@/lib/session';
 import { NextRequest, NextResponse } from 'next/server';
 import { db } from '@/db';
 import { customers, customerLedgerTransactions } from '@/schema';
-import { sql, and, eq, asc, inArray } from 'drizzle-orm';
+import { sql, and, eq, gt, ne, asc, inArray } from 'drizzle-orm';
 
 export async function GET(req: NextRequest) {
   try {
@@ -19,7 +19,7 @@ export async function GET(req: NextRequest) {
     const salesman = searchParams.get('salesman');
     const minDays = searchParams.get('minDays'); // 'All' | '30+' | '60+' | '90+'
 
-    const conditions = [];
+    const conditions = [ne(customers.id, 'walkin'), gt(customers.currentBalance, '0')];
 
     if (search) {
       conditions.push(
@@ -148,7 +148,7 @@ export async function GET(req: NextRequest) {
             bucket8To15 = round2(bucket8To15 + slice.amount);
           } else if (daysOld <= 22) {
             bucket16To22 = round2(bucket16To22 + slice.amount);
-          } else if (daysOld <= 28) {
+          } else if (daysOld < 28) {
             bucket23To28 = round2(bucket23To28 + slice.amount);
           } else {
             bucketAbove28 = round2(bucketAbove28 + slice.amount);

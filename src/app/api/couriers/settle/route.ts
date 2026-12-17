@@ -5,10 +5,12 @@ import { z } from 'zod';
 import { db, getTxDb } from '@/db';
 import { couriers, courierLedgerTransactions } from '@/schema';
 import { eq, sql } from 'drizzle-orm';
+import { recordBankTransaction } from '@/lib/bank-ledger';
 
 const settleCourierSchema = z.object({
   courierId: z.string().trim().min(1, 'Valid courierId is required').max(50),
   amount: z.coerce.number().finite().positive('Settlement amount must be greater than 0').max(100_000_000),
+  bankAccountId: z.string().trim().max(50).nullable().optional(),
   bankAccountName: z.string().trim().max(100).default('Cash / Bank Deposit'),
   referenceNumber: z.string().trim().max(100).default(''),
   notes: z.string().trim().max(500).default(''),
@@ -28,7 +30,7 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const { courierId, amount, bankAccountName, referenceNumber, notes } = parsed.data;
+    const { courierId, amount, bankAccountId, bankAccountName, referenceNumber, notes } = parsed.data;
     const amt = Number(amount.toFixed(2));
 
     const courier = await db.query.couriers.findFirst({
@@ -65,8 +67,9 @@ export async function POST(req: NextRequest) {
 
       nextBal = Number(updated[0]?.currentBalance ?? nextBal);
 
+      const settleId = `CTX-STL-${crypto.randomUUID().slice(0, 12)}`;
       await tx.insert(courierLedgerTransactions).values({
-        id: `CTX-STL-${crypto.randomUUID().slice(0, 12)}`,
+        id: settleId,
         courierId,
         orderId: null,
         invoiceNumber: refNo,
@@ -82,6 +85,22 @@ export async function POST(req: NextRequest) {
           : `COD Settlement received via ${bankAccountName} (Ref: ${refNo}) [by ${authCheck.user.email}]`,
         transactionDate: new Date(),
       });
+
+      if (bankAccountId && bankAccountId !== 'cash') {
+        await recordBankTransaction(tx, {
+          bankAccountId,
+          sourceType: 'Cash Receiving',
+          referenceId: settleId,
+          voucherNumber: refNo,
+          partyName: courier.name,
+          description: notes
+            ? `Courier COD Settlement (${courier.name}): ${notes}`
+            : `Courier COD Settlement — ${courier.name} (Ref: ${refNo})`,
+          inflowAmount: amt,
+          outflowAmount: 0,
+          createdByUserId: authCheck.user.email,
+        });
+      }
     });
 
     return NextResponse.json({

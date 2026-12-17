@@ -649,15 +649,19 @@ export function CouriersView() {
 						<Button
 							size="sm"
 							disabled={settleMutation.isPending || settleAmount <= 0}
-							onClick={() =>
+							onClick={() => {
+								const matchedBank = bankAccounts.find(
+									(b) => `${b.bankName} - ${b.accountNumber}` === settleBankName
+								);
 								settleMutation.mutate({
 									courierId: activeCourier?.id,
 									amount: settleAmount,
+									bankAccountId: matchedBank?.id || null,
 									bankAccountName: settleBankName,
 									referenceNumber: settleRef,
 									notes: settleNotes,
-								})
-							}
+								});
+							}}
 							className="bg-emerald-600 hover:bg-emerald-700 text-white"
 						>
 							{settleMutation.isPending ? "Recording..." : "Save Settlement"}

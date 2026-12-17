@@ -102,18 +102,24 @@ export interface ItemSchemeCalculation {
 export function calculateNetRate(
 	baseRate: number,
 	tradeScheme?: {
+		schemeType?: string;
 		buyQuantity?: number;
 		freeQuantity?: number;
 		netSchemeRate?: number | string | null;
 	} | null
 ): number {
 	if (!tradeScheme) return baseRate;
+	if (
+		(tradeScheme.schemeType === "net_rate" || tradeScheme.schemeType === "flat_discount") &&
+		tradeScheme.netSchemeRate !== undefined &&
+		tradeScheme.netSchemeRate !== null &&
+		Number(tradeScheme.netSchemeRate) > 0
+	) {
+		return Number(Number(tradeScheme.netSchemeRate).toFixed(2));
+	}
 	const buyQty = Number(tradeScheme.buyQuantity) || 10;
-	const freeQty = Number(tradeScheme.freeQuantity) || 1;
-	if (buyQty + freeQty <= 0) return baseRate;
-	// Dynamic scheme formula requested by client: Rate * Buy Qty / (Buy Qty + Free Qty)
-	// e.g. Transmission 14+1: 3398 * 14 / 15 = 3171 (or wholesale 2955 * 14 / 15 = 2758)
-	// Clutch Plate 10+1: 163 * 10 / 11 = 148, 137 * 10 / 11 = 125
+	const freeQty = Number(tradeScheme.freeQuantity ?? 0);
+	if (freeQty <= 0 || buyQty + freeQty <= 0) return baseRate;
 	return Number(((baseRate * buyQty) / (buyQty + freeQty)).toFixed(2));
 }
 
@@ -1203,7 +1209,7 @@ export function CounterView() {
 			const codNetRec = registerPaymentMode === "cod" ? Math.max(0, netBill - codDeductionAmt) : 0;
 
 			// Push order to Neon PostgreSQL database
-			await createOrder({
+			const savedOrderRes = await createOrder({
 				customerId: customer.id || "walkin",
 				customerName: customer.name || "Walk-in Retail Rider",
 				customerPhone: customer.phone || "0300-0000000",
@@ -1263,22 +1269,30 @@ export function CounterView() {
 				createdByUserId: session?.user?.email || "admin@sarfrazautos-counter.com",
 			});
 
+			const finalInvoiceNo = savedOrderRes?.data?.invoiceNumber || invoiceNo;
+			const finalOrderRecord: OrderRecord = {
+				...generatedOrder,
+				id: `#${finalInvoiceNo}`,
+				invoiceNumber: finalInvoiceNo,
+				changeReturned: savedOrderRes?.data?.changeReturned ?? (changeReturn > 0 ? changeReturn : 0),
+			};
+
 			queryClient.invalidateQueries({ queryKey: queryKeys.orders.all });
 			queryClient.invalidateQueries({ queryKey: queryKeys.products.all });
 			queryClient.invalidateQueries({ queryKey: queryKeys.customers.all });
 			queryClient.invalidateQueries({ queryKey: queryKeys.ledger.all });
 			queryClient.invalidateQueries({ queryKey: queryKeys.notifications.all });
 
-			setActiveInvoiceOrder(generatedOrder);
+			setActiveInvoiceOrder(finalOrderRecord);
 
 			// Automatically clear entire counter page: cart, customer, search, and amounts become zero
 			resetCounter();
 
 			if (action === "print") {
 				setIsInvoiceOpen(true);
-				showFlashNotice(`Order ${generatedOrder.invoiceNumber} recorded! Counter cleared for next bill.`);
+				showFlashNotice(`Order ${finalOrderRecord.invoiceNumber} recorded! Counter cleared for next bill.`);
 			} else {
-				showFlashNotice(`Order ${generatedOrder.invoiceNumber} recorded successfully! Counter cleared for next bill.`);
+				showFlashNotice(`Order ${finalOrderRecord.invoiceNumber} recorded successfully! Counter cleared for next bill.`);
 			}
 		} catch (err: any) {
 			console.error("Failed to save order to database:", err);

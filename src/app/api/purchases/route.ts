@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import { requireAdmin } from '@/lib/session';
 import { NextRequest, NextResponse } from 'next/server';
-import { db } from '@/db';
+import { db, getTxDb } from '@/db';
 import {
   purchases,
   purchaseItems,
@@ -15,6 +15,7 @@ import { sql, and, eq, desc, gte, lte, inArray } from 'drizzle-orm';
 import { parseBackDateInput } from '@/lib/date-utils';
 import { createPurchaseSchema } from '@/lib/purchases/purchase-validation';
 import { rebuildVendorLedgerBalances } from '@/lib/vendors/recalculate-vendor-ledger';
+import { recordBankTransaction } from '@/lib/bank-ledger';
 
 const purchaseIdempotencyCache = new Map<string, { payload: any; expiresAt: number }>();
 
@@ -169,6 +170,8 @@ export async function POST(req: NextRequest) {
       branchId,
       items,
       paidAmount,
+      paymentMode,
+      bankAccountId,
       discountMode,
       discountInput,
       discountAmount,
@@ -455,16 +458,19 @@ export async function POST(req: NextRequest) {
       })
     );
 
-    if (paid > 0) {
+    const immediateVtxId = paid > 0 ? `VTX-${crypto.randomUUID().slice(0, 12)}` : null;
+    const effectivePayMode =
+      paymentMode === 'Online / Bank' || bankAccountId ? 'Online / Bank' : 'Cash';
+    if (paid > 0 && immediateVtxId) {
       batchStatements.push(
         db.insert(vendorLedgerTransactions).values({
-          id: `VTX-${crypto.randomUUID().slice(0, 12)}`,
+          id: immediateVtxId,
           vendorId,
           purchaseId,
           transactionType: 'PAYMENT',
           amount: paid.toFixed(2),
           balanceAfter: finalBal.toFixed(2),
-          paymentMode: 'Cash / Bank',
+          paymentMode: effectivePayMode,
           referenceNumber: `PAY-${billNumber}`,
           proofAttachmentUrl: null,
           description: `Immediate Payment against Bill #${billNumber} [by ${authCheck.user.email}]`,
@@ -484,6 +490,23 @@ export async function POST(req: NextRequest) {
 
     await db.batch(batchStatements as [any, ...any[]]);
     const finalSyncedBalance = await rebuildVendorLedgerBalances(db, vendorId);
+
+    if (paid > 0 && bankAccountId && immediateVtxId) {
+      await getTxDb().transaction(async (tx) => {
+        await recordBankTransaction(tx, {
+          bankAccountId,
+          sourceType: 'Vendor Payout',
+          referenceId: immediateVtxId,
+          voucherNumber: `PAY-${billNumber}`,
+          partyName: vendorRecord.name,
+          description: `Immediate Payment against Bill #${billNumber}`,
+          inflowAmount: 0,
+          outflowAmount: paid,
+          createdByUserId: authCheck.user.email,
+          transactionDate: effectivePurchaseDate,
+        });
+      });
+    }
 
     const responsePayload = {
       purchase: {

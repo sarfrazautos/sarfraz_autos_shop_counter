@@ -28,11 +28,11 @@ export async function GET(req: NextRequest) {
       },
     });
 
-    // 2. Aggregate total sold quantities per product in this branch (non-cancelled orders)
+    // 2. Aggregate total sold quantities per product in this branch (non-cancelled orders, including free bonus qty)
     const soldRows = await db
       .select({
         productId: orderItems.productId,
-        totalSold: sql<number>`COALESCE(SUM(${orderItems.quantity}), 0)`,
+        totalSold: sql<number>`COALESCE(SUM(${orderItems.quantity} + ${orderItems.freeQuantity}), 0)`,
       })
       .from(orderItems)
       .innerJoin(orders, eq(orderItems.orderId, orders.id))
@@ -74,9 +74,6 @@ export async function GET(req: NextRequest) {
       if (currentBranchStock < 0) {
         deficitQty = Math.abs(currentBranchStock);
         reason = 'negative_stock';
-      } else if (currentBranchStock === 0 && totalSold > totalPurchased) {
-        deficitQty = totalSold - totalPurchased;
-        reason = 'unpurchased_sales';
       }
 
       if (deficitQty > 0) {

@@ -47,7 +47,7 @@ export async function GET(req: NextRequest) {
       });
     }
 
-    // 2. Sales by Order Type (excluding Cancelled)
+    // 2. Sales by Order Type (excluding Cancelled, scoped to period)
     const typeRows = await db
       .select({
         type: orders.orderType,
@@ -55,7 +55,7 @@ export async function GET(req: NextRequest) {
         total: sql<number>`COALESCE(SUM(${orders.totalAmount}::numeric), 0)`,
       })
       .from(orders)
-      .where(ne(orders.orderStatus, 'Cancelled'))
+      .where(and(gte(orders.createdAt, startDate), ne(orders.orderStatus, 'Cancelled')))
       .groupBy(orders.orderType);
 
     const grandTotal = typeRows.reduce((acc, r) => acc + Number(r.total), 0);
@@ -87,14 +87,14 @@ export async function GET(req: NextRequest) {
       ];
     }
 
-    // 3. Branch Counter Performance (excluding Cancelled)
+    // 3. Branch Counter Performance (excluding Cancelled, scoped to period)
     const branchRows = await db
       .select({
         id: branches.id,
         name: branches.name,
         shortName: branches.shortName,
-        sales: sql<number>`COALESCE(SUM(CASE WHEN ${orders.orderStatus} != 'Cancelled' THEN ${orders.totalAmount}::numeric ELSE 0 END), 0)`,
-        orders: sql<number>`count(CASE WHEN ${orders.orderStatus} != 'Cancelled' THEN ${orders.id} ELSE NULL END)`,
+        sales: sql<number>`COALESCE(SUM(CASE WHEN ${orders.orderStatus} != 'Cancelled' AND ${orders.createdAt} >= ${startDate} THEN ${orders.totalAmount}::numeric ELSE 0 END), 0)`,
+        orders: sql<number>`count(CASE WHEN ${orders.orderStatus} != 'Cancelled' AND ${orders.createdAt} >= ${startDate} THEN ${orders.id} ELSE NULL END)`,
       })
       .from(branches)
       .leftJoin(orders, eq(orders.branchId, branches.id))
@@ -106,18 +106,27 @@ export async function GET(req: NextRequest) {
       orders: Number(b.orders),
     }));
 
-    // 4. Top Bike Models Spare Parts Demand (excluding Cancelled orders)
+    // 4. Top Bike Models Spare Parts Demand (excluding Cancelled orders, scoped to period)
     const bikeModelRows = await db
       .select({
         bikeModel: orderItems.bikeModel,
-        partsSold: sql<number>`COALESCE(SUM(${orderItems.quantity}), 0)`,
+        partsSold: sql<number>`COALESCE(SUM(${orderItems.quantity} + ${orderItems.freeQuantity}), 0)`,
       })
       .from(orderItems)
       .innerJoin(orders, eq(orderItems.orderId, orders.id))
-      .where(ne(orders.orderStatus, 'Cancelled'))
+      .where(and(gte(orders.createdAt, startDate), ne(orders.orderStatus, 'Cancelled')))
       .groupBy(orderItems.bikeModel)
-      .orderBy(desc(sql`SUM(${orderItems.quantity})`))
+      .orderBy(desc(sql`SUM(${orderItems.quantity} + ${orderItems.freeQuantity})`))
       .limit(5);
+
+    const totalUnitsRows = await db
+      .select({
+        totalUnitsSold: sql<number>`COALESCE(SUM(${orderItems.quantity} + ${orderItems.freeQuantity}), 0)`,
+      })
+      .from(orderItems)
+      .innerJoin(orders, eq(orderItems.orderId, orders.id))
+      .where(and(gte(orders.createdAt, startDate), ne(orders.orderStatus, 'Cancelled')));
+    const totalUnitsSold = Number(totalUnitsRows[0]?.totalUnitsSold || 0);
 
     let topBikeModels = bikeModelRows.map((bm) => ({
       model: bm.bikeModel,
@@ -145,6 +154,7 @@ export async function GET(req: NextRequest) {
         summary: {
           totalSalesPKR: grandTotal,
           totalOrders: totalCount,
+          totalUnitsSold,
         },
       },
     });

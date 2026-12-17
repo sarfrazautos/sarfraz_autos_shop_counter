@@ -70,8 +70,11 @@ export async function POST(req: NextRequest) {
 
       if (!existing) {
         const newProductId = `PRD-${tsSuffix}-${i + 1}`;
-        const wholesaleStr = targetField === 'cost' ? priceStr : priceStr;
-        const retailStr = targetField === 'retail' || syncRetailWithWholesale ? priceStr : priceStr;
+        const wholesaleStr = targetField === 'wholesale' ? priceStr : '0.00';
+        const retailStr =
+          targetField === 'retail' || (targetField === 'wholesale' && syncRetailWithWholesale)
+            ? priceStr
+            : '0.00';
         const costStr = targetField === 'cost' ? priceStr : '0.00';
 
         newProductsBatch.push({

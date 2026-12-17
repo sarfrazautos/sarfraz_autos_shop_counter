@@ -1,0 +1,62 @@
+import { asc, eq, sql } from 'drizzle-orm';
+import { customers, customerLedgerTransactions } from '@/schema';
+import type { getTxDb } from '@/db';
+
+type TxClient = Parameters<Parameters<ReturnType<typeof getTxDb>['transaction']>[0]>[0];
+
+function roundMoney(val: number): number {
+	return Math.round((val + Number.EPSILON) * 100) / 100;
+}
+
+/**
+ * Rebuilds chronological runningBalance across all customer_ledger_transactions
+ * for a customer and syncs customers.currentBalance.
+ * Ensures 'Opening Balance' rows always anchor at the start even if later entries
+ * are backdated before customer.createdAt.
+ */
+export async function rebuildCustomerLedgerBalances(
+	tx: TxClient,
+	customerId: string
+): Promise<number> {
+	if (!customerId || customerId === 'walkin') {
+		return 0;
+	}
+
+	await tx.execute(sql`SELECT id FROM customers WHERE id = ${customerId} FOR UPDATE`);
+
+	const rows = await tx.query.customerLedgerTransactions.findMany({
+		where: eq(customerLedgerTransactions.customerId, customerId),
+		orderBy: [asc(customerLedgerTransactions.transactionDate), asc(customerLedgerTransactions.id)],
+	});
+
+	rows.sort((a, b) => {
+		const aOpen = a.transactionType === 'Opening Balance' ? 0 : 1;
+		const bOpen = b.transactionType === 'Opening Balance' ? 0 : 1;
+		if (aOpen !== bOpen) return aOpen - bOpen;
+		const tA = new Date(a.transactionDate).getTime();
+		const tB = new Date(b.transactionDate).getTime();
+		if (tA !== tB) return tA - tB;
+		return a.id.localeCompare(b.id);
+	});
+
+	let running = 0;
+	for (const row of rows) {
+		const debit = Number(row.debitAmount || 0);
+		const credit = Number(row.creditAmount || 0);
+		running = roundMoney(running + debit - credit);
+
+		if (roundMoney(Number(row.runningBalance || 0)) !== running) {
+			await tx
+				.update(customerLedgerTransactions)
+				.set({ runningBalance: running.toFixed(2) })
+				.where(eq(customerLedgerTransactions.id, row.id));
+		}
+	}
+
+	await tx
+		.update(customers)
+		.set({ currentBalance: running.toFixed(2) })
+		.where(eq(customers.id, customerId));
+
+	return running;
+}

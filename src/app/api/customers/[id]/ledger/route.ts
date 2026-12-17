@@ -8,6 +8,7 @@ import { sql, and, asc, eq, desc } from 'drizzle-orm';
 import { parseBackDateInput } from '@/lib/date-utils';
 import { isAllowedBlobUrl } from '@/lib/purchases/purchase-validation';
 import { recordBankTransaction } from '@/lib/bank-ledger';
+import { rebuildCustomerLedgerBalances } from '@/lib/customers/recalculate-customer-ledger';
 
 const customerLedgerPostSchema = z.object({
   transactionType: z
@@ -290,23 +291,7 @@ export async function POST(
       }
 
       if (transactionDate) {
-        const allTxs = await tx.query.customerLedgerTransactions.findMany({
-          where: eq(customerLedgerTransactions.customerId, customerId),
-          orderBy: [asc(customerLedgerTransactions.transactionDate), asc(customerLedgerTransactions.id)],
-        });
-        let running = 0;
-        for (const row of allTxs) {
-          running = Number((running + Number(row.debitAmount || 0) - Number(row.creditAmount || 0)).toFixed(2));
-          await tx
-            .update(customerLedgerTransactions)
-            .set({ runningBalance: running.toFixed(2) })
-            .where(eq(customerLedgerTransactions.id, row.id));
-        }
-        newBalance = running;
-        await tx
-          .update(customers)
-          .set({ currentBalance: newBalance.toFixed(2) })
-          .where(eq(customers.id, customerId));
+        newBalance = await rebuildCustomerLedgerBalances(tx, customerId);
       }
     });
 

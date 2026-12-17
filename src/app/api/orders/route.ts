@@ -19,6 +19,7 @@ import { sql, and, eq, ilike, desc, inArray } from 'drizzle-orm';
 import { parseBackDateInput } from '@/lib/date-utils';
 import { createOrderSchema } from '@/lib/orders/order-validation';
 import { recordBankTransaction } from '@/lib/bank-ledger';
+import { rebuildCustomerLedgerBalances } from '@/lib/customers/recalculate-customer-ledger';
 
 const orderIdempotencyCache = new Map<string, { payload: Record<string, unknown>; expiresAt: number }>();
 
@@ -101,7 +102,10 @@ export async function GET(req: NextRequest) {
     const [orderLedgerTxs, orderCustomers] = await Promise.all([
       orderIds.length > 0
         ? db.query.customerLedgerTransactions.findMany({
-            where: inArray(customerLedgerTransactions.orderId, orderIds),
+            where: and(
+              inArray(customerLedgerTransactions.orderId, orderIds),
+              eq(customerLedgerTransactions.transactionType, 'Sale Invoice')
+            ),
           })
         : Promise.resolve([]),
       customerIds.length > 0
@@ -117,7 +121,7 @@ export async function GET(req: NextRequest) {
     const formatted = orderRows.map((o) => {
       const itemsList = o.items.map((i) => {
         let freeQuantity = Number((i as { freeQuantity?: number }).freeQuantity) || 0;
-        if (freeQuantity === 0) {
+        if (freeQuantity === 0 && i.pricingTier !== 'Net Scheme') {
           const sch = schemeByProdId.get(i.productId);
           if (
             sch &&
@@ -219,14 +223,18 @@ export async function GET(req: NextRequest) {
         totalAmount: Number(o.subtotalAmount || o.totalAmount),
         shippingCharges: Number(o.shippingCharges || 0),
         cashReceived: Number(o.cashReceived || 0),
+        changeReturned: Number(o.changeReturned || 0),
         netBill: Number(o.totalAmount),
         openingBalance: (() => {
           const tx = txByOrderId.get(o.id);
           if (tx) {
-            return Math.max(0, Number(tx.runningBalance || 0) - Number(tx.debitAmount || 0));
+            return Math.max(
+              0,
+              Number(tx.runningBalance || 0) - Number(tx.debitAmount || 0) + Number(tx.creditAmount || 0)
+            );
           }
           const cust = o.customerId ? custById.get(o.customerId) : undefined;
-          return cust ? Math.max(0, Number(cust.currentBalance || 0)) : 0;
+          return cust ? Math.max(0, Number(cust.currentBalance || 0) - Number(o.netBalanceAdded || 0)) : 0;
         })(),
         finalBalance: Number(o.netBalanceAdded || 0),
         status: o.orderStatus as 'Completed' | 'Pending' | 'In-Progress' | 'Cancelled',
@@ -235,8 +243,10 @@ export async function GET(req: NextRequest) {
         paymentMethod:
           o.paymentMethod === 'Cash on Counter'
             ? 'Cash on Counter'
-            : o.paymentMethod === 'Credit / Khata'
+            : o.paymentMethod === 'Credit / Khata' || o.paymentMethod === 'On Credit / COD'
             ? 'On Credit / COD'
+            : o.paymentMethod === 'COD / Courier'
+            ? 'COD / Courier'
             : o.paymentMethod === 'Split (Cash + Online)'
             ? 'Split (Cash + Online)'
             : 'Online Transfer',
@@ -475,10 +485,16 @@ export async function POST(req: NextRequest) {
     const cleanOnline = Number(onlineReceived.toFixed(2));
     const totalPaid = Number((cleanCash + cleanOnline).toFixed(2));
 
+    const isCodCourier = paymentMethod === 'COD / Courier' && Boolean(courierId);
     const computedChange = totalPaid > computedTotal ? Number((totalPaid - computedTotal).toFixed(2)) : 0;
-    let computedNetBalanceAdded = totalPaid < computedTotal ? Number((computedTotal - totalPaid).toFixed(2)) : 0;
+    let computedNetBalanceAdded =
+      isCodCourier
+        ? 0
+        : totalPaid < computedTotal
+        ? Number((computedTotal - totalPaid).toFixed(2))
+        : 0;
 
-    if (targetCustomerId === 'walkin') {
+    if (targetCustomerId === 'walkin' && !isCodCourier) {
       if (computedNetBalanceAdded > 1) {
         return NextResponse.json(
           { success: false, error: 'Walk-in customers must pay the full order amount.' },
@@ -631,20 +647,25 @@ export async function POST(req: NextRequest) {
           postCustBal = Number(updatedCust[0]?.currentBalance ?? 0);
         }
 
+        const ledgerCredit = isCodCourier ? computedTotal : effectivePaidOnOrder;
         await tx.insert(customerLedgerTransactions).values({
           id: `CLT-${crypto.randomUUID().slice(0, 12)}`,
           customerId: existingCust.id,
           orderId,
           voucherNumber: invoiceNumber,
           transactionType: 'Sale Invoice',
-          description: `Sale Invoice #${invoiceNumber} (${items.length} items) [by ${createdByUserId}]`,
+          description: `${isCodCourier ? 'COD ' : ''}Sale Invoice #${invoiceNumber} (${items.length} items) [by ${createdByUserId}]`,
           debitAmount: computedTotal.toFixed(2),
-          creditAmount: effectivePaidOnOrder.toFixed(2),
+          creditAmount: ledgerCredit.toFixed(2),
           runningBalance: postCustBal.toFixed(2),
           collectorName: collectorName || 'Counter Cashier',
           proofUrl: paymentProofUrl || null,
           transactionDate: effectiveOrderDate,
         });
+
+        if (orderDate) {
+          await rebuildCustomerLedgerBalances(tx, existingCust.id);
+        }
       }
 
       if (courierRec && computedCourierNet > 0) {

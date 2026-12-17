@@ -295,12 +295,22 @@ export function LedgerView() {
 
 	// Mutation for recording payment recovery
 	const recoveryMutation = useMutation({
-		mutationFn: (payload: { customerId: string; amount: number; type: string; notes?: string; collector?: string; transactionDate?: string }) =>
+		mutationFn: (payload: {
+			customerId: string;
+			amount: number;
+			type: string;
+			notes?: string;
+			collector?: string;
+			bankAccountId?: string;
+			transactionDate?: string;
+		}) =>
 			addLedgerTransaction(payload.customerId, {
 				transactionType: payload.type,
 				amount: payload.amount,
 				description: payload.notes,
 				collectorName: payload.collector,
+				paymentMethod: payload.type,
+				bankAccountId: payload.bankAccountId,
 				transactionDate: payload.transactionDate,
 			}),
 		onSuccess: () => {
@@ -417,7 +427,9 @@ export function LedgerView() {
 
 	// Financial Summary for Selected Customer
 	const totalDebits = useMemo(() => {
-		return currentAccount.transactions.reduce((sum, tx) => sum + tx.debit, 0);
+		return currentAccount.transactions
+			.filter((tx) => tx.type !== "Opening Balance")
+			.reduce((sum, tx) => sum + tx.debit, 0);
 	}, [currentAccount]);
 
 	const totalCredits = useMemo(() => {
@@ -452,6 +464,7 @@ export function LedgerView() {
 			type: recoveryMode,
 			notes: `${baseNotes}${bankTag}`,
 			collector: recoveryCollector,
+			bankAccountId: recoveryMode === "Bank Transfer" ? selectedBankId || undefined : undefined,
 			transactionDate: recoveryDate || undefined,
 		});
 

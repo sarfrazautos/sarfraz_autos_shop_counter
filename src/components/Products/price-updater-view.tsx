@@ -174,7 +174,7 @@ export function PriceUpdaterView() {
 	const [adjustmentDirection, setAdjustmentDirection] = useState<"increase" | "decrease">("increase");
 	const [adjustmentType, setAdjustmentType] = useState<"percentage" | "fixed">("percentage");
 	const [adjustmentValue, setAdjustmentValue] = useState<number>(10);
-	const [targetPriceField, setTargetPriceField] = useState<"both" | "retail" | "wholesale">("both");
+	const [targetPriceField, setTargetPriceField] = useState<"both" | "retail" | "wholesale">("wholesale");
 
 	// Preview state: false until admin clicks "Preview Price Changes"
 	const [isPreviewActive, setIsPreviewActive] = useState(false);

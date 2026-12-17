@@ -13,6 +13,7 @@ function isStaffApiAllowed(pathname: string, method: string): boolean {
   if (pathname === '/api/orders') return method === 'GET' || method === 'POST';
   if (pathname.startsWith('/api/orders/')) return method === 'GET';
   if (pathname === '/api/sale-returns') return method === 'GET' || method === 'POST';
+  if (pathname === '/api/claims') return method === 'GET' || method === 'PATCH';
   if (pathname === '/api/products') return method === 'GET';
   if (pathname === '/api/customers') return method === 'GET' || method === 'POST';
   if (pathname === '/api/branches') return method === 'GET';

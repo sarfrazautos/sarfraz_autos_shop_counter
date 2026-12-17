@@ -187,7 +187,10 @@ export function OrderEditForm({ orderId }: { orderId: string }) {
 	const discountAmount = useMemo(() => {
 		const raw = parseFloat(discountInput.replace(/[^0-9.]/g, "")) || 0;
 		if (discountMode === "percent") {
-			return Math.min(discountableSubtotal, Math.round((discountableSubtotal * Math.max(0, raw)) / 100));
+			return Math.min(
+				discountableSubtotal,
+				Number(((discountableSubtotal * Math.max(0, raw)) / 100).toFixed(2))
+			);
 		}
 		return Math.min(subtotal, Math.max(0, raw));
 	}, [subtotal, discountableSubtotal, discountMode, discountInput]);

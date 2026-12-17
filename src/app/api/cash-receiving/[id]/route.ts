@@ -17,6 +17,7 @@ import {
   recordBankTransaction,
   reverseBankTransactionsByReference,
 } from '@/lib/bank-ledger';
+import { rebuildVendorLedgerBalances } from '@/lib/vendors/recalculate-vendor-ledger';
 import {
   buildReceiptDescription,
   isCustomerReceiptType,
@@ -607,29 +608,8 @@ export async function DELETE(
       await reverseBankTransactionsByReference(tx, id);
       await tx.delete(vendorLedgerTransactions).where(eq(vendorLedgerTransactions.id, id));
 
-      const rows = await tx.query.vendorLedgerTransactions.findMany({
-        where: eq(vendorLedgerTransactions.vendorId, vendorTx.vendorId),
-        orderBy: [asc(vendorLedgerTransactions.transactionDate), asc(vendorLedgerTransactions.id)],
-      });
-
-      let running = 0;
-      for (const row of rows) {
-        const amt = Number(row.amount || 0);
-        running = roundMoney(row.transactionType === 'BILL' ? running + amt : running - amt);
-        if (roundMoney(Number(row.balanceAfter || 0)) !== running) {
-          await tx
-            .update(vendorLedgerTransactions)
-            .set({ balanceAfter: running.toFixed(2) })
-            .where(eq(vendorLedgerTransactions.id, row.id));
-        }
-      }
-
-      await tx
-        .update(vendors)
-        .set({ currentBalance: running.toFixed(2) })
-        .where(eq(vendors.id, vendorTx.vendorId));
-
-      return { newBalance: running };
+      const newBalance = await rebuildVendorLedgerBalances(tx, vendorTx.vendorId);
+      return { newBalance };
     });
 
     return NextResponse.json({

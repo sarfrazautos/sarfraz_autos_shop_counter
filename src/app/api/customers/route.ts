@@ -12,8 +12,14 @@ export async function GET(req: NextRequest) {
 
     const { searchParams } = new URL(req.url);
     const page = Math.max(1, parseInt(searchParams.get('page') || '1', 10));
-    const pageSize = 12; // STRICT REQUIREMENT: 12 ITEMS PER PAGE
-    const offset = (page - 1) * pageSize;
+    const allParam = searchParams.get('all') === 'true';
+    const limitParam = parseInt(searchParams.get('limit') || '0', 10);
+    const pageSize = allParam
+      ? 1000
+      : limitParam > 0
+      ? Math.min(1000, limitParam)
+      : 12;
+    const offset = allParam ? 0 : (page - 1) * pageSize;
 
     const search = searchParams.get('search')?.trim();
     const route = searchParams.get('route');

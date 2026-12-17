@@ -1,0 +1,124 @@
+SARFRAZ AUTOS — SHOP COUNTER AUDIT CHECKPOINTS
+==================================================
+Status Legend: [ ] Pending  |  [x] Fixed & Verified
+
+--------------------------------------------------
+1. CRITICAL MISCALCULATIONS & FINANCIAL DISCREPANCIES
+--------------------------------------------------
+
+[x] 1.1 Orders Re-Print openingBalance & Final Bal Wrong
+    - Files: src/app/api/orders/route.ts (L223-230), src/app/api/orders/[id]/route.ts (L113-117), src/components/Orders/invoice-sheet.tsx (L192)
+    - Issue: Computes openingBalance as Math.max(0, runningBalance - debitAmount), missing + creditAmount.
+    - Issue: Ledger lookup by orderId does not filter transactionType = 'Sale Invoice', so Return Adjustment overwrites it.
+    - Issue: Fallback to cust.currentBalance when no ledger row exists gets double-counted in InvoiceSheet.
+
+[x] 1.2 InvoiceSheet Math Bugs
+    - File: src/components/Orders/invoice-sheet.tsx (L77-79, L186-192)
+    - Issue: Overpayment / changeReturned not subtracted from totalPaidOnOrder, printing wrong Final Bal.
+    - Issue: discountRatio not clamped to <= 1, printing negative effectiveRate on fixed-rate bills with large flat discounts.
+    - Files: src/app/api/orders/route.ts (L119-130), src/app/api/orders/[id]/route.ts (L113-124)
+    - Issue: GET endpoints fabricate freeQuantity on Net Scheme orders (missing pricingTier !== 'Net Scheme' check), causing phantom FREE rows & double-discount on re-print.
+
+[x] 1.3 Counter POS calculateNetRate & Invoice Number Mismatch
+    - File: src/components/Counter/counter-view.tsx (L102-118, L1102)
+    - Issue: calculateNetRate ignores tradeScheme.netSchemeRate and treats freeQuantity = 0 as 1.
+    - Issue: Counter POS prints random client SA-xxxxx instead of the SA-xxxxxx returned by POST /api/orders.
+    - File: src/app/(pages)/dashboard/orders/edit/[id]/order-edit-form.tsx (L190)
+    - Issue: Uses Math.round(...) for % discount instead of .toFixed(2).
+
+[x] 1.4 Balance Sheet Omits Bank Accounts, Zeroes Open Cash & Skips Negative Stock
+    - File: src/app/api/reports/balance-sheet/route.ts (L16-29, L67-76, L117-121, L126)
+    - Issue: Never queries or includes bankAccounts.currentBalance in totalAssets / netPosition.
+    - Issue: Open cash sessions evaluate expectedClosingCash ('0.00' truthy string) -> totalCashInHand = 0.
+    - Issue: Skips qty < 0 rows in stock totals and includes company-wide receivables/payables when filtered by a single branchId.
+
+[x] 1.5 Purchase Edit (PATCH) Discount, Cost & Import Bugs
+    - Files: src/app/api/purchases/[id]/route.ts (L325-330, L407), src/components/Purchases/purchase-entry-form.tsx (L124-125, L527)
+    - Issue: PATCH trusts client discountAmount instead of recalculating % over discountableSubtotal.
+    - Issue: Purchase edit reconstructs % discount over subtotalAmount instead of discountableSubtotal (cuts discount when isFixedRate items exist).
+    - Issue: PATCH overwrites products.costPrice with raw latestRate (ignoring bill discount & freeQuantity).
+    - File: src/components/Purchases/excel-purchase-import.tsx (L671-684, L700-702)
+    - Issue: Drops isFixedRate from POST payload and uses client totals instead of data.purchase in savedSummary.
+
+[x] 1.6 Cash Register Missing Outflows & Multi-Branch Leakage
+    - File: src/app/api/cash-register/route.ts (L46, L60-119)
+    - Issue: customerLedgerTransactions ('Cash Recovery') and vendorLedgerTransactions (paymentMode = 'Cash') have no branchId filter, leaking across branches.
+    - Issue: Misses immediate purchase cash payments (logged as 'Cash / Bank'), Customer Cash Payouts, Sale Return Cash Refunds, Courier Cash Settlements, and Branch Settlement Cash Payments.
+    - Issue: Math.max(0, cashReceived - changeReturned) hides cash drawer payouts on online overpayments.
+
+[x] 1.7 Sale Returns Discount & Claims Response Bugs
+    - File: src/app/api/sale-returns/route.ts (L270, L376)
+    - Issue: Returns gross totalAmount in API response instead of netReturnAmount; inserts gross lineTotal into claimItems.
+    - File: src/components/SaleReturns/sale-returns-view.tsx (L151-156)
+    - Issue: Computes invoice discount % over total invSubtotal instead of discountableSubtotal.
+
+[x] 1.8 Vendor Balance Corruption on Cash-Receiving Delete
+    - File: src/app/api/cash-receiving/[id]/route.ts (L615-618)
+    - Issue: Starts running balance at 0 (wiping vendor.openingBalance) and subtracts DEBIT_NOTE instead of calling rebuildVendorLedgerBalances.
+
+--------------------------------------------------
+2. BROKEN CROSS-PAGE LINKAGES
+--------------------------------------------------
+
+[x] 2.1 Sale Returns Never Link to Original Orders
+    - Files: src/app/api/orders/[id]/route.ts (L181), src/components/SaleReturns/sale-returns-view.tsx (L141), src/app/api/sale-returns/route.ts (L160-163)
+    - Issue: GET /api/orders/[id] returns "#SA-xxxxx", which fails eq(orders.id, orderId) in POST /api/sale-returns, leaving linkedOrder null.
+
+[x] 2.2 Bank Account Ledger Missing Links & Reversals
+    - [x] DELETE /api/orders/[id] (src/app/api/orders/[id]/route.ts L596-756): Never calls reverseBankTransactionsByReference.
+    - [x] Order Edit Form (src/app/api/orders/[id]/route.ts L180-210): GET omits bankAccountId, so saving an Online/Split order wipes its bank transaction.
+    - [x] Customer Ledger Bank Transfer (src/components/Ledger/ledger-view.tsx L449-456): Never sends bankAccountId.
+    - [x] Sale Return Bank/Cash Refund (src/app/api/sale-returns/route.ts L316-348): Never debits bankAccounts or cashRegister.
+    - [x] Courier COD Settlement (src/app/api/couriers/settle/route.ts L9-85): Never updates bankAccounts or cashRegister.
+    - [x] Branch Settlement & Immediate Purchase Payments (src/app/api/branches/settlement/route.ts L189-235, src/app/api/purchases/route.ts L458-474): Never link to bankAccounts or cashRegister.
+
+[x] 2.3 COD Order Lifecycle Contradictions
+    - Files: src/app/api/orders/route.ts (L235-242, L476-490, L620-677), src/app/api/orders/[id]/route.ts (L443-467)
+    - Issue: Walk-in COD fails with 400; Customer COD double-books Customer Khata + Courier Receivable.
+    - Issue: GET /api/orders maps 'COD / Courier' (and any non-standard paymentMethod) to 'Online Transfer'; OrderEditDialog saves 'On Credit / COD' back to DB.
+    - Issue: PATCH /api/orders/[id] ignores couriers/courierLedgerTransactions and changing orderStatus to 'Cancelled' does not reverse stock, customer ledger, courier ledger, or bank.
+
+--------------------------------------------------
+3. INVENTORY, REPORTS & UI BUGS
+--------------------------------------------------
+
+[x] 3.1 Top Selling Report 500 SQL Crash & Revenue Distortion
+    - File: src/app/api/reports/top-selling/route.ts (L32-46, L188-189)
+    - Issue: topOrdersRows queries .from(orders).where(whereClause) without joining orderItems -> 500 crash when Category, Bike Model, or Search filter is applied.
+    - Issue: Sums orderItems.lineTotal (ignores orders.discountAmount & saleReturns) and excludes freeQuantity from unitsSold.
+
+[x] 3.2 Overview Dashboard & Stats Wrong / Page-1-Only Numbers
+    - File: src/components/stats.tsx (L22-40)
+    - Issue: Computes Total Sales, Orders, and Units from page 1 (12 orders) using pre-discount subtotalAmount.
+    - File: src/app/api/dashboard/analytics/route.ts (L27)
+    - Issue: Applies days filter only to dailyRows; summary, order types, branch performance, and bike models sum all-time orders.
+
+[x] 3.3 Bulk Price Updater & Excel Upload Bugs
+    - Files: src/components/Products/price-updater-view.tsx (L332), src/app/api/products/price-updater/route.ts (L48-49)
+    - Issue: targetPriceField defaults to "both" with no UI toggle; calculates from wholesalePrice and overwrites retailPrice in DB.
+    - File: src/app/api/products/excel-upload/apply/route.ts
+    - Issue: Dead ternaries unconditionally set wholesalePrice and retailPrice to priceStr on new SKU inserts.
+
+[x] 3.4 Stock Sync, Deficit Items & Stock Transfer Edit Bugs
+    - Files: src/app/api/purchases/[id]/route.ts (L158-174, L354-371)
+    - Issue: GREATEST(0, ...) independent clamping desyncs products.totalStock from sum(productBranchStock).
+    - File: src/app/api/purchases/deficit-items/route.ts (L35, L77-79)
+    - Issue: Omits orderItems.freeQuantity from totalSold and false-positives on transfers/returns/opening stock when stock === 0.
+    - File: src/app/api/stock-transfers/[id]/route.ts (L83-107)
+    - Issue: Editing a transfer that had freeQuantity multiplies unitCost by (paid + free), inflating settlement amount.
+    - Issue: Stock-mutating endpoints (orders, purchases, sale-returns, stock-transfers) do not recalculate products.status.
+
+[x] 3.5 Infinite Fetch Loop & pageSize = 12 Truncation
+    - [x] File: src/components/SaleReturns/sale-returns-view.tsx (L104-106, L128-200, L202-260)
+    - [x] Issue: Infinite re-fetch loop on mount (useEffect -> loadInvoiceIntoForm -> productById -> setProducts).
+    - [x] Files: src/app/api/vendors/route.ts (L14-15), src/app/api/customers/route.ts (L14-15)
+    - [x] Issue: Ignore limit / all=true and hardcode pageSize = 12.
+
+[x] 3.6 Aging Report, Chronological Ledgers & Staff RBAC
+    - [x] File: src/app/api/reports/aging/route.ts (L144-155, L186-199)
+    - [x] Issue: Day 28 lands in bucket23To28, so 28+ filter misses day-28 balances; does not exclude walkin or balance <= 0.
+    - [x] Issue: Backdated inserts/edits across Orders, Sale Returns, and Bank Transactions do not rebuild chronological runningBalance.
+    - [x] File: src/components/Ledger/ledger-view.tsx (L419-421)
+    - [x] Issue: Sums Opening Balance rows inside totalDebits alongside the separate Opening Balance display.
+    - [x] File: src/proxy.ts (L12-24)
+    - [x] Issue: Omits /api/claims from isStaffApiAllowed, blocking sale-returns staff with 403.

@@ -155,7 +155,7 @@ export async function DELETE(
 				await tx
 					.update(productBranchStock)
 					.set({
-						stockQuantity: sql`GREATEST(0, ${productBranchStock.stockQuantity} - ${qty})`,
+						stockQuantity: sql`${productBranchStock.stockQuantity} - ${qty}`,
 						updatedAt: new Date(),
 					})
 					.where(
@@ -165,13 +165,29 @@ export async function DELETE(
 						)
 					);
 
-				await tx
+				const updatedProdRows = await tx
 					.update(products)
 					.set({
-						totalStock: sql`GREATEST(0, ${products.totalStock} - ${qty})`,
+						totalStock: sql`${products.totalStock} - ${qty}`,
 						updatedAt: new Date(),
 					})
-					.where(eq(products.id, prodId));
+					.where(eq(products.id, prodId))
+					.returning({ totalStock: products.totalStock, lowStockThreshold: products.lowStockThreshold });
+
+				if (updatedProdRows[0]) {
+					const nextTotal = updatedProdRows[0].totalStock;
+					await tx
+						.update(products)
+						.set({
+							status:
+								nextTotal <= 0
+									? 'Out of Stock'
+									: nextTotal <= updatedProdRows[0].lowStockThreshold
+									? 'Low Stock'
+									: 'In Stock',
+						})
+						.where(eq(products.id, prodId));
+				}
 			}
 
 			// 2. Reverse Vendor Khata balance & delete linked ledger transactions
@@ -287,7 +303,10 @@ export async function PATCH(
 
 		let subtotal = 0;
 		let discountableSubtotal = 0;
-		const newStockAgg = new Map<string, { totalQty: number; latestRate: string }>();
+		const newStockAgg = new Map<
+			string,
+			{ totalQty: number; billAmount: number; discountableBillAmount: number; latestRate: string }
+		>();
 		const newItemRows = items.map((it, idx) => {
 			const prod = prodMap.get(it.productId)!;
 			const rate = Number(it.purchaseRate.toFixed(2));
@@ -303,6 +322,8 @@ export async function PATCH(
 			const prevAgg = newStockAgg.get(prod.id);
 			newStockAgg.set(prod.id, {
 				totalQty: (prevAgg?.totalQty || 0) + qty + freeQty,
+				billAmount: (prevAgg?.billAmount || 0) + lineTotal,
+				discountableBillAmount: (prevAgg?.discountableBillAmount || 0) + (itemFixed ? 0 : lineTotal),
 				latestRate: rate.toFixed(2),
 			});
 
@@ -323,10 +344,10 @@ export async function PATCH(
 		});
 
 		const computedDiscount =
-			discountAmount !== undefined
-				? Math.min(subtotal, Math.max(0, Number(discountAmount.toFixed(2))))
-				: discountMode === "percent"
+			discountMode === "percent"
 				? Math.min(discountableSubtotal, Number(((discountableSubtotal * Math.max(0, discountInput)) / 100).toFixed(2)))
+				: discountAmount !== undefined
+				? Math.min(subtotal, Math.max(0, Number(discountAmount.toFixed(2))))
 				: Math.min(subtotal, Math.max(0, Number(discountInput.toFixed(2))));
 
 		const netTotal = Math.max(0, Number((subtotal - computedDiscount).toFixed(2)));
@@ -353,7 +374,7 @@ export async function PATCH(
 				await tx
 					.update(productBranchStock)
 					.set({
-						stockQuantity: sql`GREATEST(0, ${productBranchStock.stockQuantity} - ${q})`,
+						stockQuantity: sql`${productBranchStock.stockQuantity} - ${q}`,
 						updatedAt: new Date(),
 					})
 					.where(
@@ -365,7 +386,7 @@ export async function PATCH(
 				await tx
 					.update(products)
 					.set({
-						totalStock: sql`GREATEST(0, ${products.totalStock} - ${q})`,
+						totalStock: sql`${products.totalStock} - ${q}`,
 						updatedAt: new Date(),
 					})
 					.where(eq(products.id, pid));
@@ -400,14 +421,50 @@ export async function PATCH(
 						stockQuantity: agg.totalQty,
 					});
 				}
-				await tx
+				const billDiscountRatio =
+					discountMode === "percent"
+						? discountableSubtotal > 0
+							? computedDiscount / discountableSubtotal
+							: 0
+						: subtotal > 0
+						? computedDiscount / subtotal
+						: 0;
+				const productDiscount =
+					discountMode === "percent"
+						? agg.discountableBillAmount * billDiscountRatio
+						: agg.billAmount * billDiscountRatio;
+				const netPaidForProduct = Math.max(0, agg.billAmount - productDiscount);
+				const effectiveLandedCost = Number(
+					(agg.totalQty > 0 && agg.billAmount > 0
+						? netPaidForProduct / agg.totalQty
+						: Number(agg.latestRate)
+					).toFixed(2)
+				).toFixed(2);
+
+				const updatedProd = await tx
 					.update(products)
 					.set({
 						totalStock: sql`${products.totalStock} + ${agg.totalQty}`,
-						costPrice: agg.latestRate,
+						costPrice: effectiveLandedCost,
 						updatedAt: new Date(),
 					})
-					.where(eq(products.id, pid));
+					.where(eq(products.id, pid))
+					.returning({ totalStock: products.totalStock, lowStockThreshold: products.lowStockThreshold });
+
+				if (updatedProd[0]) {
+					const nextTotal = updatedProd[0].totalStock;
+					await tx
+						.update(products)
+						.set({
+							status:
+								nextTotal <= 0
+									? 'Out of Stock'
+									: nextTotal <= updatedProd[0].lowStockThreshold
+									? 'Low Stock'
+									: 'In Stock',
+						})
+						.where(eq(products.id, pid));
+				}
 			}
 
 			// 3. Adjust Vendor Khata (supports transferring between vendors)

@@ -63,7 +63,46 @@ export async function recordBankTransaction(tx: TxClient, params: RecordBankTxPa
 		createdAt: new Date(),
 	});
 
+	if (params.transactionDate) {
+		const finalBal = await rebuildBankAccountBalance(tx, params.bankAccountId);
+		return { id: txId, runningBalance: finalBal };
+	}
+
 	return { id: txId, runningBalance: postBalance };
+}
+
+export async function rebuildBankAccountBalance(tx: TxClient, bankAccountId: string): Promise<number> {
+	await tx.execute(sql`SELECT id FROM bank_accounts WHERE id = ${bankAccountId} FOR UPDATE`);
+	const remaining = await tx
+		.select()
+		.from(bankTransactions)
+		.where(eq(bankTransactions.bankAccountId, bankAccountId))
+		.orderBy(
+			asc(bankTransactions.transactionDate),
+			asc(bankTransactions.createdAt),
+			asc(bankTransactions.id)
+		);
+
+	let running = 0;
+	for (const row of remaining) {
+		running = Number(
+			(running + Number(row.inflowAmount || 0) - Number(row.outflowAmount || 0)).toFixed(2)
+		);
+		await tx
+			.update(bankTransactions)
+			.set({ runningBalance: running.toFixed(2) })
+			.where(eq(bankTransactions.id, row.id));
+	}
+
+	await tx
+		.update(bankAccounts)
+		.set({
+			currentBalance: running.toFixed(2),
+			updatedAt: new Date(),
+		})
+		.where(eq(bankAccounts.id, bankAccountId));
+
+	return running;
 }
 
 /**
@@ -83,34 +122,6 @@ export async function reverseBankTransactionsByReference(tx: TxClient, reference
 	await tx.delete(bankTransactions).where(eq(bankTransactions.referenceId, referenceId));
 
 	for (const bankId of affectedBankIds) {
-		await tx.execute(sql`SELECT id FROM bank_accounts WHERE id = ${bankId} FOR UPDATE`);
-		const remaining = await tx
-			.select()
-			.from(bankTransactions)
-			.where(eq(bankTransactions.bankAccountId, bankId))
-			.orderBy(
-				asc(bankTransactions.transactionDate),
-				asc(bankTransactions.createdAt),
-				asc(bankTransactions.id)
-			);
-
-		let running = 0;
-		for (const row of remaining) {
-			running = Number(
-				(running + Number(row.inflowAmount || 0) - Number(row.outflowAmount || 0)).toFixed(2)
-			);
-			await tx
-				.update(bankTransactions)
-				.set({ runningBalance: running.toFixed(2) })
-				.where(eq(bankTransactions.id, row.id));
-		}
-
-		await tx
-			.update(bankAccounts)
-			.set({
-				currentBalance: running.toFixed(2),
-				updatedAt: new Date(),
-			})
-			.where(eq(bankAccounts.id, bankId));
+		await rebuildBankAccountBalance(tx, bankId);
 	}
 }

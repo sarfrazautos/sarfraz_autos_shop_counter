@@ -18,6 +18,7 @@ import { and, asc, eq, inArray, or, sql } from 'drizzle-orm';
 import type { OrderRecord } from '@/components/Orders/types';
 import { isAllowedBlobUrl } from '@/lib/purchases/purchase-validation';
 import { recordBankTransaction, reverseBankTransactionsByReference } from '@/lib/bank-ledger';
+import { rebuildCustomerLedgerBalances } from '@/lib/customers/recalculate-customer-ledger';
 
 const patchOrderSchema = z.object({
   customerId: z.string().trim().max(50).optional(),
@@ -94,7 +95,10 @@ export async function GET(
         where: eq(tradeSchemes.status, 'Active'),
       }),
       db.query.customerLedgerTransactions.findFirst({
-        where: eq(customerLedgerTransactions.orderId, o.id),
+        where: and(
+          eq(customerLedgerTransactions.orderId, o.id),
+          eq(customerLedgerTransactions.transactionType, 'Sale Invoice')
+        ),
       }),
       o.customerId && o.customerId !== 'walkin'
         ? db.query.customers.findFirst({
@@ -111,14 +115,17 @@ export async function GET(
     const schemeByProdId = new Map(activeSchemes.map((s) => [s.productId, s]));
     const prodRateById = new Map(orderProducts.map((p) => [p.id, p]));
     const openingBalance = ledgerTx
-      ? Math.max(0, Number(ledgerTx.runningBalance || 0) - Number(ledgerTx.debitAmount || 0))
+      ? Math.max(
+          0,
+          Number(ledgerTx.runningBalance || 0) - Number(ledgerTx.debitAmount || 0) + Number(ledgerTx.creditAmount || 0)
+        )
       : custRec
-      ? Math.max(0, Number(custRec.currentBalance || 0))
+      ? Math.max(0, Number(custRec.currentBalance || 0) - Number(o.netBalanceAdded || 0))
       : 0;
 
     const itemsList = o.items.map((i) => {
       let freeQuantity = Number((i as any).freeQuantity) || 0;
-      if (freeQuantity === 0) {
+      if (freeQuantity === 0 && i.pricingTier !== 'Net Scheme') {
         const sch = schemeByProdId.get(i.productId);
         if (
           sch &&
@@ -196,6 +203,7 @@ export async function GET(
       discountAmount: Number(o.discountAmount || 0),
       shippingCharges: Number(o.shippingCharges || 0),
       cashReceived: Number(o.cashReceived || 0),
+      changeReturned: Number(o.changeReturned || 0),
       onlineReceived: Number(o.onlineReceived || 0),
       netBill: Number(o.totalAmount),
       openingBalance,
@@ -205,6 +213,8 @@ export async function GET(
       dateTimeFull: `${dateFormatted.toUpperCase()} ${timeFormatted}`,
       paymentMethod: o.paymentMethod,
       paymentProofUrl: o.paymentProofUrl,
+      bankAccountId: o.bankAccountId || null,
+      bankAccountName: o.bankAccountName || null,
       godown: o.branch?.name?.toUpperCase() || 'SADDAR MAIN WORKSHOP',
       remarks: o.remarks || '',
     };
@@ -257,11 +267,28 @@ export async function PATCH(
     const effectiveOrderType = patch.orderType ?? (existing.orderType === 'Retail' ? 'Retail' : 'Wholesale');
     const targetCustomerId = patch.customerId !== undefined ? patch.customerId || 'walkin' : existing.customerId;
     const branchId = existing.branchId;
+    const wasCancelled = existing.orderStatus === 'Cancelled';
+    const nextStatus = patch.orderStatus ?? patch.status ?? existing.orderStatus;
+    const isNowCancelled = nextStatus === 'Cancelled';
+    const nextPaymentMethod = patch.paymentMethod ?? existing.paymentMethod;
+    const isCodCourier = nextPaymentMethod === 'COD / Courier' && Boolean(existing.courierId);
 
     await getTxDb().transaction(async (tx) => {
-      // 1. Recompute items & reconcile branch stock deltas if items are modified
+      // 1. Recompute items & reconcile branch stock deltas
       let computedSubtotal = Number(existing.subtotalAmount || 0);
       let itemsCount = existing.items.length;
+
+      const oldQtyByProd = new Map<string, number>();
+      if (!wasCancelled) {
+        for (const oldItem of existing.items) {
+          if (oldItem.productId && oldItem.productId !== 'PRD-CUSTOM') {
+            const totalOld = (oldItem.quantity || 0) + (oldItem.freeQuantity || 0);
+            oldQtyByProd.set(oldItem.productId, (oldQtyByProd.get(oldItem.productId) || 0) + totalOld);
+          }
+        }
+      }
+
+      const newQtyByProd = new Map<string, number>();
 
       if (patch.items) {
         const productIds = Array.from(new Set(patch.items.map((it) => it.productId)));
@@ -282,15 +309,6 @@ export async function PATCH(
           }
         }
 
-        const oldQtyByProd = new Map<string, number>();
-        for (const oldItem of existing.items) {
-          if (oldItem.productId) {
-            const totalOld = (oldItem.quantity || 0) + (oldItem.freeQuantity || 0);
-            oldQtyByProd.set(oldItem.productId, (oldQtyByProd.get(oldItem.productId) || 0) + totalOld);
-          }
-        }
-
-        const newQtyByProd = new Map<string, number>();
         computedSubtotal = 0;
 
         const newItemRows = patch.items.map((it, idx) => {
@@ -340,8 +358,10 @@ export async function PATCH(
           const lineTotal = Number((effectiveRate * it.quantity).toFixed(2));
           computedSubtotal = Number((computedSubtotal + lineTotal).toFixed(2));
 
-          const needed = it.quantity + freeQty;
-          newQtyByProd.set(dbProd.id, (newQtyByProd.get(dbProd.id) || 0) + needed);
+          if (!isNowCancelled) {
+            const needed = it.quantity + freeQty;
+            newQtyByProd.set(dbProd.id, (newQtyByProd.get(dbProd.id) || 0) + needed);
+          }
 
           return {
             id: `OI-${existing.id}-${crypto.randomUUID().slice(0, 6)}-${idx + 1}`,
@@ -362,44 +382,51 @@ export async function PATCH(
           };
         });
 
-        // Reconcile stock deltas per product (allows minus stock)
-        const allAffectedProds = new Set([...oldQtyByProd.keys(), ...newQtyByProd.keys()]);
-        for (const prodId of allAffectedProds) {
-          const delta = (newQtyByProd.get(prodId) || 0) - (oldQtyByProd.get(prodId) || 0);
-          if (delta !== 0) {
-            const existingBs = await tx.query.productBranchStock.findFirst({
-              where: and(
-                eq(productBranchStock.productId, prodId),
-                eq(productBranchStock.branchId, branchId)
-              ),
-            });
-            if (existingBs) {
-              await tx
-                .update(productBranchStock)
-                .set({
-                  stockQuantity: sql`${productBranchStock.stockQuantity} - ${delta}`,
-                  updatedAt: new Date(),
-                })
-                .where(eq(productBranchStock.id, existingBs.id));
-            } else {
-              await tx.insert(productBranchStock).values({
-                id: `PBS-${crypto.randomUUID().slice(0, 12)}`,
-                productId: prodId,
-                branchId,
-                stockQuantity: -delta,
-                updatedAt: new Date(),
-              });
-            }
-            await tx
-              .update(products)
-              .set({ totalStock: sql`${products.totalStock} - ${delta}`, updatedAt: new Date() })
-              .where(eq(products.id, prodId));
-          }
-        }
-
         await tx.delete(orderItems).where(eq(orderItems.orderId, existing.id));
         await tx.insert(orderItems).values(newItemRows);
         itemsCount = newItemRows.length;
+      } else if (!isNowCancelled) {
+        for (const oldItem of existing.items) {
+          if (oldItem.productId && oldItem.productId !== 'PRD-CUSTOM') {
+            const totalOld = (oldItem.quantity || 0) + (oldItem.freeQuantity || 0);
+            newQtyByProd.set(oldItem.productId, (newQtyByProd.get(oldItem.productId) || 0) + totalOld);
+          }
+        }
+      }
+
+      // Reconcile stock deltas per product (allows minus stock)
+      const allAffectedProds = new Set([...oldQtyByProd.keys(), ...newQtyByProd.keys()]);
+      for (const prodId of allAffectedProds) {
+        const delta = (newQtyByProd.get(prodId) || 0) - (oldQtyByProd.get(prodId) || 0);
+        if (delta !== 0) {
+          const existingBs = await tx.query.productBranchStock.findFirst({
+            where: and(
+              eq(productBranchStock.productId, prodId),
+              eq(productBranchStock.branchId, branchId)
+            ),
+          });
+          if (existingBs) {
+            await tx
+              .update(productBranchStock)
+              .set({
+                stockQuantity: sql`${productBranchStock.stockQuantity} - ${delta}`,
+                updatedAt: new Date(),
+              })
+              .where(eq(productBranchStock.id, existingBs.id));
+          } else {
+            await tx.insert(productBranchStock).values({
+              id: `PBS-${crypto.randomUUID().slice(0, 12)}`,
+              productId: prodId,
+              branchId,
+              stockQuantity: -delta,
+              updatedAt: new Date(),
+            });
+          }
+          await tx
+            .update(products)
+            .set({ totalStock: sql`${products.totalStock} - ${delta}`, updatedAt: new Date() })
+            .where(eq(products.id, prodId));
+        }
       }
 
       // 2. Server-side totals & payment balance recomputation
@@ -423,9 +450,14 @@ export async function PATCH(
           : Number(existing.onlineReceived || 0);
       const totalPaid = Number((cleanCash + cleanOnline).toFixed(2));
       const computedChange = totalPaid > computedTotal ? Number((totalPaid - computedTotal).toFixed(2)) : 0;
-      let newNetBalance = totalPaid < computedTotal ? Number((computedTotal - totalPaid).toFixed(2)) : 0;
+      let newNetBalance =
+        isNowCancelled || isCodCourier
+          ? 0
+          : totalPaid < computedTotal
+          ? Number((computedTotal - totalPaid).toFixed(2))
+          : 0;
 
-      if (targetCustomerId === 'walkin') {
+      if (targetCustomerId === 'walkin' && !isCodCourier && !isNowCancelled) {
         if (newNetBalance > 1) {
           throw new Error('BAD_INPUT:Walk-in customers cannot have unpaid credit balance.');
         }
@@ -440,6 +472,12 @@ export async function PATCH(
         throw new Error('BAD_INPUT:Selected customer does not exist.');
       }
 
+      const courierPct = Number(existing.courierDeductionPercent || 0);
+      const nextCourierDeduction =
+        !isNowCancelled && isCodCourier ? Number(((computedTotal * courierPct) / 100).toFixed(2)) : 0;
+      const nextCourierNet =
+        !isNowCancelled && isCodCourier ? Math.max(0, Number((computedTotal - nextCourierDeduction).toFixed(2))) : 0;
+
       await tx
         .update(orders)
         .set({
@@ -448,8 +486,8 @@ export async function PATCH(
           customerPhone: targetCust ? targetCust.phone : '0300-0000000',
           customerCity: targetCust ? targetCust.city : 'Karachi',
           orderType: effectiveOrderType,
-          orderStatus: patch.orderStatus ?? patch.status ?? existing.orderStatus,
-          paymentMethod: patch.paymentMethod ?? existing.paymentMethod,
+          orderStatus: nextStatus,
+          paymentMethod: nextPaymentMethod,
           subtotalAmount: computedSubtotal.toFixed(2),
           discountAmount: cleanDiscount.toFixed(2),
           shippingCharges: cleanShipping.toFixed(2),
@@ -458,6 +496,8 @@ export async function PATCH(
           onlineReceived: cleanOnline.toFixed(2),
           changeReturned: computedChange.toFixed(2),
           netBalanceAdded: newNetBalance.toFixed(2),
+          courierDeductionAmount: nextCourierDeduction.toFixed(2),
+          courierNetReceivable: nextCourierNet.toFixed(2),
           remarks: patch.remarks !== undefined ? patch.remarks : existing.remarks,
           paymentProofUrl:
             patch.paymentProofUrl !== undefined ? patch.paymentProofUrl : existing.paymentProofUrl,
@@ -466,99 +506,130 @@ export async function PATCH(
         })
         .where(eq(orders.id, existing.id));
 
-      // 3. Synchronize Customer Khata Ledger atomically
+      // 3. Synchronize Customer Khata Ledger atomically (scoped to Sale Invoice)
       const effectivePaidOnEdit = Math.min(cleanCash + cleanOnline, computedTotal);
       const existingLedgerTx = await tx.query.customerLedgerTransactions.findFirst({
-        where: eq(customerLedgerTransactions.orderId, existing.id),
+        where: and(
+          eq(customerLedgerTransactions.orderId, existing.id),
+          eq(customerLedgerTransactions.transactionType, 'Sale Invoice')
+        ),
       });
 
-      if (existingLedgerTx && existingLedgerTx.customerId !== targetCustomerId) {
-        const oldNet = Number(existingLedgerTx.debitAmount || 0) - Number(existingLedgerTx.creditAmount || 0);
-        if (existingLedgerTx.customerId !== 'walkin' && oldNet !== 0) {
+      const oldCustId = existingLedgerTx?.customerId;
+      if (isNowCancelled) {
+        if (existingLedgerTx) {
+          await tx.delete(customerLedgerTransactions).where(eq(customerLedgerTransactions.id, existingLedgerTx.id));
+          if (oldCustId && oldCustId !== 'walkin') {
+            await rebuildCustomerLedgerBalances(tx, oldCustId);
+          }
+        }
+      } else {
+        if (existingLedgerTx && oldCustId && oldCustId !== targetCustomerId) {
+          await tx.delete(customerLedgerTransactions).where(eq(customerLedgerTransactions.id, existingLedgerTx.id));
+          if (oldCustId !== 'walkin') {
+            await rebuildCustomerLedgerBalances(tx, oldCustId);
+          }
+        }
+
+        if (!targetCust) {
           await tx
-            .update(customers)
-            .set({ currentBalance: sql`GREATEST(0, ${customers.currentBalance} - ${oldNet.toFixed(2)}::numeric)` })
-            .where(eq(customers.id, existingLedgerTx.customerId));
-        }
-        await tx.delete(customerLedgerTransactions).where(eq(customerLedgerTransactions.id, existingLedgerTx.id));
-      }
-
-      if (!targetCust) {
-        await tx
-          .insert(customers)
-          .values({
-            id: 'walkin',
-            name: 'Walk-in Retail Rider',
-            phone: '0300-0000000',
-            city: 'Karachi',
-            customerType: 'Retail',
-            paymentMethod: 'Cash',
-            openingBalance: '0.00',
-            currentBalance: '0.00',
-          })
-          .onConflictDoNothing();
-      }
-
-      const ledgerCustomerId = targetCust ? targetCust.id : 'walkin';
-      const ledgerCreditAmount = targetCust ? effectivePaidOnEdit : computedTotal;
-      const sameCustTx =
-        existingLedgerTx && existingLedgerTx.customerId === ledgerCustomerId ? existingLedgerTx : null;
-
-      if (sameCustTx) {
-        const oldNet = Number(sameCustTx.debitAmount || 0) - Number(sameCustTx.creditAmount || 0);
-        const diff = Number((newNetBalance - oldNet).toFixed(2));
-        let postBal = targetCust ? Number(targetCust.currentBalance ?? 0) : 0;
-
-        if (targetCust && diff !== 0) {
-          const updatedCustRows = await tx
-            .update(customers)
-            .set({ currentBalance: sql`GREATEST(0, ${customers.currentBalance} + ${diff.toFixed(2)}::numeric)` })
-            .where(eq(customers.id, targetCust.id))
-            .returning({ currentBalance: customers.currentBalance });
-          postBal = Number(updatedCustRows[0]?.currentBalance ?? 0);
+            .insert(customers)
+            .values({
+              id: 'walkin',
+              name: 'Walk-in Retail Rider',
+              phone: '0300-0000000',
+              city: 'Karachi',
+              customerType: 'Retail',
+              paymentMethod: 'Cash',
+              openingBalance: '0.00',
+              currentBalance: '0.00',
+            })
+            .onConflictDoNothing();
         }
 
-        await tx
-          .update(customerLedgerTransactions)
-          .set({
+        const ledgerCustomerId = targetCust ? targetCust.id : 'walkin';
+        const ledgerCreditAmount = !targetCust || isCodCourier ? computedTotal : effectivePaidOnEdit;
+        const sameCustTx =
+          existingLedgerTx && existingLedgerTx.customerId === ledgerCustomerId ? existingLedgerTx : null;
+
+        if (sameCustTx) {
+          await tx
+            .update(customerLedgerTransactions)
+            .set({
+              debitAmount: computedTotal.toFixed(2),
+              creditAmount: ledgerCreditAmount.toFixed(2),
+              description: `${targetCust ? (isCodCourier ? 'COD Sale Invoice' : 'Sale Invoice') : 'Walk-in Sale Invoice'} #${existing.invoiceNumber} (${itemsCount} items) [edited by ${authCheck.user.email}]`,
+            })
+            .where(eq(customerLedgerTransactions.id, sameCustTx.id));
+        } else {
+          await tx.insert(customerLedgerTransactions).values({
+            id: `CLT-${crypto.randomUUID().slice(0, 12)}`,
+            customerId: ledgerCustomerId,
+            orderId: existing.id,
+            voucherNumber: existing.invoiceNumber,
+            transactionType: 'Sale Invoice',
+            description: `${targetCust ? (isCodCourier ? 'COD Sale Invoice' : 'Sale Invoice') : 'Walk-in Sale Invoice'} #${existing.invoiceNumber} (${itemsCount} items) [edited by ${authCheck.user.email}]`,
             debitAmount: computedTotal.toFixed(2),
             creditAmount: ledgerCreditAmount.toFixed(2),
-            runningBalance: postBal.toFixed(2),
-            description: `${targetCust ? 'Sale Invoice' : 'Walk-in Sale Invoice'} #${existing.invoiceNumber} (${itemsCount} items) [edited by ${authCheck.user.email}]`,
-          })
-          .where(eq(customerLedgerTransactions.id, sameCustTx.id));
-      } else {
-        let postBal = targetCust ? Number(targetCust.currentBalance ?? 0) : 0;
-        if (targetCust && newNetBalance > 0) {
-          const updatedCustRows = await tx
-            .update(customers)
-            .set({ currentBalance: sql`${customers.currentBalance} + ${newNetBalance.toFixed(2)}::numeric` })
-            .where(eq(customers.id, targetCust.id))
-            .returning({ currentBalance: customers.currentBalance });
-          postBal = Number(updatedCustRows[0]?.currentBalance ?? 0);
+            runningBalance: '0.00',
+            collectorName: 'Counter Cashier',
+            proofUrl: patch.paymentProofUrl !== undefined ? patch.paymentProofUrl : existing.paymentProofUrl,
+            transactionDate: existing.createdAt,
+          });
         }
 
-        await tx.insert(customerLedgerTransactions).values({
-          id: `CLT-${crypto.randomUUID().slice(0, 12)}`,
-          customerId: ledgerCustomerId,
-          orderId: existing.id,
-          voucherNumber: existing.invoiceNumber,
-          transactionType: 'Sale Invoice',
-          description: `${targetCust ? 'Sale Invoice' : 'Walk-in Sale Invoice'} #${existing.invoiceNumber} (${itemsCount} items) [edited by ${authCheck.user.email}]`,
-          debitAmount: computedTotal.toFixed(2),
-          creditAmount: ledgerCreditAmount.toFixed(2),
-          runningBalance: postBal.toFixed(2),
-          collectorName: 'Counter Cashier',
-          proofUrl: patch.paymentProofUrl !== undefined ? patch.paymentProofUrl : existing.paymentProofUrl,
-          transactionDate: existing.createdAt,
-        });
+        if (targetCust) {
+          await rebuildCustomerLedgerBalances(tx, targetCust.id);
+        }
       }
 
-      // 4. Synchronize Bank Ledger for Online / Split payments
+      // 4. Synchronize Courier COD Ledger if order had/has a courier
+      if (existing.courierId) {
+        if (isNowCancelled || !isCodCourier) {
+          await tx
+            .delete(courierLedgerTransactions)
+            .where(eq(courierLedgerTransactions.orderId, existing.id));
+        } else {
+          const existingCourierTx = await tx.query.courierLedgerTransactions.findFirst({
+            where: eq(courierLedgerTransactions.orderId, existing.id),
+          });
+          if (existingCourierTx) {
+            await tx
+              .update(courierLedgerTransactions)
+              .set({
+                grossAmount: computedTotal.toFixed(2),
+                deductionAmount: nextCourierDeduction.toFixed(2),
+                netAmount: nextCourierNet.toFixed(2),
+              })
+              .where(eq(courierLedgerTransactions.id, existingCourierTx.id));
+          }
+        }
+        const remainingCourierTxs = await tx.query.courierLedgerTransactions.findMany({
+          where: eq(courierLedgerTransactions.courierId, existing.courierId),
+          orderBy: [asc(courierLedgerTransactions.transactionDate), asc(courierLedgerTransactions.id)],
+        });
+        let courierBal = 0;
+        for (const ctx of remainingCourierTxs) {
+          courierBal =
+            ctx.transactionType === 'SETTLEMENT'
+              ? Number((courierBal - Number(ctx.grossAmount || ctx.netAmount || 0)).toFixed(2))
+              : Number((courierBal + Number(ctx.netAmount || 0)).toFixed(2));
+          await tx
+            .update(courierLedgerTransactions)
+            .set({ runningBalance: courierBal.toFixed(2) })
+            .where(eq(courierLedgerTransactions.id, ctx.id));
+        }
+        await tx
+          .update(couriers)
+          .set({ currentBalance: courierBal.toFixed(2), updatedAt: new Date() })
+          .where(eq(couriers.id, existing.courierId));
+      }
+
+      // 5. Synchronize Bank Ledger for Online / Split payments
       await reverseBankTransactionsByReference(tx, existing.id);
       const effectiveBankId =
         patch.bankAccountId !== undefined ? patch.bankAccountId : existing.bankAccountId;
-      if (cleanOnline > 0 && effectiveBankId) {
+      if (!isNowCancelled && cleanOnline > 0 && effectiveBankId) {
         await recordBankTransaction(tx, {
           bankAccountId: effectiveBankId,
           sourceType: 'POS Sale',
@@ -626,121 +697,115 @@ export async function DELETE(
       );
     }
 
-    // 1. Restore branch stock & totalStock if order was not already Cancelled
-    if (order.orderStatus !== 'Cancelled' && order.items.length > 0) {
-      const targetBranchId = order.branchId || 'main';
-      for (const item of order.items) {
-        if (!item.productId || item.productId === 'PRD-CUSTOM') continue;
-        const restoreQty = (Number(item.quantity) || 0) + (Number(item.freeQuantity) || 0);
-        if (restoreQty <= 0) continue;
+    await getTxDb().transaction(async (tx) => {
+      // 1. Restore branch stock & totalStock if order was not already Cancelled
+      if (order.orderStatus !== 'Cancelled' && order.items.length > 0) {
+        const targetBranchId = order.branchId || 'main';
+        for (const item of order.items) {
+          if (!item.productId || item.productId === 'PRD-CUSTOM') continue;
+          const restoreQty = (Number(item.quantity) || 0) + (Number(item.freeQuantity) || 0);
+          if (restoreQty <= 0) continue;
 
-        const branchRow = await db.query.productBranchStock.findFirst({
-          where: and(
-            eq(productBranchStock.productId, item.productId),
-            eq(productBranchStock.branchId, targetBranchId)
-          ),
-        });
-        if (branchRow) {
-          await db
-            .update(productBranchStock)
-            .set({
-              stockQuantity: branchRow.stockQuantity + restoreQty,
+          const branchRow = await tx.query.productBranchStock.findFirst({
+            where: and(
+              eq(productBranchStock.productId, item.productId),
+              eq(productBranchStock.branchId, targetBranchId)
+            ),
+          });
+          if (branchRow) {
+            await tx
+              .update(productBranchStock)
+              .set({
+                stockQuantity: sql`${productBranchStock.stockQuantity} + ${restoreQty}`,
+                updatedAt: new Date(),
+              })
+              .where(eq(productBranchStock.id, branchRow.id));
+          } else {
+            await tx.insert(productBranchStock).values({
+              id: `PBS-${crypto.randomUUID().slice(0, 12)}`,
+              productId: item.productId,
+              branchId: targetBranchId,
+              stockQuantity: restoreQty,
               updatedAt: new Date(),
-            })
-            .where(eq(productBranchStock.id, branchRow.id));
-        }
+            });
+          }
 
-        const prodRow = await db.query.products.findFirst({
-          where: eq(products.id, item.productId),
-        });
-        if (prodRow) {
-          const nextTotal = prodRow.totalStock + restoreQty;
-          await db
-            .update(products)
-            .set({
-              totalStock: nextTotal,
-              status:
-                nextTotal <= 0
-                  ? 'Out of Stock'
-                  : nextTotal <= prodRow.lowStockThreshold
-                  ? 'Low Stock'
-                  : 'In Stock',
-              updatedAt: new Date(),
-            })
-            .where(eq(products.id, prodRow.id));
+          const prodRow = await tx.query.products.findFirst({
+            where: eq(products.id, item.productId),
+          });
+          if (prodRow) {
+            const nextTotal = prodRow.totalStock + restoreQty;
+            await tx
+              .update(products)
+              .set({
+                totalStock: nextTotal,
+                status:
+                  nextTotal <= 0
+                    ? 'Out of Stock'
+                    : nextTotal <= prodRow.lowStockThreshold
+                    ? 'Low Stock'
+                    : 'In Stock',
+                updatedAt: new Date(),
+              })
+              .where(eq(products.id, prodRow.id));
+          }
         }
       }
-    }
 
-    // 2. Remove linked customer ledger transactions and recalculate customer balance
-    if (order.customerId) {
-      await db
-        .delete(customerLedgerTransactions)
-        .where(
-          and(
-            eq(customerLedgerTransactions.customerId, order.customerId),
-            or(
-              eq(customerLedgerTransactions.orderId, order.id),
-              and(
-                eq(customerLedgerTransactions.voucherNumber, order.invoiceNumber),
-                eq(customerLedgerTransactions.transactionType, 'Sale Invoice')
+      // 2. Remove linked Sale Invoice customer ledger transactions (preserve Return Adjustment rows) & rebuild balance
+      if (order.customerId) {
+        await tx
+          .delete(customerLedgerTransactions)
+          .where(
+            and(
+              eq(customerLedgerTransactions.customerId, order.customerId),
+              eq(customerLedgerTransactions.transactionType, 'Sale Invoice'),
+              or(
+                eq(customerLedgerTransactions.orderId, order.id),
+                eq(customerLedgerTransactions.voucherNumber, order.invoiceNumber)
               )
             )
-          )
-        );
+          );
 
-      const remainingTxs = await db.query.customerLedgerTransactions.findMany({
-        where: eq(customerLedgerTransactions.customerId, order.customerId),
-        orderBy: [asc(customerLedgerTransactions.transactionDate)],
-      });
-
-      let running = 0;
-      for (const tx of remainingTxs) {
-        running = order.customerId === 'walkin'
-          ? 0
-          : running + Number(tx.debitAmount || 0) - Number(tx.creditAmount || 0);
-        await db
-          .update(customerLedgerTransactions)
-          .set({ runningBalance: running.toFixed(2) })
-          .where(eq(customerLedgerTransactions.id, tx.id));
-      }
-
-      await db
-        .update(customers)
-        .set({ currentBalance: order.customerId === 'walkin' ? '0.00' : running.toFixed(2) })
-        .where(eq(customers.id, order.customerId));
-    }
-
-    // 3. Remove linked courier ledger entries if COD
-    if (order.courierId) {
-      await db
-        .delete(courierLedgerTransactions)
-        .where(eq(courierLedgerTransactions.orderId, order.id));
-
-      const remainingCourierTxs = await db.query.courierLedgerTransactions.findMany({
-        where: eq(courierLedgerTransactions.courierId, order.courierId),
-        orderBy: [asc(courierLedgerTransactions.transactionDate)],
-      });
-      let courierBal = 0;
-      for (const ctx of remainingCourierTxs) {
-        if (ctx.transactionType === 'SETTLEMENT') {
-          courierBal = courierBal - Number(ctx.grossAmount || ctx.netAmount || 0);
-        } else {
-          courierBal = courierBal + Number(ctx.netAmount || 0);
+        if (order.customerId !== 'walkin') {
+          await rebuildCustomerLedgerBalances(tx, order.customerId);
         }
-        await db
-          .update(courierLedgerTransactions)
-          .set({ runningBalance: courierBal.toFixed(2) })
-          .where(eq(courierLedgerTransactions.id, ctx.id));
       }
-      await db
-        .update(couriers)
-        .set({ currentBalance: courierBal.toFixed(2), updatedAt: new Date() })
-        .where(eq(couriers.id, order.courierId));
-    }
 
-    // 4. Delete order (cascade deletes order items)
-    await db.delete(orders).where(eq(orders.id, order.id));
+      // 3. Reverse linked Bank Ledger transactions for Online / Split orders
+      await reverseBankTransactionsByReference(tx, order.id);
+
+      // 4. Remove linked courier ledger entries if COD
+      if (order.courierId) {
+        await tx
+          .delete(courierLedgerTransactions)
+          .where(eq(courierLedgerTransactions.orderId, order.id));
+
+        const remainingCourierTxs = await tx.query.courierLedgerTransactions.findMany({
+          where: eq(courierLedgerTransactions.courierId, order.courierId),
+          orderBy: [asc(courierLedgerTransactions.transactionDate), asc(courierLedgerTransactions.id)],
+        });
+        let courierBal = 0;
+        for (const ctx of remainingCourierTxs) {
+          if (ctx.transactionType === 'SETTLEMENT') {
+            courierBal = Number((courierBal - Number(ctx.grossAmount || ctx.netAmount || 0)).toFixed(2));
+          } else {
+            courierBal = Number((courierBal + Number(ctx.netAmount || 0)).toFixed(2));
+          }
+          await tx
+            .update(courierLedgerTransactions)
+            .set({ runningBalance: courierBal.toFixed(2) })
+            .where(eq(courierLedgerTransactions.id, ctx.id));
+        }
+        await tx
+          .update(couriers)
+          .set({ currentBalance: courierBal.toFixed(2), updatedAt: new Date() })
+          .where(eq(couriers.id, order.courierId));
+      }
+
+      // 5. Delete order (cascade deletes order items)
+      await tx.delete(orders).where(eq(orders.id, order.id));
+    });
 
     return NextResponse.json({
       success: true,

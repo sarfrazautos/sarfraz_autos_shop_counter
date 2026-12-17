@@ -4,7 +4,7 @@ export interface DashboardAnalyticsData {
   salesByOrderType: { name: string; share: number; color: string; count: number; total: number }[];
   branchPerformance: { branch: string; sales: number; orders: number }[];
   topBikeModels: { model: string; partsSold: number }[];
-  summary: { totalSalesPKR: number; totalOrders: number };
+  summary: { totalSalesPKR: number; totalOrders: number; totalUnitsSold?: number };
 }
 
 export async function fetchDashboardAnalytics(days: number = 30): Promise<{

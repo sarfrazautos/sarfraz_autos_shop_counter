@@ -21,26 +21,27 @@ export async function GET(req: NextRequest) {
     const endDateParam = searchParams.get('endDate');
 
     // Base conditions: exclude Cancelled orders
-    const conditions = [ne(orders.orderStatus, 'Cancelled')];
+    const orderConditions = [ne(orders.orderStatus, 'Cancelled')];
+    const itemConditions = [];
 
     // Branch filter
     if (branchId && branchId !== 'all' && branchId !== 'All') {
-      conditions.push(eq(orders.branchId, branchId));
+      orderConditions.push(eq(orders.branchId, branchId));
     }
 
     // Category filter
     if (category && category !== 'all' && category !== 'All') {
-      conditions.push(eq(orderItems.category, category));
+      itemConditions.push(eq(orderItems.category, category));
     }
 
     // Bike model filter
     if (bikeModel && bikeModel !== 'all' && bikeModel !== 'All') {
-      conditions.push(eq(orderItems.bikeModel, bikeModel));
+      itemConditions.push(eq(orderItems.bikeModel, bikeModel));
     }
 
     // Search filter
     if (search) {
-      conditions.push(
+      itemConditions.push(
         sql`(${orderItems.productName} ILIKE ${`%${search}%`} OR ${orderItems.sku} ILIKE ${`%${search}%`})`
       );
     }
@@ -48,36 +49,36 @@ export async function GET(req: NextRequest) {
     // Time range filter
     switch (timeRange) {
       case 'today':
-        conditions.push(sql`${orders.createdAt} >= CURRENT_DATE`);
+        orderConditions.push(sql`${orders.createdAt} >= CURRENT_DATE`);
         break;
       case '7days':
-        conditions.push(sql`${orders.createdAt} >= NOW() - INTERVAL '7 days'`);
+        orderConditions.push(sql`${orders.createdAt} >= NOW() - INTERVAL '7 days'`);
         break;
       case '30days':
-        conditions.push(sql`${orders.createdAt} >= NOW() - INTERVAL '30 days'`);
+        orderConditions.push(sql`${orders.createdAt} >= NOW() - INTERVAL '30 days'`);
         break;
       case 'this_month':
-        conditions.push(sql`${orders.createdAt} >= date_trunc('month', CURRENT_DATE)`);
+        orderConditions.push(sql`${orders.createdAt} >= date_trunc('month', CURRENT_DATE)`);
         break;
       case 'last_month':
-        conditions.push(
+        orderConditions.push(
           sql`${orders.createdAt} >= date_trunc('month', CURRENT_DATE - INTERVAL '1 month') AND ${orders.createdAt} < date_trunc('month', CURRENT_DATE)`
         );
         break;
       case 'this_year':
-        conditions.push(sql`${orders.createdAt} >= date_trunc('year', CURRENT_DATE)`);
+        orderConditions.push(sql`${orders.createdAt} >= date_trunc('year', CURRENT_DATE)`);
         break;
       case 'last_year':
-        conditions.push(
+        orderConditions.push(
           sql`${orders.createdAt} >= date_trunc('year', CURRENT_DATE - INTERVAL '1 year') AND ${orders.createdAt} < date_trunc('year', CURRENT_DATE)`
         );
         break;
       case 'custom':
         if (startDateParam) {
-          conditions.push(sql`${orders.createdAt} >= ${new Date(startDateParam)}`);
+          orderConditions.push(sql`${orders.createdAt} >= ${new Date(startDateParam)}`);
         }
         if (endDateParam) {
-          conditions.push(sql`${orders.createdAt} <= ${new Date(endDateParam + 'T23:59:59')}`);
+          orderConditions.push(sql`${orders.createdAt} <= ${new Date(endDateParam + 'T23:59:59')}`);
         }
         break;
       case 'all_time':
@@ -86,12 +87,19 @@ export async function GET(req: NextRequest) {
         break;
     }
 
-    const whereClause = and(...conditions);
+    const whereClause = and(...orderConditions, ...itemConditions);
+    const ordersOnlyWhereClause =
+      itemConditions.length > 0
+        ? and(
+            ...orderConditions,
+            sql`${orders.id} IN (SELECT DISTINCT ${orderItems.orderId} FROM ${orderItems} WHERE ${and(...itemConditions)})`
+          )
+        : and(...orderConditions);
 
     // 1. Overall Summary Totals
     const summaryRows = await db
       .select({
-        totalUnitsSold: sql<number>`COALESCE(SUM(${orderItems.quantity}), 0)::integer`,
+        totalUnitsSold: sql<number>`COALESCE(SUM(${orderItems.quantity} + ${orderItems.freeQuantity}), 0)::integer`,
         totalRevenue: sql<number>`COALESCE(SUM(${orderItems.lineTotal}::numeric), 0)::numeric`,
         distinctProductsCount: sql<number>`COUNT(DISTINCT ${orderItems.productId})::integer`,
         totalInvoicesCount: sql<number>`COUNT(DISTINCT ${orders.id})::integer`,
@@ -122,7 +130,7 @@ export async function GET(req: NextRequest) {
         sku: sql<string>`MAX(${orderItems.sku})`,
         bikeModel: sql<string>`MAX(${orderItems.bikeModel})`,
         category: sql<string>`MAX(${orderItems.category})`,
-        unitsSold: sql<number>`COALESCE(SUM(${orderItems.quantity}), 0)::integer`,
+        unitsSold: sql<number>`COALESCE(SUM(${orderItems.quantity} + ${orderItems.freeQuantity}), 0)::integer`,
         totalRevenue: sql<number>`COALESCE(SUM(${orderItems.lineTotal}::numeric), 0)::numeric`,
         averageRate: sql<number>`COALESCE(AVG(${orderItems.unitRate}::numeric), 0)::numeric`,
         ordersCount: sql<number>`COUNT(DISTINCT ${orderItems.orderId})::integer`,
@@ -186,7 +194,7 @@ export async function GET(req: NextRequest) {
         createdAt: orders.createdAt,
       })
       .from(orders)
-      .where(whereClause)
+      .where(ordersOnlyWhereClause)
       .orderBy(desc(sql`${orders.totalAmount}::numeric`))
       .limit(8);
 
