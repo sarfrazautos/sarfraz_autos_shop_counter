@@ -37,9 +37,11 @@ import {
 	Gift,
 	Pencil,
 	Landmark,
+	FileDown,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import type { OrderRecord, OrderStatus } from "./types";
+import { downloadSaleInvoicePdf } from "@/lib/bill-pdf";
 
 interface OrderTableProps {
 	orders: OrderRecord[];
@@ -400,6 +402,26 @@ export function OrderTable({
 													<Printer className="size-3 text-primary" />
 													<span>Bill</span>
 												</Button>
+
+												{/* Download PDF Invoice Button */}
+												<TooltipProvider>
+													<Tooltip>
+														<TooltipTrigger
+															render={
+																<Button
+																	aria-label="Download PDF Invoice"
+																	size="icon"
+																	variant="outline"
+																	className="size-7 rounded-md text-rose-600 hover:text-rose-700 hover:bg-rose-50 dark:hover:bg-rose-950/40 border-rose-300 dark:border-rose-800 cursor-pointer shadow-2xs"
+																	onClick={() => downloadSaleInvoicePdf(order)}
+																/>
+															}
+														>
+															<FileDown className="size-3.5" />
+														</TooltipTrigger>
+														<TooltipContent className="text-xs">Download PDF Bill</TooltipContent>
+													</Tooltip>
+												</TooltipProvider>
 
 												{/* Edit Order Button (Admin Only) */}
 												{!isStaff && (

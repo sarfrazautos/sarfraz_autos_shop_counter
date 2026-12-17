@@ -19,8 +19,10 @@ import {
 	Zap,
 	Gift,
 	Trash2,
+	FileDown,
 } from "lucide-react";
 import type { PurchaseRecord } from "./types";
+import { downloadPurchaseBillPdf } from "@/lib/bill-pdf";
 
 interface PurchaseTableProps {
 	purchases: PurchaseRecord[];
@@ -175,6 +177,17 @@ export function PurchaseTable({
 										>
 											<Eye className="size-3" />
 											View Bill
+										</Button>
+										<Button
+											type="button"
+											variant="outline"
+											size="xs"
+											onClick={() => downloadPurchaseBillPdf(p)}
+											className="h-7 px-2 text-[11px] gap-1 cursor-pointer font-semibold text-rose-600 border-rose-500/30 hover:bg-rose-500/10 hover:text-rose-700"
+											title="Download Purchase Bill PDF"
+										>
+											<FileDown className="size-3" />
+											PDF
 										</Button>
 										<Link href={`/dashboard/purchases/edit/${encodeURIComponent(p.id)}`}>
 											<Button

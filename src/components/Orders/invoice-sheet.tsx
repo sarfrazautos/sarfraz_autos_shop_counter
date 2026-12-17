@@ -15,9 +15,11 @@ import {
 	CheckCircle,
 	Languages,
 	Scissors,
+	FileDown,
 } from "lucide-react";
 import type { OrderRecord, OrderItem } from "./types";
 import { escapeHtml } from "@/lib/security/html-escape";
+import { downloadSaleInvoicePdf } from "@/lib/bill-pdf";
 
 interface InvoiceSheetProps {
 	order: OrderRecord | null;
@@ -806,6 +808,28 @@ ${pages
 										WhatsApp
 									</>
 								)}
+							</Button>
+
+							<Button
+								size="sm"
+								variant="outline"
+								onClick={() =>
+									downloadSaleInvoicePdf(
+										order,
+										matchedBranch
+											? {
+													name: matchedBranch.name || matchedBranch.shortName,
+													address: matchedBranch.address,
+													phone: matchedBranch.phone,
+											  }
+											: undefined
+									)
+								}
+								className="h-8 px-2.5 gap-1.5 border-rose-500/30 text-rose-700 dark:text-rose-400 bg-rose-50/70 dark:bg-rose-950/30 hover:bg-rose-100 cursor-pointer shadow-2xs text-xs font-semibold whitespace-nowrap"
+								title="Download PDF Invoice"
+							>
+								<FileDown className="size-3.5 text-rose-600" />
+								PDF
 							</Button>
 
 							<Button

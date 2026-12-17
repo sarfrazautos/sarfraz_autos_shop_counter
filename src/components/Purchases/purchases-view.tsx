@@ -22,12 +22,14 @@ import {
 	Loader2,
 	AlertTriangle,
 	Download,
+	FileDown,
 } from "lucide-react";
 import { toast } from "sonner";
 import Link from "next/link";
 import { PurchaseTable } from "./purchase-table";
 import type { PurchaseRecord } from "./types";
 import { BRANCHES } from "@/components/Counter/types";
+import { downloadPurchaseBillPdf } from "@/lib/bill-pdf";
 
 export function PurchasesView() {
 	const [purchases, setPurchases] = useState<PurchaseRecord[]>([]);
@@ -363,13 +365,26 @@ export function PurchasesView() {
 									</p>
 								</div>
 							</div>
-							<button
-								type="button"
-								onClick={() => setActivePurchase(null)}
-								className="size-7 rounded-lg hover:bg-muted text-muted-foreground hover:text-foreground flex items-center justify-center cursor-pointer"
-							>
-								<X className="size-4" />
-							</button>
+							<div className="flex items-center gap-2">
+								<Button
+									type="button"
+									variant="outline"
+									size="sm"
+									onClick={() => downloadPurchaseBillPdf(activePurchase)}
+									className="h-8 px-2.5 text-xs gap-1.5 font-semibold text-rose-600 border-rose-500/30 hover:bg-rose-500/10 hover:text-rose-700 cursor-pointer"
+									title="Download Purchase Bill PDF"
+								>
+									<FileDown className="size-3.5" />
+									Download PDF
+								</Button>
+								<button
+									type="button"
+									onClick={() => setActivePurchase(null)}
+									className="size-7 rounded-lg hover:bg-muted text-muted-foreground hover:text-foreground flex items-center justify-center cursor-pointer"
+								>
+									<X className="size-4" />
+								</button>
+							</div>
 						</div>
 
 						{/* Items List */}

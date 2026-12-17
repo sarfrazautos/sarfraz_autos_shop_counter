@@ -19,7 +19,9 @@ import {
 	Zap,
 	Lock,
 	Pencil,
+	FileDown,
 } from "lucide-react";
+import { downloadSaleReturnPdf } from "@/lib/bill-pdf";
 import {
 	Dialog,
 	DialogContent,
@@ -1351,6 +1353,17 @@ export function SaleReturnsView() {
 												>
 													<MessageCircle className="size-3" />
 													WA
+												</Button>
+												<Button
+													type="button"
+													variant="outline"
+													size="xs"
+													onClick={() => downloadSaleReturnPdf(ret)}
+													className="h-7 px-2 gap-1 text-[11px] text-rose-600 border-rose-500/30 hover:bg-rose-500/10 cursor-pointer"
+													title="Download Return / Claim PDF"
+												>
+													<FileDown className="size-3" />
+													PDF
 												</Button>
 												{!isStaffUser && (
 													<>
