@@ -154,8 +154,13 @@ export function TradeSchemesView() {
 		mutationFn: (payload: any) => createTradeScheme(payload),
 		onSuccess: () => {
 			queryClient.invalidateQueries({ queryKey: queryKeys.tradeSchemes.all });
+			queryClient.invalidateQueries({ queryKey: queryKeys.products.all });
 			showNotice("Created trade promotional scheme successfully!");
 			setIsAddOpen(false);
+			setEditingScheme(null);
+		},
+		onError: (err: Error) => {
+			alert(err.message || "Failed to create trade scheme");
 		},
 	});
 
@@ -163,7 +168,13 @@ export function TradeSchemesView() {
 		mutationFn: ({ id, payload }: { id: string; payload: any }) => updateTradeScheme(id, payload),
 		onSuccess: () => {
 			queryClient.invalidateQueries({ queryKey: queryKeys.tradeSchemes.all });
+			queryClient.invalidateQueries({ queryKey: queryKeys.products.all });
 			showNotice("Trade scheme updated successfully!");
+			setIsAddOpen(false);
+			setEditingScheme(null);
+		},
+		onError: (err: Error) => {
+			alert(err.message || "Failed to update trade scheme");
 		},
 	});
 
@@ -171,15 +182,26 @@ export function TradeSchemesView() {
 		mutationFn: (id: string) => deleteTradeScheme(id),
 		onSuccess: () => {
 			queryClient.invalidateQueries({ queryKey: queryKeys.tradeSchemes.all });
+			queryClient.invalidateQueries({ queryKey: queryKeys.products.all });
 			showNotice("Scheme deleted successfully");
 		},
 	});
 
 	// Dialog state for adding/editing a scheme
 	const [isAddOpen, setIsAddOpen] = useState(false);
+	const [editingScheme, setEditingScheme] = useState<TradeScheme | null>(null);
 	const [selectedProductId, setSelectedProductId] = useState<string>(
 		availableProducts[0]?.id || "PRD-101"
 	);
+	const [selectedProductObj, setSelectedProductObj] = useState<{
+		id: string;
+		name: string;
+		sku: string;
+		price: number;
+		bikeModel: string;
+		category?: string;
+		imageUrl?: string;
+	} | null>(null);
 	const [schemeType, setSchemeType] = useState<SchemeType>("buy_x_get_y");
 	const [buyQuantity, setBuyQuantity] = useState<number>(20);
 	const [freeQuantity, setFreeQuantity] = useState<number>(1);
@@ -187,8 +209,19 @@ export function TradeSchemesView() {
 	const [applicableTier, setApplicableTier] = useState<
 		"Wholesale Only" | "All Customers" | "Registered Dealers"
 	>("Wholesale Only");
-	const [validFrom, setValidFrom] = useState("2026-11-01");
-	const [validTo, setValidTo] = useState("2026-11-30");
+	const defaultMonthStart = (() => {
+		const pkt = new Date(Date.now() + 5 * 60 * 60 * 1000);
+		return `${pkt.toISOString().slice(0, 7)}-01`;
+	})();
+	const defaultMonthEnd = (() => {
+		const pkt = new Date(Date.now() + 5 * 60 * 60 * 1000);
+		const year = pkt.getUTCFullYear();
+		const month = pkt.getUTCMonth();
+		const lastDay = new Date(Date.UTC(year, month + 1, 0)).getUTCDate();
+		return `${pkt.toISOString().slice(0, 7)}-${String(lastDay).padStart(2, "0")}`;
+	})();
+	const [validFrom, setValidFrom] = useState(defaultMonthStart);
+	const [validTo, setValidTo] = useState(defaultMonthEnd);
 	const [schemeRemarks, setSchemeRemarks] = useState("");
 
 	// Flash notification
@@ -200,11 +233,14 @@ export function TradeSchemesView() {
 
 	// Active product selected in dialog
 	const activeProduct = useMemo(() => {
+		if (selectedProductObj && selectedProductObj.id === selectedProductId) {
+			return selectedProductObj;
+		}
 		return (
 			availableProducts.find((p) => p.id === selectedProductId) ||
 			availableProducts[0]
 		);
-	}, [availableProducts, selectedProductId]);
+	}, [availableProducts, selectedProductId, selectedProductObj]);
 
 	// Auto calculate savings % for dialog preview
 	const previewSavings = useMemo(() => {
@@ -243,7 +279,7 @@ export function TradeSchemesView() {
 		validFrom: s.validFrom,
 		validTo: s.validTo,
 		status: s.status,
-		totalDispatchedBonus: 12,
+		totalDispatchedBonus: 0,
 		remarks: s.remarks,
 	}));
 
@@ -266,15 +302,16 @@ export function TradeSchemesView() {
 		return new Set(activeSchemeProductMap.keys());
 	}, [activeSchemeProductMap]);
 
-	const activeSchemeForSelected = activeSchemeProductMap.get(selectedProductId);
+	const activeSchemeForSelected = (() => {
+		const found = activeSchemeProductMap.get(selectedProductId);
+		if (!found) return undefined;
+		if (editingScheme && found.id === editingScheme.id) return undefined;
+		return found;
+	})();
 
 	// Metric KPI Calculations
 	const totalActive = useMemo(() => {
 		return filteredSchemes.filter((s) => s.status === "Active").length;
-	}, [filteredSchemes]);
-
-	const totalBonusGiven = useMemo(() => {
-		return filteredSchemes.reduce((sum, s) => sum + s.totalDispatchedBonus, 0);
 	}, [filteredSchemes]);
 
 	// Toggle scheme active/pause
@@ -299,7 +336,55 @@ export function TradeSchemesView() {
 		}
 	};
 
-	// Create new scheme handler
+	// Open Create dialog with fresh defaults
+	const openCreateDialog = () => {
+		setEditingScheme(null);
+		const firstProd = availableProducts[0];
+		setSelectedProductId(firstProd?.id || "PRD-101");
+		setSelectedProductObj(firstProd ? {
+			id: firstProd.id,
+			name: firstProd.name,
+			sku: firstProd.sku,
+			price: firstProd.price,
+			bikeModel: firstProd.bikeModel,
+			category: firstProd.category,
+			imageUrl: firstProd.imageUrl,
+		} : null);
+		setSchemeType("buy_x_get_y");
+		setBuyQuantity(20);
+		setFreeQuantity(1);
+		setNetSchemeRate(firstProd ? Math.round(firstProd.price * 0.88) : 1280);
+		setApplicableTier("Wholesale Only");
+		setValidFrom(defaultMonthStart);
+		setValidTo(defaultMonthEnd);
+		setSchemeRemarks("");
+		setIsAddOpen(true);
+	};
+
+	// Open Edit dialog pre-filled with existing scheme
+	const openEditDialog = (scheme: TradeScheme) => {
+		setEditingScheme(scheme);
+		setSelectedProductId(scheme.productId);
+		setSelectedProductObj({
+			id: scheme.productId,
+			name: scheme.productName,
+			sku: scheme.sku,
+			price: scheme.regularPrice,
+			bikeModel: scheme.bikeModel,
+			category: scheme.category,
+		});
+		setSchemeType(scheme.schemeType);
+		setBuyQuantity(scheme.buyQuantity || 1);
+		setFreeQuantity(scheme.freeQuantity || 0);
+		setNetSchemeRate(scheme.netSchemeRate || scheme.regularPrice || 1);
+		setApplicableTier(scheme.applicableTier as "Wholesale Only" | "All Customers" | "Registered Dealers");
+		setValidFrom(scheme.validFrom || defaultMonthStart);
+		setValidTo(scheme.validTo || defaultMonthEnd);
+		setSchemeRemarks(scheme.remarks || "");
+		setIsAddOpen(true);
+	};
+
+	// Create or update scheme handler
 	const handleSaveScheme = () => {
 		if (!activeProduct) return;
 
@@ -308,19 +393,25 @@ export function TradeSchemesView() {
 				? `Buy ${buyQuantity} ${activeProduct.name} — Get ${freeQuantity} Free`
 				: `Wholesale Scheme Rate (Rs. ${netSchemeRate}) for ${activeProduct.name}`;
 
-		createMutation.mutate({
-			productId: activeProduct.id,
+		const payload = {
+			...(editingScheme ? {} : { productId: activeProduct.id }),
 			title: schemeTitle,
 			type: schemeType,
-			buyQuantity,
-			freeQuantity,
+			buyQuantity: schemeType === "buy_x_get_y" ? buyQuantity : 1,
+			freeQuantity: schemeType === "buy_x_get_y" ? freeQuantity : 0,
 			netSchemeRate: schemeType === "net_rate" ? netSchemeRate : null,
 			applicableTier,
-			validFrom: validFrom.includes("-") ? validFrom : "2026-11-01",
-			validTo: validTo.includes("-") ? validTo : "2026-11-30",
-			status: "Active",
+			validFrom: validFrom.includes("-") ? validFrom : defaultMonthStart,
+			validTo: validTo.includes("-") ? validTo : defaultMonthEnd,
+			status: editingScheme ? editingScheme.status : "Active",
 			remarks: schemeRemarks.trim() || `Configured for ${applicableTier}`,
-		});
+		};
+
+		if (editingScheme) {
+			updateMutation.mutate({ id: editingScheme.id, payload });
+		} else {
+			createMutation.mutate(payload);
+		}
 	};
 
 	return (
@@ -360,7 +451,7 @@ export function TradeSchemesView() {
 				<div className="flex items-center gap-2.5">
 					<Button
 						size="sm"
-						onClick={() => setIsAddOpen(true)}
+						onClick={openCreateDialog}
 						className="h-9 px-3.5 gap-1.5 bg-primary text-primary-foreground font-bold text-xs cursor-pointer shadow-xs active:scale-98 transition-all"
 					>
 						<Plus className="size-3.5" />
@@ -411,18 +502,18 @@ export function TradeSchemesView() {
 					<p className="text-[11px] text-muted-foreground">Crown, Honda OEM & Universal items</p>
 				</div>
 
-				{/* Free Bonus Items Dispatched */}
+				{/* Buy X Get Y Offers Count */}
 				<div className="rounded-2xl border bg-card p-4 shadow-xs space-y-1">
 					<span className="text-[11px] font-bold uppercase tracking-wider text-emerald-700 dark:text-emerald-400 block">
-						Free Bonus Units Given
+						Buy X Get Y Schemes
 					</span>
 					<div className="flex items-baseline justify-between">
 						<span className="text-2xl font-mono font-black text-emerald-600 dark:text-emerald-400">
-							{totalBonusGiven} Units
+							{filteredSchemes.filter((s) => s.schemeType === "buy_x_get_y").length} Offers
 						</span>
 						<Gift className="size-4 text-emerald-600" />
 					</div>
-					<p className="text-[11px] text-muted-foreground">"Buy X Get Y Free" bonus delivered</p>
+					<p className="text-[11px] text-muted-foreground">Active page free-bonus rules</p>
 				</div>
 			</div>
 
@@ -675,9 +766,11 @@ export function TradeSchemesView() {
 											<strong className="text-foreground">{scheme.applicableTier}</strong>
 										</div>
 										<div className="flex justify-between items-center text-[11px]">
-											<span>Bonus Units Delivered:</span>
+											<span>Bonus Ratio:</span>
 											<strong className="font-mono text-foreground">
-												{scheme.totalDispatchedBonus} free units
+												{scheme.schemeType === "buy_x_get_y"
+													? `${scheme.buyQuantity} + ${scheme.freeQuantity} free`
+													: "Net Rate"}
 											</strong>
 										</div>
 										<div className="flex justify-between items-center text-[11px]">
@@ -689,24 +782,37 @@ export function TradeSchemesView() {
 
 								{/* Card Actions Footer */}
 								<div className="pt-4 border-t mt-4 flex items-center justify-between gap-2">
-									<Button
-										size="xs"
-										variant="outline"
-										onClick={() => handleToggleStatus(scheme.id)}
-										className="h-7 px-2.5 text-xs font-semibold gap-1 cursor-pointer"
-									>
-										{scheme.status === "Active" ? (
-											<>
-												<PauseCircle className="size-3 text-amber-600" />
-												Pause
-											</>
-										) : (
-											<>
-												<PlayCircle className="size-3 text-emerald-600" />
-												Activate
-											</>
-										)}
-									</Button>
+									<div className="flex items-center gap-1.5">
+										<Button
+											size="xs"
+											variant="outline"
+											onClick={() => handleToggleStatus(scheme.id)}
+											className="h-7 px-2.5 text-xs font-semibold gap-1 cursor-pointer"
+										>
+											{scheme.status === "Active" ? (
+												<>
+													<PauseCircle className="size-3 text-amber-600" />
+													Pause
+												</>
+											) : (
+												<>
+													<PlayCircle className="size-3 text-emerald-600" />
+													Activate
+												</>
+											)}
+										</Button>
+
+										<Button
+											size="xs"
+											variant="outline"
+											onClick={() => openEditDialog(scheme)}
+											className="h-7 px-2.5 text-xs font-semibold gap-1 cursor-pointer"
+											title="Edit trade scheme"
+										>
+											<Edit3 className="size-3 text-primary" />
+											Edit
+										</Button>
+									</div>
 
 									<Button
 										size="icon-xs"
@@ -786,49 +892,79 @@ export function TradeSchemesView() {
 				</div>
 			)}
 
-			{/* CREATE SCHEME DIALOG MODAL */}
-			<Dialog open={isAddOpen} onOpenChange={setIsAddOpen}>
+			{/* CREATE / EDIT SCHEME DIALOG MODAL */}
+			<Dialog
+				open={isAddOpen}
+				onOpenChange={(open) => {
+					setIsAddOpen(open);
+					if (!open) setEditingScheme(null);
+				}}
+			>
 				<DialogContent className="sm:max-w-lg">
 					<DialogHeader>
 						<DialogTitle className="flex items-center gap-2">
 							<BadgePercent className="size-5 text-amber-600" />
-							Create New Trade Scheme
+							{editingScheme ? "Edit Trade Scheme" : "Create New Trade Scheme"}
 						</DialogTitle>
-						<DialogDescription>
-							Set trade promotional rules, "Buy 20 Get 1 Free" bonus deals, or net scheme rates for motorcycle parts.
-						</DialogDescription>
+						{!editingScheme && (
+							<DialogDescription>
+								Set trade promotional rules, "Buy 20 Get 1 Free" bonus deals, or net scheme rates for motorcycle parts.
+							</DialogDescription>
+						)}
 					</DialogHeader>
 
 					<div className="space-y-4 py-2 text-xs">
-						{/* Product Picker with Search Suggestions */}
-						<div className="space-y-1">
-							<div className="flex items-center justify-between text-muted-foreground font-semibold">
-								<span>Select Target Spare Part:</span>
-								<span className="text-[10px] font-normal text-muted-foreground">Type to search 1,000+ parts</span>
-							</div>
-							<ProductSearchSelect
-								selectedProductId={selectedProductId}
-								availableProducts={availableProducts}
-								activeSchemeProductIds={activeSchemeProductIds}
-								onSelectProduct={(prod) => {
-									setSelectedProductId(prod.id);
-									setNetSchemeRate(Math.round(prod.price * 0.88));
-								}}
-							/>
-							{activeSchemeForSelected && (
-								<div className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-2.5 flex items-start gap-2.5 text-xs">
-									<Sparkles className="size-4 text-amber-600 shrink-0 mt-0.5" />
-									<div className="space-y-0.5 min-w-0">
-										<span className="font-bold text-amber-900 dark:text-amber-200 block">
-											Scheme Already Active for This Product
-										</span>
-										<p className="text-[11px] text-amber-800 dark:text-amber-300 leading-snug">
-											"{activeSchemeForSelected.title}" ({activeSchemeForSelected.schemeType === "buy_x_get_y" ? `Buy ${activeSchemeForSelected.buyQuantity} Get ${activeSchemeForSelected.freeQuantity} Free` : `Net Rs. ${activeSchemeForSelected.netSchemeRate}`}) is currently running.
-										</p>
-									</div>
+						{/* Product Picker (Create) or Read-Only Summary (Edit) */}
+						{editingScheme ? (
+							<div className="rounded-xl border bg-muted/40 px-3 py-2.5 flex items-center justify-between gap-2">
+								<div className="min-w-0">
+									<span className="text-[10px] uppercase tracking-wider font-semibold text-muted-foreground block">
+										Spare Part
+									</span>
+									<p className="text-xs font-bold text-foreground truncate">
+										{editingScheme.productName}
+									</p>
 								</div>
-							)}
-						</div>
+								<div className="text-right shrink-0">
+									<span className="text-[10px] font-mono text-muted-foreground block">
+										{editingScheme.sku}
+									</span>
+									<span className="text-[11px] font-mono font-semibold text-foreground">
+										Rs. {editingScheme.regularPrice.toLocaleString()}
+									</span>
+								</div>
+							</div>
+						) : (
+							<div className="space-y-1">
+								<div className="flex items-center justify-between text-muted-foreground font-semibold">
+									<span>Select Target Spare Part:</span>
+									<span className="text-[10px] font-normal text-muted-foreground">Type to search 1,000+ parts</span>
+								</div>
+								<ProductSearchSelect
+									selectedProductId={selectedProductId}
+									availableProducts={availableProducts}
+									activeSchemeProductIds={activeSchemeProductIds}
+									onSelectProduct={(prod) => {
+										setSelectedProductId(prod.id);
+										setSelectedProductObj(prod);
+										setNetSchemeRate(Math.round(prod.price * 0.88));
+									}}
+								/>
+								{activeSchemeForSelected && (
+									<div className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-2.5 flex items-start gap-2.5 text-xs">
+										<Sparkles className="size-4 text-amber-600 shrink-0 mt-0.5" />
+										<div className="space-y-0.5 min-w-0">
+											<span className="font-bold text-amber-900 dark:text-amber-200 block">
+												Scheme Already Active for This Product
+											</span>
+											<p className="text-[11px] text-amber-800 dark:text-amber-300 leading-snug">
+												"{activeSchemeForSelected.title}" ({activeSchemeForSelected.schemeType === "buy_x_get_y" ? `Buy ${activeSchemeForSelected.buyQuantity} Get ${activeSchemeForSelected.freeQuantity} Free` : `Net Rs. ${activeSchemeForSelected.netSchemeRate}`}) is currently running.
+											</p>
+										</div>
+									</div>
+								)}
+							</div>
+						)}
 
 						{/* Scheme Format Selection */}
 						<div className="space-y-1">
@@ -960,6 +1096,32 @@ export function TradeSchemesView() {
 							</Select>
 						</div>
 
+						{/* Valid Date Range */}
+						<div className="grid grid-cols-2 gap-3">
+							<div className="space-y-1">
+								<label className="font-semibold text-muted-foreground">
+									Valid From:
+								</label>
+								<Input
+									type="date"
+									value={validFrom}
+									onChange={(e) => setValidFrom(e.target.value)}
+									className="h-8 text-xs font-mono"
+								/>
+							</div>
+							<div className="space-y-1">
+								<label className="font-semibold text-muted-foreground">
+									Valid To:
+								</label>
+								<Input
+									type="date"
+									value={validTo}
+									onChange={(e) => setValidTo(e.target.value)}
+									className="h-8 text-xs font-mono"
+								/>
+							</div>
+						</div>
+
 						{/* Scheme Remarks */}
 						<div className="space-y-1">
 							<label className="font-semibold text-muted-foreground">
@@ -995,17 +1157,30 @@ export function TradeSchemesView() {
 						<Button
 							variant="outline"
 							size="sm"
-							onClick={() => setIsAddOpen(false)}
+							onClick={() => {
+								setIsAddOpen(false);
+								setEditingScheme(null);
+							}}
 							className="cursor-pointer"
 						>
 							Cancel
 						</Button>
 						<Button
 							size="sm"
+							disabled={createMutation.isPending || updateMutation.isPending}
 							onClick={handleSaveScheme}
 							className="bg-primary text-primary-foreground font-bold cursor-pointer"
 						>
-							Save & Publish Scheme
+							{createMutation.isPending || updateMutation.isPending ? (
+								<>
+									<Loader2 className="size-3.5 animate-spin mr-1.5" />
+									Saving...
+								</>
+							) : editingScheme ? (
+								"Save Changes"
+							) : (
+								"Save & Publish Scheme"
+							)}
 						</Button>
 					</DialogFooter>
 				</DialogContent>

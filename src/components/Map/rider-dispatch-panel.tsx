@@ -65,7 +65,7 @@ export function RiderDispatchPanel() {
     } = useQuery({
         queryKey: queryKeys.riders.all,
         queryFn: () => fetchRiders(),
-        refetchInterval: 5000, // poll every 5s for live updates
+        refetchInterval: 20_000, // poll every 20s to avoid keeping serverless DB awake continuously
     });
 
     const riders: RiderItem[] = ridersData?.data || [];
@@ -141,7 +141,7 @@ export function RiderDispatchPanel() {
             `Assalam-o-Alaikum ${rider.name},\n\nPlease open your Sarfraz Autos Live Delivery Tracking link and tap "START LIVE TRACKING":\n👉 ${link}\n\nKeep this tab open while on delivery.`
         );
 
-        window.open(`https://wa.me/${formattedPhone}?text=${message}`, "_blank");
+        window.open(`https://wa.me/${formattedPhone}?text=${message}`, "_blank", "noopener,noreferrer");
     };
 
     const handleCreateRider = (e: React.FormEvent) => {

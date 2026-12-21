@@ -63,12 +63,17 @@ export async function POST(req: NextRequest) {
 		if (workbook.SheetNames.length === 0) {
 			return NextResponse.json({ error: 'Spreadsheet has no sheets.' }, { status: 400 });
 		}
+		if (workbook.SheetNames.length > 10) {
+			return NextResponse.json({ error: 'Spreadsheet exceeds the maximum limit of 10 sheets.' }, { status: 413 });
+		}
 
 		// Item lines and the totals block often live on different sheets, so read
 		// every sheet and keep the one with the most line items as the bill.
 		const sheetResults = workbook.SheetNames.map((name) => {
 			const worksheet = workbook.Sheets[name];
-			const matrix = XLSX.utils.sheet_to_json<unknown[]>(worksheet, { header: 1, defval: '' });
+			const matrix = XLSX.utils
+				.sheet_to_json<unknown[]>(worksheet, { header: 1, defval: '' })
+				.map((row) => (Array.isArray(row) ? row.slice(0, 64) : []));
 			return parseExcelMatrix(matrix);
 		});
 

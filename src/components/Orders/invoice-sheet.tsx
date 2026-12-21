@@ -199,7 +199,12 @@ export function InvoiceSheet({ order, isOpen, onClose }: InvoiceSheetProps) {
 			? Number(order.changeReturned || 0)
 			: Math.max(0, rawPaidOnOrder - order.netBill);
 	const totalPaidOnOrder = Math.max(0, rawPaidOnOrder - effectiveChange);
-	const cumulativeFinalBalance = Math.max(0, openingBal + order.netBill - totalPaidOnOrder);
+	const isCodOrder = order.paymentMethod === "COD / Courier";
+	const isCancelledOrder = order.status === "Cancelled";
+	const cumulativeFinalBalance =
+		isCodOrder || isCancelledOrder
+			? openingBal
+			: openingBal + order.netBill - totalPaidOnOrder;
 
 	// Calculate pagination pages
 	const pages = chunkBillRows(billRows, splitMode === "auto", 10, 12);
@@ -489,10 +494,10 @@ ${pages
 				? `
     <!-- Header Page 1 -->
     <div class="text-center">
-      <div class="header-title">${t.shopName}</div>
-      ${t.branchLine ? `<div class="header-sub" style="font-size: 11.5px; font-weight: 900; margin-top: 1px;">${t.branchLine}</div>` : ""}
-      ${t.address ? `<div class="header-sub">${t.address}</div>` : ""}
-      ${t.cityPhone ? `<div class="header-sub">${t.cityPhone}</div>` : ""}
+      <div class="header-title">${escapeHtml(t.shopName)}</div>
+      ${t.branchLine ? `<div class="header-sub" style="font-size: 11.5px; font-weight: 900; margin-top: 1px;">${escapeHtml(t.branchLine)}</div>` : ""}
+      ${t.address ? `<div class="header-sub">${escapeHtml(t.address)}</div>` : ""}
+      ${t.cityPhone ? `<div class="header-sub">${escapeHtml(t.cityPhone)}</div>` : ""}
       <div style="font-size: 9.5px; font-weight: bold; text-align: right; margin-top: 1px; color: #111;">
         ${getPageLabel(pIdx)}
       </div>
@@ -770,7 +775,7 @@ ${pages
 			? `https://wa.me/${rawPhone}?text=${encodeURIComponent(message)}`
 			: `https://wa.me/?text=${encodeURIComponent(message)}`;
 
-		window.open(waUrl, "_blank");
+		window.open(waUrl, "_blank", "noopener,noreferrer");
 		setWhatsappSent(true);
 		setTimeout(() => setWhatsappSent(false), 4000);
 	};
@@ -1088,7 +1093,7 @@ ${pages
 																-{discountAmount.toLocaleString()}
 															</td>
 															<td colSpan={2} className={`border border-black p-1 ${language === "ur" ? "text-right" : "text-left"} text-[10.5px] font-bold`}>
-																<strong>{t.discLabel}</strong> {grossSubtotal > 0 ? `(${Math.round((discountAmount / grossSubtotal) * 100)}%)` : ""}
+																<strong>{t.discLabel}</strong> {discountableGross > 0 ? `(${Math.round((discountAmount / discountableGross) * 100)}%)` : ""}
 															</td>
 														</tr>
 													)}

@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import { requireAdmin } from '@/lib/session';
+import { requireAdmin, requirePermission } from '@/lib/session';
 import { NextRequest, NextResponse } from 'next/server';
 import { db } from '@/db';
 import { products, productBranchStock, tradeSchemes } from '@/schema';
@@ -7,11 +7,12 @@ import { sql, and, eq, ilike, desc } from 'drizzle-orm';
 
 export async function GET(req: NextRequest) {
   try {
-    const authCheck = await requireAdmin(req);
+    const authCheck = await requirePermission(req, ['counter', 'orders', 'sale-returns']);
     if (authCheck.errorResponse) return authCheck.errorResponse;
+    const isAdmin = authCheck.user.userType === 'admin';
 
     const { searchParams } = new URL(req.url);
-    const page = Math.max(1, parseInt(searchParams.get('page') || '1', 10));
+    const page = Math.max(1, parseInt(searchParams.get('page') || '1', 10) || 1);
     const isAll = searchParams.get('all') === 'true';
     const limitParam = searchParams.get('limit');
     const pageSize = isAll ? 5000 : (limitParam ? Math.max(1, parseInt(limitParam, 10)) : 12);
@@ -44,19 +45,34 @@ export async function GET(req: NextRequest) {
       conditions.push(eq(products.bikeModel, bikeModel));
     }
 
+    const hasBranchFilter = Boolean(branchId && branchId !== 'all');
+    const branchQtyExpr = hasBranchFilter
+      ? sql`COALESCE((SELECT pbs.stock_quantity FROM product_branch_stock pbs WHERE pbs.product_id = ${products.id} AND pbs.branch_id = ${branchId} LIMIT 1), 0)`
+      : products.totalStock;
+
     if (status && status !== 'all' && status !== 'All') {
-      conditions.push(eq(products.status, status));
+      if (hasBranchFilter) {
+        if (status === 'Out of Stock') {
+          conditions.push(sql`${branchQtyExpr} <= 0`);
+        } else if (status === 'Low Stock') {
+          conditions.push(sql`${branchQtyExpr} > 0 AND ${branchQtyExpr} <= ${products.lowStockThreshold}`);
+        } else if (status === 'In Stock') {
+          conditions.push(sql`${branchQtyExpr} > ${products.lowStockThreshold}`);
+        }
+      } else {
+        conditions.push(eq(products.status, status));
+      }
     }
 
     const whereClause = conditions.length > 0 ? and(...conditions) : undefined;
 
-    // 1. Catalog-wide aggregates for the stats cards (respects active filters, not just current page)
+    // 1. Catalog-wide aggregates for the stats cards (respects active filters including branchId)
     const statsResult = await db
       .select({
         totalCount: sql<number>`count(*)`,
-        totalUnits: sql<number>`coalesce(sum(${products.totalStock}), 0)`,
-        lowStockCount: sql<number>`count(*) filter (where ${products.status} in ('Low Stock', 'Out of Stock'))`,
-        totalValue: sql<number>`coalesce(sum(${products.wholesalePrice} * ${products.totalStock}), 0)`,
+        totalUnits: sql<number>`coalesce(sum(${branchQtyExpr}), 0)`,
+        lowStockCount: sql<number>`count(*) filter (where ${branchQtyExpr} <= ${products.lowStockThreshold})`,
+        totalValue: sql<number>`coalesce(sum(${products.wholesalePrice} * ${branchQtyExpr}), 0)`,
       })
       .from(products)
       .where(whereClause);
@@ -139,11 +155,12 @@ export async function GET(req: NextRequest) {
           id: p.id,
           sku: p.sku,
           name: p.name,
+          brand: p.brand,
           category: p.category,
           type: p.listingType,
           bikeModel: p.bikeModel,
           price: Number(p.wholesalePrice),
-          costPrice: Number(p.costPrice),
+          ...(isAdmin ? { costPrice: Number(p.costPrice) } : {}),
           retailPrice: Number(p.retailPrice),
           totalStock: p.totalStock,
           branchSpecificStock: specificBranchStock,
@@ -163,11 +180,12 @@ export async function GET(req: NextRequest) {
         id: p.id,
         sku: p.sku,
         name: p.name,
+        brand: p.brand,
         category: p.category,
         type: p.listingType,
         bikeModel: p.bikeModel,
         price: Number(p.wholesalePrice),
-        costPrice: Number(p.costPrice),
+        ...(isAdmin ? { costPrice: Number(p.costPrice) } : {}),
         retailPrice: Number(p.retailPrice),
         totalStock: p.totalStock,
         lowStockThreshold: p.lowStockThreshold,
@@ -185,7 +203,7 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({
       success: true,
       data: formatted,
-      stats,
+      stats: isAdmin ? stats : { ...stats, totalValue: 0 },
       pagination: {
         currentPage: page,
         pageSize,
@@ -213,8 +231,10 @@ export async function POST(req: NextRequest) {
     const {
       name,
       sku,
+      brand = 'Crown',
       category,
-      listingType = 'Wholesale',
+      listingType,
+      type,
       bikeModel,
       costPrice = 0,
       retailPrice = 0,
@@ -230,6 +250,7 @@ export async function POST(req: NextRequest) {
       dhaStock,
     } = body;
 
+    const resolvedListingType = listingType || type || 'Wholesale';
     const productId = `PRD-${crypto.randomUUID().slice(0, 8).toUpperCase()}`;
     const productSku = sku || `CRN-${crypto.randomUUID().slice(0, 6).toUpperCase()}`;
 
@@ -238,8 +259,9 @@ export async function POST(req: NextRequest) {
       id: productId,
       sku: productSku,
       name,
+      brand: typeof brand === 'string' && brand.trim() ? brand.trim() : 'Crown',
       category,
-      listingType,
+      listingType: resolvedListingType,
       bikeModel,
       costPrice: String(costPrice),
       retailPrice: String(retailPrice),

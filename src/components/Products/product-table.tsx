@@ -38,6 +38,7 @@ import type { ProductItem } from "./types";
 
 interface ProductTableProps {
 	products: ProductItem[];
+	selectedBranch?: "all" | "main" | "branch-2" | "branch-3";
 	selectedIds: string[];
 	onToggleSelectAll: () => void;
 	onToggleSelectOne: (id: string) => void;
@@ -48,6 +49,7 @@ interface ProductTableProps {
 
 export function ProductTable({
 	products,
+	selectedBranch = "all",
 	selectedIds,
 	onToggleSelectAll,
 	onToggleSelectOne,
@@ -180,7 +182,7 @@ export function ProductTable({
 							</TableHead>
 
 							<TableHead className="h-12 px-3 text-center text-xs uppercase font-semibold text-foreground w-[110px]">
-								Total Stock
+								{selectedBranch === "all" ? "Total Stock" : "Branch Stock"}
 							</TableHead>
 
 							<TableHead className="h-12 px-3 text-xs uppercase font-semibold text-foreground min-w-[180px]">
@@ -204,6 +206,23 @@ export function ProductTable({
 								const saddarStock = product.branches.find((b) => b.branchId === "main")?.stock ?? 0;
 								const gulshanStock = product.branches.find((b) => b.branchId === "branch-2")?.stock ?? 0;
 								const dhaStock = product.branches.find((b) => b.branchId === "branch-3")?.stock ?? 0;
+								const activeStock =
+									selectedBranch === "all"
+										? product.totalStock
+										: product.branchSpecificStock ??
+										  (selectedBranch === "main"
+												? saddarStock
+												: selectedBranch === "branch-2"
+												? gulshanStock
+												: dhaStock);
+								const activeStatus: ProductItem["status"] =
+									selectedBranch === "all"
+										? product.status
+										: activeStock <= 0
+										? "Out of Stock"
+										: activeStock <= product.lowStockThreshold
+										? "Low Stock"
+										: "In Stock";
 
 								return (
 									<TableRow
@@ -274,19 +293,19 @@ export function ProductTable({
 											</span>
 										</TableCell>
 
-										{/* Total Stock with Quick Add button */}
+										{/* Total / Branch Stock with Quick Add button */}
 										<TableCell className="h-16 px-3 text-center">
 											<div className="flex items-center justify-center gap-1.5">
 												<span
 													className={`inline-flex items-center justify-center px-2 py-0.5 rounded font-mono font-bold text-xs ${
-														product.totalStock === 0
+														activeStock <= 0
 															? "bg-rose-500/10 text-rose-600"
-															: product.totalStock <= product.lowStockThreshold
+															: activeStock <= product.lowStockThreshold
 															? "bg-amber-500/10 text-amber-600"
 															: "bg-muted text-foreground"
 													}`}
 												>
-													{product.totalStock}
+													{activeStock}
 												</span>
 												{onAddStock && (
 													<button
@@ -331,7 +350,7 @@ export function ProductTable({
 
 										{/* Status */}
 										<TableCell className="h-16 px-3 text-center">
-											{getStatusBadge(product.status)}
+											{getStatusBadge(activeStatus)}
 										</TableCell>
 
 										{/* Actions: View Details, Edit, Delete */}
@@ -444,7 +463,7 @@ export function ProductTable({
 							})
 						) : (
 							<TableRow>
-								<TableCell colSpan={9} className="h-32 text-center text-muted-foreground text-sm">
+								<TableCell colSpan={10} className="h-32 text-center text-muted-foreground text-sm">
 									No products match the selected criteria or search.
 								</TableCell>
 							</TableRow>

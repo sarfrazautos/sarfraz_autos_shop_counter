@@ -20,6 +20,9 @@ let poolInstance: Pool | null = null;
 export function getTxDb() {
   if (!poolInstance) {
     poolInstance = new Pool({ connectionString: process.env.DATABASE_URL });
+    poolInstance.on('error', (err: unknown) => {
+      console.error('Neon WebSocket Pool error:', err);
+    });
   }
   return drizzleServerless(poolInstance, { schema });
 }

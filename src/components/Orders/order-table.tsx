@@ -158,16 +158,29 @@ export function OrderTable({
 	const handleDirectWhatsApp = (order: OrderRecord) => {
 		let rawPhone = (order.customerPhone || "").replace(/[^0-9]/g, "");
 		if (rawPhone.startsWith("0")) rawPhone = "92" + rawPhone.slice(1);
+		else if (rawPhone.length === 10 && rawPhone.startsWith("3")) rawPhone = "92" + rawPhone;
+
+		const totalPaid = Math.max(
+			0,
+			Number(order.cashReceived || 0) +
+				Number(order.onlineReceived || 0) -
+				Number(order.changeReturned || 0)
+		);
+		const isCod = order.paymentMethod === "COD / Courier";
+		const isCancelled = order.status === "Cancelled";
+		const cumBal = isCod || isCancelled
+			? Number(order.openingBalance || 0)
+			: Number(order.openingBalance || 0) + Number(order.netBill || 0) - totalPaid;
 
 		const msg =
-			`*SARFRAZ AUTOS — ORDER ${order.invoiceNumber}*\n` +
+			`*SARFRAZ AUTOS — ORDER ${order.invoiceNumber}*${isCancelled ? " (CANCELLED)" : ""}\n` +
 			`Customer: ${order.customerName} (${order.customerCity})\n` +
 			`Total Bill: Rs. ${order.netBill.toLocaleString()}\n` +
-			`Cash Paid: Rs. ${order.cashReceived.toLocaleString()}\n` +
-			`Balance: Rs. ${order.finalBalance.toLocaleString()}\n` +
+			`Paid: Rs. ${totalPaid.toLocaleString()}\n` +
+			`Balance Due: Rs. ${cumBal.toLocaleString()}\n` +
 			`_Thank you for your business!_`;
 
-		window.open(`https://wa.me/${rawPhone}?text=${encodeURIComponent(msg)}`, "_blank");
+		window.open(`https://wa.me/${rawPhone}?text=${encodeURIComponent(msg)}`, "_blank", "noopener,noreferrer");
 	};
 
 	return (
@@ -312,7 +325,7 @@ export function OrderTable({
 										<TableCell className="py-2.5 px-3 text-right">
 											<div className="flex flex-col items-end">
 												<span className="font-bold font-mono text-xs text-foreground">
-													Rs. {order.totalAmount.toLocaleString()}
+													Rs. {(order.netBill ?? order.totalAmount).toLocaleString()}
 												</span>
 												{order.bankAccountName && (
 													<span

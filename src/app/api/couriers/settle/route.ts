@@ -54,8 +54,21 @@ export async function POST(req: NextRequest) {
 
     const refNo = referenceNumber || `STL-${crypto.randomUUID().slice(0, 8).toUpperCase()}`;
     let nextBal = currentBal - amt;
+    let overBalanceError: string | null = null;
 
     await getTxDb().transaction(async (tx) => {
+      await tx.execute(sql`SELECT id FROM couriers WHERE id = ${courierId} FOR UPDATE`);
+      const [lockedCourier] = await tx
+        .select({ currentBalance: couriers.currentBalance })
+        .from(couriers)
+        .where(eq(couriers.id, courierId))
+        .limit(1);
+      const lockedBal = Number(lockedCourier?.currentBalance || 0);
+      if (amt > lockedBal + 0.001) {
+        overBalanceError = `Settlement amount (Rs. ${amt.toLocaleString()}) exceeds courier receivable balance (Rs. ${lockedBal.toLocaleString()}).`;
+        throw new Error('COURIER_OVER_SETTLE');
+      }
+
       const updated = await tx
         .update(couriers)
         .set({
@@ -65,7 +78,7 @@ export async function POST(req: NextRequest) {
         .where(eq(couriers.id, courierId))
         .returning({ currentBalance: couriers.currentBalance });
 
-      nextBal = Number(updated[0]?.currentBalance ?? nextBal);
+      nextBal = Number(updated[0]?.currentBalance ?? lockedBal - amt);
 
       const settleId = `CTX-STL-${crypto.randomUUID().slice(0, 12)}`;
       await tx.insert(courierLedgerTransactions).values({
@@ -101,7 +114,16 @@ export async function POST(req: NextRequest) {
           createdByUserId: authCheck.user.email,
         });
       }
+    }).catch((err) => {
+      if (err instanceof Error && err.message === 'COURIER_OVER_SETTLE' && overBalanceError) {
+        return;
+      }
+      throw err;
     });
+
+    if (overBalanceError) {
+      return NextResponse.json({ success: false, error: overBalanceError }, { status: 400 });
+    }
 
     return NextResponse.json({
       success: true,

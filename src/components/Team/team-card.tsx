@@ -133,7 +133,7 @@ export function TeamCard({ member, onDelete }: TeamCardProps) {
 						</div>
 						<AlertDialogTitle>Delete Staff Member</AlertDialogTitle>
 						<AlertDialogDescription>
-							Are you sure you want to delete <span className="font-semibold text-foreground">{member.name}</span> ({member.role})? This will remove them from the staff team directory and attendance records.
+							Are you sure you want to delete <span className="font-semibold text-foreground">{member.name}</span> ({member.role})? This will permanently delete their staff login account and ALL historical attendance records.
 						</AlertDialogDescription>
 					</AlertDialogHeader>
 					<AlertDialogFooter>

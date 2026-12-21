@@ -38,6 +38,15 @@ function fmtDate(d?: string | Date | null): string {
 	});
 }
 
+function pdfSafeText(value?: string | null): string {
+	if (!value) return "";
+	return value
+		.replace(/[\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF\uFB50-\uFDFF\uFE70-\uFEFF]+/g, "")
+		.replace(/[^\x20-\x7E\xA0-\xFF•—–]/g, "")
+		.replace(/\s{2,}/g, " ")
+		.trim();
+}
+
 function safeFilePart(value: string): string {
 	return (value || "Document").replace(/[^a-zA-Z0-9_-]+/g, "_");
 }
@@ -99,7 +108,12 @@ export async function downloadSaleInvoicePdf(
 			? Number(order.changeReturned || 0)
 			: Math.max(0, rawPaidOnOrder - order.netBill);
 	const totalPaidOnOrder = Math.max(0, rawPaidOnOrder - effectiveChange);
-	const cumulativeFinalBalance = Math.max(0, openingBal + order.netBill - totalPaidOnOrder);
+	const isCodOrder = order.paymentMethod === "COD / Courier";
+	const isCancelledOrder = order.status === "Cancelled";
+	const cumulativeFinalBalance =
+		isCodOrder || isCancelledOrder
+			? openingBal
+			: openingBal + order.netBill - totalPaidOnOrder;
 
 	// Top Accent Bar
 	doc.setFillColor(185, 28, 28);
@@ -151,12 +165,12 @@ export async function downloadSaleInvoicePdf(
 	doc.setFont("helvetica", "bold");
 	doc.setFontSize(9.5);
 	doc.setTextColor(15, 23, 42);
-	doc.text(order.customerName || "Walk-in Customer", 18, 41);
+	doc.text(pdfSafeText(order.customerName) || "Walk-in Customer", 18, 41);
 
 	doc.setFont("helvetica", "normal");
 	doc.setFontSize(8.5);
 	doc.setTextColor(51, 65, 85);
-	const custSub = [order.customerCity, order.customerPhone].filter(Boolean).join("  •  ");
+	const custSub = [pdfSafeText(order.customerCity), pdfSafeText(order.customerPhone)].filter(Boolean).join("  •  ");
 	doc.text(custSub || "Counter Sale", 18, 46);
 
 	doc.text(`Godown: ${order.godown || branchLine}`, 112, 41);
@@ -173,7 +187,7 @@ export async function downloadSaleInvoicePdf(
 			totalPieces += it.quantity;
 			bodyRows.push([
 				"+",
-				`${it.name} [FREE BONUS]`,
+				`${pdfSafeText(it.name)} [FREE BONUS]`,
 				it.quantity,
 				"FREE",
 				"FREE",
@@ -212,7 +226,7 @@ export async function downloadSaleInvoicePdf(
 
 		bodyRows.push([
 			rowNo,
-			tags ? `${it.name}\n${tags}` : it.name,
+			tags ? `${pdfSafeText(it.name)}\n${pdfSafeText(tags)}` : pdfSafeText(it.name),
 			it.quantity,
 			rateText,
 			fmtMoney(it.total),
@@ -221,7 +235,7 @@ export async function downloadSaleInvoicePdf(
 		if (freeUnits > 0) {
 			bodyRows.push([
 				"+",
-				`${it.name} [FREE BONUS]`,
+				`${pdfSafeText(it.name)} [FREE BONUS]`,
 				freeUnits,
 				"FREE",
 				"FREE",

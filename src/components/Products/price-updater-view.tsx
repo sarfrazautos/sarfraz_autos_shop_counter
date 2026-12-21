@@ -290,9 +290,9 @@ export function PriceUpdaterView() {
 
 		if (adjustmentType === "percentage") {
 			const diff = Math.round(current * (adjustmentValue / 100));
-			return Math.max(10, current + multiplier * diff);
+			return Math.max(0.01, current + multiplier * diff);
 		} else {
-			return Math.max(10, current + multiplier * adjustmentValue);
+			return Math.max(0.01, current + multiplier * adjustmentValue);
 		}
 	};
 
@@ -991,7 +991,7 @@ export function PriceUpdaterView() {
 																<ArrowDownRight className="size-3" />
 															) : null}
 															{priceDiff >= 0 ? "+" : ""}
-															Rs. {priceDiff} ({Math.round((priceDiff / p.price) * 100)}%)
+															Rs. {priceDiff} ({p.price > 0 ? Math.round((priceDiff / p.price) * 100) : 0}%)
 														</span>
 													</div>
 												</TableCell>

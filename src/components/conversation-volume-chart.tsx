@@ -202,7 +202,11 @@ export function ConversationVolumeChart({
 								<ChartTooltipContent
 									className="min-w-36 font-mono"
 									indicator="line"
-									formatter={(value) => `Rs. ${Number(value) * 1000} PKR`}
+									formatter={(value, _name, item) => {
+										const raw = (item?.payload as { rawSalesPKR?: number } | undefined)?.rawSalesPKR;
+										const pkr = raw !== undefined ? Math.round(raw) : Math.round(Number(value) * 1000);
+										return `Rs. ${pkr.toLocaleString()} PKR`;
+									}}
 									labelFormatter={(_, payload) => {
 										const row = payload?.[0]?.payload as VolumeRow | undefined;
 										if (!row?.date) {

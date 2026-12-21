@@ -42,6 +42,52 @@ export const queryKeys = {
     all: ["reports"] as const,
     aging: (filters: Record<string, unknown> = {}) => ["reports", "aging", filters] as const,
     topSelling: (filters: Record<string, unknown> = {}) => ["reports", "top-selling", filters] as const,
+    balanceSheet: (branchId?: string) => ["reports", "balance-sheet", branchId] as const,
+  },
+
+  vendors: {
+    all: ["vendors"] as const,
+    list: (filters: Record<string, unknown> = {}) => ["vendors", "list", filters] as const,
+    ledger: (vendorId: string) => ["vendors", "ledger", vendorId] as const,
+  },
+
+  purchases: {
+    all: ["purchases"] as const,
+    list: (filters: Record<string, unknown> = {}) => ["purchases", "list", filters] as const,
+    detail: (id: string) => ["purchases", "detail", id] as const,
+  },
+
+  bankAccounts: {
+    all: ["bank-accounts"] as const,
+    ledger: (id: string) => ["bank-accounts", "ledger", id] as const,
+  },
+
+  couriers: {
+    all: ["couriers"] as const,
+  },
+
+  stockTransfers: {
+    all: ["stock-transfers"] as const,
+  },
+
+  cashRegister: {
+    all: ["cash-register"] as const,
+  },
+
+  saleReturns: {
+    all: ["sale-returns"] as const,
+  },
+
+  claims: {
+    all: ["claims"] as const,
+  },
+
+  branches: {
+    all: ["branches"] as const,
+  },
+
+  reorderList: {
+    all: ["reorder-list"] as const,
   },
 
   // Team & Attendance

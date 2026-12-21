@@ -144,8 +144,12 @@ export function ProductsView() {
 
 	// Stock adjustment mutation
 	const stockMutation = useMutation({
-		mutationFn: (payload: { productId: string; branchId: string; quantityChange: number }) =>
-			adjustProductStock(payload),
+		mutationFn: (payload: {
+			productId: string;
+			branchId: string;
+			quantityChange?: number;
+			newQuantity?: number;
+		}) => adjustProductStock(payload),
 		onSuccess: () => {
 			queryClient.invalidateQueries({ queryKey: queryKeys.products.all });
 			setStockProduct(null);
@@ -184,12 +188,12 @@ export function ProductsView() {
 	const handleAddStock = (
 		productId: string,
 		branchId: "main" | "branch-2" | "branch-3",
-		addedQty: number
+		adjustment: { quantityChange?: number; newQuantity?: number }
 	) => {
 		stockMutation.mutate({
 			productId,
 			branchId,
-			quantityChange: addedQty,
+			...adjustment,
 		});
 	};
 
@@ -367,6 +371,7 @@ export function ProductsView() {
 				) : (
 					<ProductTable
 						products={products}
+						selectedBranch={selectedBranch}
 						selectedIds={selectedIds}
 						onToggleSelectAll={handleToggleSelectAll}
 						onToggleSelectOne={handleToggleSelectOne}

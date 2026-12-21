@@ -73,13 +73,20 @@ export const SignUpForm = () => {
         type: "success",
       });
 
-      // Check redirect param if any, otherwise use role-based landing path
       const searchParams = new URLSearchParams(window.location.search);
       const requestedRedirect = searchParams.get("redirect");
+      const safeRedirect =
+        requestedRedirect &&
+        /^\/dashboard(?:\/|\?|$)/.test(requestedRedirect) &&
+        !requestedRedirect.startsWith("//") &&
+        !requestedRedirect.includes("\\") &&
+        !/[\r\n]/.test(requestedRedirect)
+          ? requestedRedirect
+          : null;
       const destination =
         result.user?.userType === "staff"
           ? result.redirectTo || "/dashboard/counter"
-          : requestedRedirect || result.redirectTo || "/dashboard";
+          : safeRedirect || result.redirectTo || "/dashboard";
 
       window.location.href = destination;
     } catch {

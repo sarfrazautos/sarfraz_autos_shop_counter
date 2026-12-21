@@ -113,6 +113,11 @@ export function LedgerView() {
 
 	useEffect(() => {
 		setTodayLabel(new Date().toLocaleDateString("en-GB"));
+		const params = new URLSearchParams(window.location.search);
+		const urlCustomerId = params.get("customerId")?.trim();
+		if (urlCustomerId) {
+			setSelectedCustomerId(urlCustomerId);
+		}
 	}, []);
 	const [fallbackVoucherTx, setFallbackVoucherTx] = useState<{
 		id: string;
@@ -136,7 +141,9 @@ export function LedgerView() {
 		debit?: number;
 		credit?: number;
 		runningBalance?: number;
+		balance?: number;
 		collectorName?: string;
+		collectorOrCashier?: string;
 	}) => {
 		setInvoiceLookupError(null);
 		setLoadingVoucherId(tx.id);
@@ -153,8 +160,8 @@ export function LedgerView() {
 					description: tx.description,
 					debit: Number(tx.debit || 0),
 					credit: Number(tx.credit || 0),
-					runningBalance: Number(tx.runningBalance || 0),
-					collectorName: tx.collectorName,
+					runningBalance: Number(tx.balance ?? tx.runningBalance ?? 0),
+					collectorName: tx.collectorOrCashier || tx.collectorName,
 				});
 				return;
 			}
@@ -179,13 +186,14 @@ export function LedgerView() {
 	const dropdownRef = useRef<HTMLDivElement>(null);
 
 	const openEditCustomer = (acc: CustomerLedgerAccount) => {
+		const rawVal = (v?: string | null) => (!v || v === "--" ? "" : v);
 		setCustomerToEdit({
 			id: acc.id,
 			name: acc.name,
-			phone: acc.phone,
-			city: acc.city,
-			route: acc.route,
-			salesman: acc.salesman,
+			phone: rawVal(acc.phone),
+			city: rawVal(acc.city),
+			route: rawVal(acc.route),
+			salesman: rawVal(acc.salesman),
 			type: (acc.customerType as any) || "Wholesale Dealer",
 			paymentMethod: (acc.paymentMethod as any) || "Credit / Khata",
 			openingBalance: acc.openingBalance,
@@ -240,9 +248,12 @@ export function LedgerView() {
 			city: a.city || "--",
 			route: a.route || "--",
 			salesman: a.salesman || "--",
-			openingBalance: Number(a.openingBalance || 0),
-			currentBalance: Number(a.currentBalance || 0),
-			creditLimit: Number(a.creditLimit || 0),
+			customerType: a.customerType || "Wholesale Dealer",
+			paymentMethod: a.paymentMethod || "Credit / Khata",
+			openingBalance: Number(a.openingBalance ?? 0),
+			currentBalance: Number(a.currentBalance ?? 0),
+			creditLimit: Number(a.creditLimit ?? 0),
+			defaultDiscountPercent: Number(a.defaultDiscountPercent ?? 0),
 			lastPaymentDate: a.lastPaymentDate || "--",
 			transactions: (a.transactions || []).map((tx: any) => ({
 				id: tx.id,
@@ -329,6 +340,10 @@ export function LedgerView() {
 		onSuccess: () => {
 			queryClient.invalidateQueries({ queryKey: queryKeys.ledger.all });
 			queryClient.invalidateQueries({ queryKey: queryKeys.customers.all });
+			queryClient.invalidateQueries({ queryKey: queryKeys.reports.all });
+			queryClient.invalidateQueries({ queryKey: queryKeys.bankAccounts.all });
+			queryClient.invalidateQueries({ queryKey: queryKeys.cashRegister.all });
+			queryClient.invalidateQueries({ queryKey: queryKeys.dashboard.analytics(30) });
 		},
 	});
 
@@ -339,6 +354,7 @@ export function LedgerView() {
 		onSuccess: () => {
 			queryClient.invalidateQueries({ queryKey: queryKeys.ledger.all });
 			queryClient.invalidateQueries({ queryKey: queryKeys.customers.all });
+			queryClient.invalidateQueries({ queryKey: queryKeys.reports.all });
 		},
 	});
 
@@ -420,7 +436,7 @@ export function LedgerView() {
 			`• Mode: ${r.mode}\n` +
 			`• Remaining Balance: Rs. ${r.remainingBalance.toLocaleString()}\n\n` +
 			`JazakAllah!`;
-		window.open(`https://wa.me/${waPhone}?text=${encodeURIComponent(msg)}`, "_blank");
+		window.open(`https://wa.me/${waPhone}?text=${encodeURIComponent(msg)}`, "_blank", "noopener,noreferrer");
 	};
 
 	// Filtered transactions
@@ -452,13 +468,17 @@ export function LedgerView() {
 	// Credit limit utilization %
 	const creditPercent = useMemo(() => {
 		if (!currentAccount.creditLimit) return 0;
-		return Math.min(100, Math.round((currentAccount.currentBalance / currentAccount.creditLimit) * 100));
+		return Math.max(0, Math.min(100, Math.round((currentAccount.currentBalance / currentAccount.creditLimit) * 100)));
 	}, [currentAccount]);
 
 	// Record Recovery Handler
-	const handleSaveRecovery = () => {
+	const handleSaveRecovery = async () => {
 		if (recoveryAmount <= 0) {
 			alert("Please enter a valid recovery amount.");
+			return;
+		}
+		if (recoveryMode === "Bank Transfer" && !selectedBankId) {
+			alert("Please select a bank account for this Bank Transfer.");
 			return;
 		}
 
@@ -471,28 +491,35 @@ export function LedgerView() {
 			? recoveryNotes.trim()
 			: `Payment collected by ${recoveryCollector}`;
 
-		recoveryMutation.mutate({
-			customerId: currentAccount.id,
-			amount: recoveryAmount,
-			type: recoveryMode,
-			notes: `${baseNotes}${bankTag}`,
-			collector: recoveryCollector,
-			bankAccountId: recoveryMode === "Bank Transfer" ? selectedBankId || undefined : undefined,
-			transactionDate: recoveryDate || undefined,
-		});
+		try {
+			const res = await recoveryMutation.mutateAsync({
+				customerId: currentAccount.id,
+				amount: recoveryAmount,
+				type: recoveryMode,
+				notes: `${baseNotes}${bankTag}`,
+				collector: recoveryCollector,
+				bankAccountId: recoveryMode === "Bank Transfer" ? selectedBankId || undefined : undefined,
+				transactionDate: recoveryDate || undefined,
+			});
 
-		const remainingAfter = Math.max(0, currentAccount.currentBalance - recoveryAmount);
-		setLastRecovery({
-			customerName: currentAccount.name,
-			phone: currentAccount.phone,
-			amount: recoveryAmount,
-			date: recoveryDate || new Date().toISOString().split("T")[0],
-			mode: recoveryMode,
-			remainingBalance: remainingAfter,
-		});
-		setIsRecoveryOpen(false);
-		setRecoveryNotes("");
-		showNotice(`Recorded Rs. ${recoveryAmount.toLocaleString()} payment from ${currentAccount.name}`);
+			const remainingAfter =
+				typeof (res as { data?: { newBalance?: number } })?.data?.newBalance === "number"
+					? Number((res as { data?: { newBalance?: number } }).data!.newBalance)
+					: currentAccount.currentBalance - recoveryAmount;
+			setLastRecovery({
+				customerName: currentAccount.name,
+				phone: currentAccount.phone,
+				amount: recoveryAmount,
+				date: recoveryDate || new Date().toISOString().split("T")[0],
+				mode: recoveryMode,
+				remainingBalance: remainingAfter,
+			});
+			setIsRecoveryOpen(false);
+			setRecoveryNotes("");
+			showNotice(`Recorded Rs. ${recoveryAmount.toLocaleString()} payment from ${currentAccount.name}`);
+		} catch (err: any) {
+			alert(err?.message || "Failed to record payment. Please try again.");
+		}
 	};
 
 	// Save Opening Balance Handler
@@ -609,7 +636,7 @@ export function LedgerView() {
 			`Kindly clear outstanding dues at your earliest convenience.\n` +
 			`_Sarfraz Autos, Saddar Auto Market, Karachi — 0333-1285556_`;
 
-		window.open(`https://wa.me/${rawPhone}?text=${encodeURIComponent(msg)}`, "_blank");
+		window.open(`https://wa.me/${rawPhone}?text=${encodeURIComponent(msg)}`, "_blank", "noopener,noreferrer");
 	};
 
 	// WhatsApp Combined Recovery Sheet for Selected Salesman
@@ -634,7 +661,7 @@ export function LedgerView() {
 			`*TOTAL RECEIVABLE:* Rs. ${salesmanTotalReceivable.toLocaleString()}\n` +
 			`━━━━━━━━━━━━━━━━━━━━━━━━━`;
 
-		window.open(`https://wa.me/?text=${encodeURIComponent(msg)}`, "_blank");
+		window.open(`https://wa.me/?text=${encodeURIComponent(msg)}`, "_blank", "noopener,noreferrer");
 	};
 
 	// Print Combined Recovery Sheet for Selected Salesman
@@ -1456,7 +1483,9 @@ export function LedgerView() {
 													Rs. {tx.balance.toLocaleString()}
 												</td>
 												<td className="py-3 px-2 text-center">
-													{!tx.id.startsWith("HIST-ORD-") && tx.type !== "Opening Balance" && (
+													{!tx.id.startsWith("HIST-ORD-") &&
+														!tx.id.startsWith("ORD-LEDGER-") &&
+														tx.type !== "Opening Balance" && (
 														<button
 															type="button"
 															onClick={() => setDeleteTargetTx({ id: tx.id, voucherNo: tx.voucherNo })}
@@ -1651,10 +1680,11 @@ export function LedgerView() {
 						</Button>
 						<Button
 							size="sm"
+							disabled={recoveryMutation.isPending}
 							onClick={handleSaveRecovery}
 							className="bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs cursor-pointer"
 						>
-							Save & Post to Ledger
+							{recoveryMutation.isPending ? "Posting..." : "Save & Post to Ledger"}
 						</Button>
 					</DialogFooter>
 				</DialogContent>

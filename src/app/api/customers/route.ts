@@ -1,19 +1,33 @@
 import crypto from 'node:crypto';
-import { requireAdmin } from '@/lib/session';
+import { requirePermission } from '@/lib/session';
 import { NextRequest, NextResponse } from 'next/server';
+import { z } from 'zod';
 import { db } from '@/db';
 import { customers, customerLedgerTransactions } from '@/schema';
 import { sql, and, eq, ne, desc } from 'drizzle-orm';
 
+const createCustomerSchema = z.object({
+  name: z.string().trim().min(1, 'Customer name is required').max(160),
+  phone: z.string().trim().min(5, 'Phone number is required').max(40),
+  city: z.string().trim().max(80).optional(),
+  route: z.string().trim().max(120).optional(),
+  salesman: z.string().trim().max(120).optional(),
+  customerType: z.string().trim().max(80).optional(),
+  paymentMethod: z.string().trim().max(80).optional(),
+  creditLimit: z.coerce.number().finite().min(0).max(100_000_000).optional(),
+  openingBalance: z.coerce.number().finite().min(0).max(100_000_000).optional(),
+  defaultDiscountPercent: z.coerce.number().finite().min(0).max(100).optional(),
+});
+
 export async function GET(req: NextRequest) {
   try {
-    const authCheck = await requireAdmin(req);
+    const authCheck = await requirePermission(req, ['counter', 'orders', 'sale-returns']);
     if (authCheck.errorResponse) return authCheck.errorResponse;
 
     const { searchParams } = new URL(req.url);
-    const page = Math.max(1, parseInt(searchParams.get('page') || '1', 10));
+    const page = Math.max(1, parseInt(searchParams.get('page') || '1', 10) || 1);
     const allParam = searchParams.get('all') === 'true';
-    const limitParam = parseInt(searchParams.get('limit') || '0', 10);
+    const limitParam = parseInt(searchParams.get('limit') || '0', 10) || 0;
     const pageSize = allParam
       ? 1000
       : limitParam > 0
@@ -103,10 +117,19 @@ export async function GET(req: NextRequest) {
 
 export async function POST(req: NextRequest) {
   try {
-    const authCheck = await requireAdmin(req);
+    const authCheck = await requirePermission(req, ['counter']);
     if (authCheck.errorResponse) return authCheck.errorResponse;
 
     const body = await req.json();
+    const parsed = createCustomerSchema.safeParse(body);
+    if (!parsed.success) {
+      return NextResponse.json(
+        { success: false, error: parsed.error.issues[0]?.message || 'Invalid customer payload' },
+        { status: 400 }
+      );
+    }
+
+    const isAdmin = authCheck.user.userType === 'admin';
     const {
       name,
       phone,
@@ -115,17 +138,12 @@ export async function POST(req: NextRequest) {
       salesman = 'Counter Cashier',
       customerType = 'Wholesale Dealer',
       paymentMethod = 'Credit / Khata',
-      creditLimit = 100000,
-      openingBalance = 0,
-      defaultDiscountPercent = 0,
-    } = body;
+    } = parsed.data;
 
-    if (!name || !phone) {
-      return NextResponse.json(
-        { success: false, error: 'Customer Name and Phone number are required' },
-        { status: 400 }
-      );
-    }
+    // Staff cannot assign arbitrary opening balances, credit limits, or default discounts
+    const opBalNum = isAdmin ? (parsed.data.openingBalance ?? 0) : 0;
+    const credLimitNum = isAdmin ? (parsed.data.creditLimit ?? 100000) : 100000;
+    const defaultDiscNum = isAdmin ? Math.min(100, Math.max(0, parsed.data.defaultDiscountPercent ?? 0)) : 0;
 
     // Check duplicate phone
     const existing = await db.query.customers.findFirst({
@@ -140,9 +158,6 @@ export async function POST(req: NextRequest) {
     }
 
     const customerId = `CUST-${crypto.randomUUID().slice(0, 8).toUpperCase()}`;
-    const opBalNum = parseFloat(openingBalance) || 0;
-    const credLimitNum = parseFloat(creditLimit) || 100000;
-    const defaultDiscNum = Math.min(100, Math.max(0, parseFloat(defaultDiscountPercent) || 0));
 
     await db.insert(customers).values({
       id: customerId,

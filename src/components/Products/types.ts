@@ -21,6 +21,7 @@ export interface ProductItem {
 	costPrice: number;
 	retailPrice?: number;
 	totalStock: number;
+	branchSpecificStock?: number;
 	lowStockThreshold: number;
 	branches: BranchStock[];
 	imageUrl?: string;

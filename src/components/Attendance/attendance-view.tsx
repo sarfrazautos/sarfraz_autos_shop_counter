@@ -4,7 +4,6 @@ import { useState, useMemo, useEffect } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { queryKeys } from "@/lib/query-keys";
 import { fetchAttendanceRecords, markAttendance } from "@/lib/api/attendance/attendance-api";
-import { deleteTeamMember } from "@/lib/api/team/team-api";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -128,34 +127,55 @@ export function AttendanceView() {
 		);
 	};
 
-	const deleteMemberMut = useMutation({
-		mutationFn: (employeeId: string) => deleteTeamMember(employeeId),
+	const deleteAttendanceMut = useMutation({
+		mutationFn: async (recordId: string) => {
+			const res = await fetch(`/api/attendance/${encodeURIComponent(recordId)}`, {
+				method: "DELETE",
+			});
+			const json = await res.json().catch(() => ({}));
+			if (!res.ok || !json.success) {
+				throw new Error(json.error || "Failed to delete attendance entry");
+			}
+			return json;
+		},
 		onSuccess: () => {
 			queryClient.invalidateQueries({ queryKey: queryKeys.attendance.all });
-			queryClient.invalidateQueries({ queryKey: queryKeys.team.all });
+		},
+		onError: (err: Error) => {
+			alert(err.message || "Failed to delete attendance entry");
+			queryClient.invalidateQueries({ queryKey: queryKeys.attendance.all });
 		},
 	});
 
-	const handleDeleteRecord = (recordId: string, employeeId?: string) => {
-		if (employeeId) {
-			deleteMemberMut.mutate(employeeId);
-		}
+	const handleDeleteRecord = (recordId: string) => {
+		deleteAttendanceMut.mutate(recordId);
 		setRecords((prev) => prev.filter((r) => r.id !== recordId));
 	};
 
-	const handleMarkAllPresent = () => {
+	const handleMarkAllPresent = async () => {
+		const targets = filteredRecords.filter((r) => r.status !== "present");
+		if (targets.length === 0) return;
 		setIsMarkingAll(true);
-		setTimeout(() => {
-			const now = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-			setRecords((prev) =>
-				prev.map((r) => ({
-					...r,
-					status: "present",
-					checkInTime: r.checkInTime === "--" ? now : r.checkInTime,
-				}))
+		const now = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+		const pktToday = new Date(Date.now() + 5 * 60 * 60 * 1000).toISOString().split("T")[0];
+		try {
+			await Promise.all(
+				targets.map((r) =>
+					markAttendance({
+						employeeId: r.employeeId,
+						branchId: r.branchId,
+						attendanceDate: pktToday,
+						status: "present",
+						checkInTime: r.checkInTime === "--" ? now : r.checkInTime,
+					})
+				)
 			);
+			await queryClient.invalidateQueries({ queryKey: queryKeys.attendance.all });
+		} catch (err) {
+			alert(err instanceof Error ? err.message : "Failed to mark all staff present");
+		} finally {
 			setIsMarkingAll(false);
-		}, 600);
+		}
 	};
 
 	const filteredRecords = useMemo(() => {

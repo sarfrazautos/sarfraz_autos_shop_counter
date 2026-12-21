@@ -48,3 +48,5 @@ brag-output/
 brag-output*/
 skills-lock.json
 *.mp4
+scratch/
+.open-next/

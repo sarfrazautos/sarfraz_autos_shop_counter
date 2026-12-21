@@ -4,15 +4,18 @@ import { z } from "zod";
 import { desc, eq } from "drizzle-orm";
 import { db } from "@/db";
 import { branches, staffAccounts, teamMembers } from "@/schema";
-import { requireMasterAdmin } from "@/lib/session";
-import { hashPassword } from "@/lib/password";
+import { invalidateStaffSessionCache, requireMasterAdmin } from "@/lib/session";
+import { hashPasswordAsync } from "@/lib/password";
 
 const ALLOWED_PAGE_KEYS = ["counter", "orders", "sale-returns"] as const;
 
 const createStaffSchema = z.object({
 	teamMemberId: z.string().min(1, "Employee selection is required"),
 	email: z.string().trim().email("Valid email address is required"),
-	password: z.string().min(6, "Password must be at least 6 characters"),
+	password: z
+		.string()
+		.min(8, "Password must be at least 8 characters")
+		.max(128, "Password is too long"),
 	branchId: z.string().min(1, "Branch selection is required"),
 	allowedPages: z
 		.array(z.enum(ALLOWED_PAGE_KEYS))
@@ -23,7 +26,12 @@ const createStaffSchema = z.object({
 const updateStaffSchema = z.object({
 	id: z.string().min(1),
 	email: z.string().trim().email("Valid email address is required").optional(),
-	password: z.string().min(6, "Password must be at least 6 characters").optional().or(z.literal("")),
+	password: z
+		.string()
+		.min(8, "Password must be at least 8 characters")
+		.max(128, "Password is too long")
+		.optional()
+		.or(z.literal("")),
 	branchId: z.string().min(1).optional(),
 	allowedPages: z.array(z.enum(ALLOWED_PAGE_KEYS)).min(1).optional(),
 	isActive: z.boolean().optional(),
@@ -170,7 +178,7 @@ export async function POST(req: NextRequest) {
 		}
 
 		const id = `STF-${crypto.randomUUID().slice(0, 8).toUpperCase()}`;
-		const passwordHash = hashPassword(password);
+		const passwordHash = await hashPasswordAsync(password);
 
 		await db.insert(staffAccounts).values({
 			id,
@@ -255,8 +263,8 @@ export async function PATCH(req: NextRequest) {
 			updates.email = normalizedEmail;
 		}
 
-		if (password && password.length >= 6) {
-			updates.passwordHash = hashPassword(password);
+		if (password && password.length >= 8) {
+			updates.passwordHash = await hashPasswordAsync(password);
 		}
 
 		if (branchId) {
@@ -283,6 +291,10 @@ export async function PATCH(req: NextRequest) {
 		}
 
 		await db.update(staffAccounts).set(updates).where(eq(staffAccounts.id, id));
+		await invalidateStaffSessionCache(existing.email);
+		if (typeof updates.email === "string") {
+			await invalidateStaffSessionCache(updates.email);
+		}
 
 		return NextResponse.json({
 			success: true,
@@ -310,7 +322,18 @@ export async function DELETE(req: NextRequest) {
 			);
 		}
 
-		await db.delete(staffAccounts).where(eq(staffAccounts.id, id));
+		const deleted = await db
+			.delete(staffAccounts)
+			.where(eq(staffAccounts.id, id))
+			.returning({ id: staffAccounts.id, email: staffAccounts.email });
+
+		if (deleted.length === 0) {
+			return NextResponse.json(
+				{ success: false, error: "Staff account not found." },
+				{ status: 404 }
+			);
+		}
+		await invalidateStaffSessionCache(deleted[0].email);
 
 		return NextResponse.json({
 			success: true,

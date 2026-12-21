@@ -472,25 +472,6 @@ export function CounterView() {
 	const [activeInvoiceOrder, setActiveInvoiceOrder] = useState<OrderRecord | null>(null);
 	const [isInvoiceOpen, setIsInvoiceOpen] = useState(false);
 
-	// Clock display - only shows live timing as requested
-	const [currentTime, setCurrentTime] = useState<string>("");
-	useEffect(() => {
-		const updateTime = () => {
-			const now = new Date();
-			setCurrentTime(
-				now.toLocaleTimeString("en-PK", {
-					hour: "2-digit",
-					minute: "2-digit",
-					second: "2-digit",
-					hour12: true,
-				})
-			);
-		};
-		updateTime();
-		const interval = setInterval(updateTime, 1000);
-		return () => clearInterval(interval);
-	}, []);
-
 	// Fetch active bank accounts & couriers for online / split / COD payments
 	useEffect(() => {
 		fetchBankAccounts(true)
@@ -518,7 +499,7 @@ export function CounterView() {
 	// Stock lookup helper for active branch
 	const getBranchStock = (product: ProductItem): number => {
 		const branchObj = product.branches?.find((b) => b.branchId === activeBranchId);
-		return branchObj ? branchObj.stock : Math.floor((product.totalStock || 0) / 3);
+		return branchObj ? branchObj.stock : 0;
 	};
 
 	// Keep cart item branchStock synced when switching active branch or refreshing catalog
@@ -793,6 +774,8 @@ export function CounterView() {
 		}
 		setPaymentSlipUrl(null);
 		setPreviewSlipModalOpen(false);
+		const pktNow = new Date(Date.now() + 5 * 60 * 60 * 1000);
+		setOrderDate(pktNow.toISOString().split("T")[0]);
 		if (fileInputRef.current) {
 			fileInputRef.current.value = "";
 		}
@@ -1184,7 +1167,12 @@ export function CounterView() {
 						month: "short",
 						year: "2-digit",
 					})
-					.toUpperCase()} ${currentTime || "12:00 PM"}`,
+					.toUpperCase()} ${new Date().toLocaleTimeString("en-PK", {
+					hour: "2-digit",
+					minute: "2-digit",
+					second: "2-digit",
+					hour12: true,
+				})}`,
 				paymentMethod:
 					registerPaymentMode === "online"
 						? "Online Transfer"
@@ -1192,10 +1180,8 @@ export function CounterView() {
 						? "Split (Cash + Online)"
 						: registerPaymentMode === "cod"
 						? `COD (${couriers.find((c) => c.id === selectedCourierId)?.name || "Courier"})`
-						: registerPaymentMode === "credit" || customer.paymentMethod === "Credit / Khata"
+						: registerPaymentMode === "credit"
 						? "On Credit / COD"
-						: customer.paymentMethod === "Online Transfer"
-						? "Online Transfer"
 						: "Cash on Counter",
 				godown: currentBranch.name.toUpperCase(),
 				remarks: schemeRemarks,
@@ -1204,9 +1190,10 @@ export function CounterView() {
 			const selectedCourierObj = couriers.find((c) => c.id === selectedCourierId);
 			const codDeductionAmt =
 				registerPaymentMode === "cod"
-					? Math.round((netBill * Math.max(0, courierDeductionPct)) / 100)
+					? Number(((netBill * Math.max(0, courierDeductionPct)) / 100).toFixed(2))
 					: 0;
-			const codNetRec = registerPaymentMode === "cod" ? Math.max(0, netBill - codDeductionAmt) : 0;
+			const codNetRec =
+				registerPaymentMode === "cod" ? Math.max(0, Number((netBill - codDeductionAmt).toFixed(2))) : 0;
 
 			// Push order to Neon PostgreSQL database
 			const savedOrderRes = await createOrder({
@@ -1224,9 +1211,9 @@ export function CounterView() {
 						? "Split (Cash + Online)"
 						: registerPaymentMode === "cod"
 						? "COD / Courier"
-						: registerPaymentMode === "credit" || customer.paymentMethod === "Credit / Khata"
+						: registerPaymentMode === "credit"
 						? "Credit / Khata"
-						: customer.paymentMethod,
+						: "Cash on Counter",
 				courierId: registerPaymentMode === "cod" ? selectedCourierId || null : null,
 				courierName: registerPaymentMode === "cod" ? selectedCourierObj?.name || null : null,
 				courierDeductionPercent: registerPaymentMode === "cod" ? courierDeductionPct : 0,
@@ -1282,6 +1269,11 @@ export function CounterView() {
 			queryClient.invalidateQueries({ queryKey: queryKeys.customers.all });
 			queryClient.invalidateQueries({ queryKey: queryKeys.ledger.all });
 			queryClient.invalidateQueries({ queryKey: queryKeys.notifications.all });
+			queryClient.invalidateQueries({ queryKey: queryKeys.reports.all });
+			queryClient.invalidateQueries({ queryKey: queryKeys.bankAccounts.all });
+			queryClient.invalidateQueries({ queryKey: queryKeys.couriers.all });
+			queryClient.invalidateQueries({ queryKey: queryKeys.cashRegister.all });
+			queryClient.invalidateQueries({ queryKey: queryKeys.dashboard.analytics(30) });
 
 			setActiveInvoiceOrder(finalOrderRecord);
 
@@ -1956,9 +1948,11 @@ export function CounterView() {
 															<span className="text-[10px] text-muted-foreground">Rs.</span>
 															<input
 																type="number"
+																step="any"
+																min={0}
 																value={item.rate}
 																onChange={(e) =>
-																	updateItemRate(item.id, parseInt(e.target.value) || 0)
+																	updateItemRate(item.id, parseFloat(e.target.value) || 0)
 																}
 																className={`w-16 h-7 px-1.5 font-mono font-bold text-xs rounded border text-right focus:outline-none focus:ring-1 focus:ring-primary ${
 																	item.isSchemeActive
@@ -1973,12 +1967,15 @@ export function CounterView() {
 															</span>
 															{/* Net Effective Rate after Counter Discount or Scheme */}
 															{(() => {
-																const discountRatio = subtotal > 0 && discountValue > 0 ? (discountValue / subtotal) : 0;
+																const discountRatio =
+																	discountableSubtotal > 0 && discountValue > 0
+																		? Math.min(1, discountValue / discountableSubtotal)
+																		: 0;
 																let effectiveRate = item.rate;
 																if (schemeInfo.hasScheme && schemeInfo.effectiveRate < item.rate) {
 																	effectiveRate = schemeInfo.effectiveRate;
 																}
-																if (discountRatio > 0) {
+																if (discountRatio > 0 && !item.isFixedRate) {
 																	effectiveRate = Number((effectiveRate * (1 - discountRatio)).toFixed(2));
 																}
 																if (effectiveRate < item.rate) {
@@ -2486,10 +2483,11 @@ export function CounterView() {
 									<span className="text-foreground font-medium">+ Rs.</span>
 									<input
 										type="number"
+										step="any"
 										min={0}
 										value={shippingOrFitting}
 										onChange={(e) =>
-											setShippingOrFitting(Math.max(0, parseInt(e.target.value) || 0))
+											setShippingOrFitting(Math.max(0, parseFloat(e.target.value) || 0))
 										}
 										className="w-20 h-7 px-1.5 font-mono font-bold text-xs rounded border bg-background text-foreground text-right focus:outline-none focus:ring-1 focus:ring-primary"
 									/>
@@ -2714,11 +2712,12 @@ export function CounterView() {
 												<span className="text-xs font-bold text-muted-foreground">Rs.</span>
 												<input
 													type="number"
+													step="any"
 													min={0}
 													value={cashReceived === 0 ? "" : cashReceived}
 													placeholder="0"
 													onChange={(e) => {
-														const val = parseInt(e.target.value, 10);
+														const val = parseFloat(e.target.value);
 														setCashReceived(isNaN(val) ? 0 : Math.max(0, val));
 													}}
 													className="w-28 h-8 px-2 font-mono font-black text-sm rounded-lg border-2 border-emerald-500/50 bg-background text-foreground text-right focus:outline-none focus:ring-2 focus:ring-emerald-500"
@@ -2777,10 +2776,11 @@ export function CounterView() {
 											<span className="text-xs font-bold text-muted-foreground">Rs.</span>
 											<input
 												type="number"
+												step="any"
 												min={0}
 												value={onlineReceived}
 												onChange={(e) =>
-													setOnlineReceived(Math.max(0, parseInt(e.target.value) || 0))
+													setOnlineReceived(Math.max(0, parseFloat(e.target.value) || 0))
 												}
 												className="w-28 h-8 px-2 font-mono font-black text-sm rounded-lg border-2 border-sky-500/50 bg-background text-foreground text-right focus:outline-none focus:ring-2 focus:ring-sky-500"
 											/>
@@ -2802,11 +2802,12 @@ export function CounterView() {
 													<span className="text-xs text-muted-foreground">Rs.</span>
 													<input
 														type="number"
+														step="any"
 														min={0}
 														value={cashReceived === 0 ? "" : cashReceived}
 														placeholder="0"
 														onChange={(e) => {
-															const val = parseInt(e.target.value, 10);
+															const val = parseFloat(e.target.value);
 															setCashReceived(isNaN(val) ? 0 : Math.max(0, val));
 														}}
 														className="w-24 h-7 px-1.5 font-mono font-bold text-xs rounded border bg-background text-foreground text-right focus:outline-none focus:ring-1 focus:ring-primary"
@@ -2832,11 +2833,12 @@ export function CounterView() {
 													<span className="text-xs text-muted-foreground">Rs.</span>
 													<input
 														type="number"
+														step="any"
 														min={0}
 														value={onlineReceived === 0 ? "" : onlineReceived}
 														placeholder="0"
 														onChange={(e) => {
-															const val = parseInt(e.target.value, 10);
+															const val = parseFloat(e.target.value);
 															setOnlineReceived(isNaN(val) ? 0 : Math.max(0, val));
 														}}
 														className="w-24 h-7 px-1.5 font-mono font-bold text-xs rounded border bg-background text-foreground text-right focus:outline-none focus:ring-1 focus:ring-primary"

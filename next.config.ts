@@ -28,8 +28,12 @@ const nextConfig: NextConfig = {
             value: "camera=(), microphone=(), geolocation=(self)",
           },
           {
-            key: "Content-Security-Policy-Report-Only",
-            value: "frame-ancestors 'none'; base-uri 'self'; form-action 'self';",
+            key: "Strict-Transport-Security",
+            value: "max-age=31536000; includeSubDomains",
+          },
+          {
+            key: "Content-Security-Policy",
+            value: "object-src 'none'; frame-ancestors 'none'; base-uri 'self'; form-action 'self';",
           },
         ],
       },

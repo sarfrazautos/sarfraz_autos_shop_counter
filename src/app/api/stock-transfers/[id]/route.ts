@@ -222,7 +222,13 @@ export async function DELETE(
       qtyByProd.set(item.productId, (qtyByProd.get(item.productId) || 0) + (Number(item.quantity) || 0));
     }
 
+    let alreadyDeleted = false;
     await getTxDb().transaction(async (tx) => {
+      const lockRes = await tx.execute(sql`SELECT id FROM stock_transfers WHERE id = ${existing.id} FOR UPDATE`);
+      if (!lockRes.rows || lockRes.rows.length === 0) {
+        alreadyDeleted = true;
+        return;
+      }
       for (const [prodId, qty] of qtyByProd.entries()) {
         if (qty <= 0) continue;
 
@@ -277,6 +283,10 @@ export async function DELETE(
 
       await tx.delete(stockTransfers).where(eq(stockTransfers.id, existing.id));
     });
+
+    if (alreadyDeleted) {
+      return NextResponse.json({ success: false, error: 'Stock transfer already deleted' }, { status: 404 });
+    }
 
     return NextResponse.json({
       success: true,

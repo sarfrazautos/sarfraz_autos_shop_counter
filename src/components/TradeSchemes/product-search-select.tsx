@@ -32,6 +32,7 @@ export function ProductSearchSelect({
 	const [searchQuery, setSearchQuery] = useState("");
 	const [isSearchingApi, setIsSearchingApi] = useState(false);
 	const [apiResults, setApiResults] = useState<ProductItem[]>([]);
+	const [cachedSelected, setCachedSelected] = useState<ProductItem | null>(null);
 	const containerRef = useRef<HTMLDivElement>(null);
 	const inputRef = useRef<HTMLInputElement>(null);
 
@@ -44,11 +45,12 @@ export function ProductSearchSelect({
 
 	// Find the currently selected product
 	const selectedProduct = useMemo(() => {
+		if (cachedSelected && cachedSelected.id === selectedProductId) return cachedSelected;
 		const inLocal = availableProducts.find((p) => p.id === selectedProductId);
 		if (inLocal) return inLocal;
 		const inApi = apiResults.find((p) => p.id === selectedProductId);
 		return inApi || null;
-	}, [selectedProductId, availableProducts, apiResults]);
+	}, [selectedProductId, cachedSelected, availableProducts, apiResults]);
 
 	// Close on click outside
 	useEffect(() => {
@@ -120,6 +122,7 @@ export function ProductSearchSelect({
 	}, [searchQuery, availableProducts, apiResults]);
 
 	const handleSelect = (product: ProductItem) => {
+		setCachedSelected(product);
 		onSelectProduct({
 			id: product.id,
 			name: product.name,
@@ -135,6 +138,7 @@ export function ProductSearchSelect({
 
 	const handleClear = (e: React.MouseEvent) => {
 		e.stopPropagation();
+		setCachedSelected(null);
 		setSearchQuery("");
 		setIsOpen(true);
 		setTimeout(() => inputRef.current?.focus(), 50);

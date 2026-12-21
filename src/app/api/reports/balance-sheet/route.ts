@@ -1,8 +1,102 @@
 import { requireAdmin } from '@/lib/session';
 import { NextRequest, NextResponse } from 'next/server';
 import { db } from '@/db';
-import { products, productBranchStock, branches, vendors, customers, couriers, cashRegisterSessions, bankAccounts } from '@/schema';
-import { desc, eq } from 'drizzle-orm';
+import {
+  products,
+  productBranchStock,
+  branches,
+  vendors,
+  customers,
+  couriers,
+  cashRegisterSessions,
+  cashRegisterEntries,
+  bankAccounts,
+  orders,
+  customerLedgerTransactions,
+  vendorLedgerTransactions,
+  saleReturns,
+} from '@/schema';
+import { and, desc, eq, gte, lte, ne, sql } from 'drizzle-orm';
+import { pktStartOfDay, pktEndOfDay } from '@/lib/date-utils';
+
+async function computeOpenSessionCash(branchId: string, registerDate: string, sessionId: string, openingCash: number) {
+  const dayStart = pktStartOfDay(registerDate);
+  const dayEnd = pktEndOfDay(registerDate);
+
+  const [dayOrders, recoveryRows, vendorPayRows, payoutRows, returnRows, entryRows] = await Promise.all([
+    db
+      .select({ cashReceived: orders.cashReceived, changeReturned: orders.changeReturned })
+      .from(orders)
+      .where(
+        and(
+          gte(orders.createdAt, dayStart),
+          lte(orders.createdAt, dayEnd),
+          ne(orders.orderStatus, 'Cancelled'),
+          eq(orders.branchId, branchId)
+        )
+      ),
+    db
+      .select({ creditAmount: customerLedgerTransactions.creditAmount })
+      .from(customerLedgerTransactions)
+      .where(
+        and(
+          gte(customerLedgerTransactions.transactionDate, dayStart),
+          lte(customerLedgerTransactions.transactionDate, dayEnd),
+          eq(customerLedgerTransactions.transactionType, 'Cash Recovery')
+        )
+      ),
+    db
+      .select({ amount: vendorLedgerTransactions.amount })
+      .from(vendorLedgerTransactions)
+      .where(
+        and(
+          gte(vendorLedgerTransactions.transactionDate, dayStart),
+          lte(vendorLedgerTransactions.transactionDate, dayEnd),
+          eq(vendorLedgerTransactions.transactionType, 'PAYMENT'),
+          sql`(lower(trim(coalesce(${vendorLedgerTransactions.paymentMode}, ''))) LIKE '%cash%' AND lower(trim(coalesce(${vendorLedgerTransactions.paymentMode}, ''))) NOT LIKE '%bank%')`
+        )
+      ),
+    db
+      .select({ debitAmount: customerLedgerTransactions.debitAmount })
+      .from(customerLedgerTransactions)
+      .where(
+        and(
+          gte(customerLedgerTransactions.transactionDate, dayStart),
+          lte(customerLedgerTransactions.transactionDate, dayEnd),
+          eq(customerLedgerTransactions.transactionType, 'Cash Payout')
+        )
+      ),
+    db
+      .select({ totalAmount: saleReturns.totalAmount })
+      .from(saleReturns)
+      .where(
+        and(
+          gte(saleReturns.returnDate, dayStart),
+          lte(saleReturns.returnDate, dayEnd),
+          eq(saleReturns.refundMode, 'Cash Refund'),
+          eq(saleReturns.branchId, branchId)
+        )
+      ),
+    db
+      .select({ entryType: cashRegisterEntries.entryType, amount: cashRegisterEntries.amount })
+      .from(cashRegisterEntries)
+      .where(eq(cashRegisterEntries.sessionId, sessionId)),
+  ]);
+
+  const cashSales = dayOrders.reduce((s, o) => s + Number(o.cashReceived || 0) - Number(o.changeReturned || 0), 0);
+  const cashRecoveries = recoveryRows.reduce((s, r) => s + Number(r.creditAmount || 0), 0);
+  const vendorCashPaid = vendorPayRows.reduce((s, v) => s + Math.abs(Number(v.amount || 0)), 0);
+  const customerPayouts = payoutRows.reduce((s, r) => s + Number(r.debitAmount || 0), 0);
+  const returnRefunds = returnRows.reduce((s, r) => s + Number(r.totalAmount || 0), 0);
+  const manualCashIn = entryRows
+    .filter((e) => e.entryType === 'CASH_IN')
+    .reduce((s, e) => s + Number(e.amount || 0), 0);
+  const manualOut = entryRows
+    .filter((e) => e.entryType === 'EXPENSE' || e.entryType === 'CASH_OUT')
+    .reduce((s, e) => s + Number(e.amount || 0), 0);
+
+  return openingCash + cashSales + cashRecoveries + manualCashIn - vendorCashPaid - customerPayouts - returnRefunds - manualOut;
+}
 
 export async function GET(req: NextRequest) {
   try {
@@ -61,7 +155,7 @@ export async function GET(req: NextRequest) {
       for (const bs of prod.branchStock || []) {
         const qty = Number(bs.stockQuantity || 0);
         const bEntry = branchMap.get(bs.branchId);
-        if (bEntry && qty > 0) {
+        if (bEntry) {
           bEntry.units += qty;
           bEntry.costValue += qty * costPrice;
           bEntry.wholesaleValue += qty * wholesalePrice;
@@ -111,22 +205,28 @@ export async function GET(req: NextRequest) {
     const totalCustomerReceivable = customerRows.reduce((sum, c) => sum + c.currentBalance, 0);
     const totalCourierReceivable = allCouriers.reduce((sum, cr) => sum + Number(cr.currentBalance || 0), 0);
 
-    // Latest Cash-in-Hand per branch from Cash Register
-    const latestCashByBranch = new Map<string, number>();
+    // Latest Cash-in-Hand per branch from Cash Register (live calculation for Open sessions)
+    const latestSessionByBranch = new Map<string, (typeof allCashSessions)[number]>();
     for (const cs of allCashSessions) {
       if (branchId !== 'all' && cs.branchId !== branchId) continue;
-      if (!latestCashByBranch.has(cs.branchId)) {
-        const expectedVal = Number(cs.expectedClosingCash || 0);
-        const val =
-          cs.status === 'Closed' && cs.actualCountedCash !== null
-            ? Number(cs.actualCountedCash || 0)
-            : expectedVal > 0
-            ? expectedVal
-            : Number(cs.openingCash || 0);
-        latestCashByBranch.set(cs.branchId, val);
+      if (!latestSessionByBranch.has(cs.branchId)) {
+        latestSessionByBranch.set(cs.branchId, cs);
       }
     }
-    const totalCashInHand = Array.from(latestCashByBranch.values()).reduce((s, v) => s + v, 0);
+    const latestCashValues = await Promise.all(
+      Array.from(latestSessionByBranch.values()).map(async (cs) => {
+        if (cs.status === 'Closed' && cs.actualCountedCash !== null) {
+          return Number(cs.actualCountedCash || 0);
+        }
+        return computeOpenSessionCash(
+          cs.branchId,
+          cs.registerDate,
+          cs.id,
+          Number(cs.openingCash || 0)
+        );
+      })
+    );
+    const totalCashInHand = latestCashValues.reduce((s, v) => s + v, 0);
     const totalBankBalance = allBanks.reduce((s, b) => s + Number(b.currentBalance || 0), 0);
 
     const totalAssets =
@@ -167,7 +267,7 @@ export async function GET(req: NextRequest) {
   } catch (error: any) {
     console.error('GET /api/reports/balance-sheet error:', error);
     return NextResponse.json(
-      { success: false, error: error.message || 'Failed to compute balance sheet' },
+      { success: false, error: 'Failed to compute balance sheet' },
       { status: 500 }
     );
   }

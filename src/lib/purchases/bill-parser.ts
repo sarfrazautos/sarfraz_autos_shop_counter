@@ -162,11 +162,15 @@ export function parsePdfBillText(rawText: string): ParsedBillResult {
 		}
 
 		// Format 1 (HARR): <sr> <name...> <model?> <buyQty> <foc> <totalQty> <rate> <amount>
-		// Must have pure integers (no decimals) for buyQty, foc, totalQty
+		// Must have pure integers AND buyQty + foc === totalQty (prevents integer prices becoming FOC!)
 		const harrMatch = line.match(
 			/^(\d{1,3})\s+(.+?)\s+(\d[\d,]*)\s+(\d[\d,]*)\s+(\d[\d,]*)\s+([\d,]+\.\d+|[\d,]+)\s+([\d,]+\.\d+|[\d,]+)$/
 		);
-		if (harrMatch) {
+		if (
+			harrMatch &&
+			Math.round(parseNum(harrMatch[3])) + Math.round(parseNum(harrMatch[4])) ===
+				Math.round(parseNum(harrMatch[5]))
+		) {
 			const { sku, productName, bikeModel } = extractLeadingSkuAndModel(harrMatch[2]);
 			const buyQty = Math.round(parseNum(harrMatch[3]));
 			const foc = Math.round(parseNum(harrMatch[4]));
@@ -347,6 +351,8 @@ const SUMMARY_ROW_PREFIXES = [
 	"gross total",
 	"grand total",
 	"grand qty",
+	"total ",
+	"total:",
 	"discount",
 	"bilty",
 	"net total",
@@ -449,7 +455,10 @@ export function parseExcelMatrix(matrix: unknown[][]): ParsedBillResult {
 		["n. rate", "n.rate", "net rate", "net price", "n rate", "f.rate", "f rate", "final rate", "net cost"]
 	);
 	const colNetRate = findCol(netRateTargets);
-	const colDisc = findCol(["d%", "disc%", "disc %", "discount %", "disc"]);
+	const colDisc = findCol(
+		["d%", "disc%", "disc %", "discount %", "discount%", "disc percent"],
+		["amount", "amt", "rs", "pkr", "value"]
+	);
 	const colAmount = findCol(["amount", "line total", "total"], ["qty", "totalqty", "total qty"]);
 
 	for (let r = headerIdx + 1; r < matrix.length; r++) {
@@ -460,8 +469,14 @@ export function parseExcelMatrix(matrix: unknown[][]): ParsedBillResult {
 		const rowTextLower = nonEmpty.join(" ").toLowerCase();
 
 		// Stop/extract summary rows
-		if (SUMMARY_ROW_PREFIXES.some((p) => rowTextLower.startsWith(p))) {
-			const nums = nonEmpty.map((c) => parseNum(c)).filter((n) => n > 0);
+		if (
+			rowTextLower === "total" ||
+			SUMMARY_ROW_PREFIXES.some((p) => rowTextLower.startsWith(p))
+		) {
+			const nums = nonEmpty
+				.filter((c) => !c.trim().endsWith("%"))
+				.map((c) => parseNum(c))
+				.filter((n) => n > 0);
 			const lastNum = nums[nums.length - 1];
 			if (rowTextLower.includes("g.total") || rowTextLower.includes("gross")) {
 				if (lastNum) result.grossTotal = lastNum;

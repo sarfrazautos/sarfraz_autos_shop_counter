@@ -40,10 +40,18 @@ export async function rebuildCustomerLedgerBalances(
 	});
 
 	let running = 0;
+	let lastPaymentDate: Date | null = null;
 	for (const row of rows) {
 		const debit = Number(row.debitAmount || 0);
 		const credit = Number(row.creditAmount || 0);
 		running = roundMoney(running + debit - credit);
+
+		if (credit > 0 && row.transactionType !== 'Return Adjustment') {
+			const txDate = new Date(row.transactionDate);
+			if (!lastPaymentDate || txDate > lastPaymentDate) {
+				lastPaymentDate = txDate;
+			}
+		}
 
 		if (roundMoney(Number(row.runningBalance || 0)) !== running) {
 			await tx
@@ -55,7 +63,7 @@ export async function rebuildCustomerLedgerBalances(
 
 	await tx
 		.update(customers)
-		.set({ currentBalance: running.toFixed(2) })
+		.set({ currentBalance: running.toFixed(2), lastPaymentDate })
 		.where(eq(customers.id, customerId));
 
 	return running;

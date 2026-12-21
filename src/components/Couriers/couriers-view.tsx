@@ -151,6 +151,9 @@ export function CouriersView() {
 			setEditingCourier(null);
 			showNotice("Courier account saved successfully!");
 		},
+		onError: (err: Error) => {
+			alert(err.message || "Failed to save courier");
+		},
 	});
 
 	const deleteCourierMutation = useMutation({
@@ -164,6 +167,9 @@ export function CouriersView() {
 			queryClient.invalidateQueries({ queryKey: ["couriers"] });
 			setSelectedCourierId("");
 			showNotice("Courier removed.");
+		},
+		onError: (err: Error) => {
+			alert(err.message || "Failed to delete courier");
 		},
 	});
 
@@ -180,10 +186,15 @@ export function CouriersView() {
 		},
 		onSuccess: () => {
 			queryClient.invalidateQueries({ queryKey: ["couriers"] });
+			queryClient.invalidateQueries({ queryKey: ["bank-accounts"] });
+			queryClient.invalidateQueries({ queryKey: ["reports"] });
 			setIsSettleModalOpen(false);
 			setSettleRef("");
 			setSettleNotes("");
 			showNotice("COD settlement recorded and balance updated!");
+		},
+		onError: (err: Error) => {
+			alert(err.message || "Failed to settle courier payment");
 		},
 	});
 
@@ -215,7 +226,7 @@ export function CouriersView() {
 			`*Date:* ${new Date().toLocaleDateString("en-GB")}\n` +
 			`*Pending Receivable:* Rs. ${activeCourier.currentBalance.toLocaleString()}\n` +
 			`━━━━━━━━━━━━━━━━━━━━━━━━━`;
-		window.open(`https://wa.me/?text=${encodeURIComponent(msg)}`, "_blank");
+		window.open(`https://wa.me/?text=${encodeURIComponent(msg)}`, "_blank", "noopener,noreferrer");
 	};
 
 	return (
@@ -395,11 +406,17 @@ export function CouriersView() {
 									<Button
 										type="button"
 										size="sm"
+										disabled={activeCourier.currentBalance <= 0}
+										title={
+											activeCourier.currentBalance <= 0
+												? "No pending COD receivable to settle"
+												: "Record COD settlement received"
+										}
 										onClick={() => {
 											setSettleAmount(activeCourier.currentBalance);
 											setIsSettleModalOpen(true);
 										}}
-										className="h-8 px-3 gap-1.5 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold cursor-pointer"
+										className="h-8 px-3 gap-1.5 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
 									>
 										<Banknote className="size-3.5" />
 										Record Settlement

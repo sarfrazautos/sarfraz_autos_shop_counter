@@ -24,12 +24,25 @@ export async function GET(req: NextRequest) {
       orderBy: [desc(bankAccounts.isActive), desc(bankAccounts.createdAt)],
     });
 
+    const isAdmin = authCheck.user.userType === 'admin';
+
     return NextResponse.json({
       success: true,
-      data: accounts.map((a) => ({
-        ...a,
-        currentBalance: Number(a.currentBalance || 0),
-      })),
+      data: accounts.map((a) =>
+        isAdmin
+          ? {
+              ...a,
+              currentBalance: Number(a.currentBalance || 0),
+            }
+          : {
+              id: a.id,
+              bankName: a.bankName,
+              accountTitle: a.accountTitle,
+              accountNumber: a.accountNumber ? `••••${a.accountNumber.slice(-4)}` : '',
+              branchName: a.branchName,
+              isActive: a.isActive,
+            }
+      ),
     });
   } catch (error) {
     console.error('GET /api/bank-accounts error:', error);
@@ -130,10 +143,18 @@ export async function PUT(req: NextRequest) {
     if (isActive !== undefined) updateData.isActive = Boolean(isActive);
     if (notes !== undefined) updateData.notes = notes.trim();
 
-    await db
+    const updated = await db
       .update(bankAccounts)
       .set(updateData)
-      .where(eq(bankAccounts.id, id));
+      .where(eq(bankAccounts.id, id))
+      .returning({ id: bankAccounts.id });
+
+    if (updated.length === 0) {
+      return NextResponse.json(
+        { success: false, error: 'Bank account not found' },
+        { status: 404 }
+      );
+    }
 
     return NextResponse.json({
       success: true,
@@ -163,7 +184,17 @@ export async function DELETE(req: NextRequest) {
       );
     }
 
-    await db.delete(bankAccounts).where(eq(bankAccounts.id, id));
+    const deleted = await db
+      .delete(bankAccounts)
+      .where(eq(bankAccounts.id, id))
+      .returning({ id: bankAccounts.id });
+
+    if (deleted.length === 0) {
+      return NextResponse.json(
+        { success: false, error: 'Bank account not found' },
+        { status: 404 }
+      );
+    }
 
     return NextResponse.json({
       success: true,

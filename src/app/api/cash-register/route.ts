@@ -10,7 +10,8 @@ import {
   saleReturns,
   branches,
 } from '@/schema';
-import { and, desc, eq, ne, sql } from 'drizzle-orm';
+import { and, desc, eq, gte, lte, ne, sql } from 'drizzle-orm';
+import { pktStartOfDay, pktEndOfDay } from '@/lib/date-utils';
 
 function getTodayPktDate(): string {
   const now = new Date();
@@ -19,9 +20,13 @@ function getTodayPktDate(): string {
 }
 
 async function computeLiveDayCashFlows(branchId: string, registerDate: string) {
-  // 1. Counter POS Cash Sales (PKT date match)
+  const dayStart = pktStartOfDay(registerDate);
+  const dayEnd = pktEndOfDay(registerDate);
+
+  // 1. Counter POS Cash Sales (sargable PKT timestamp range)
   const orderConds = [
-    sql`to_char(${orders.createdAt} AT TIME ZONE 'Asia/Karachi', 'YYYY-MM-DD') = ${registerDate}`,
+    gte(orders.createdAt, dayStart),
+    lte(orders.createdAt, dayEnd),
     ne(orders.orderStatus, 'Cancelled'),
   ];
   if (branchId !== 'all') {
@@ -58,7 +63,7 @@ async function computeLiveDayCashFlows(branchId: string, registerDate: string) {
 
   const cashSalesTotal = cashOrders.reduce((s, o) => s + o.netCash, 0);
 
-  // 2. Customer Ledger Cash Recoveries (PKT date match)
+  // 2. Customer Ledger Cash Recoveries (sargable PKT timestamp range)
   const recoveryRows = await db
     .select({
       id: customerLedgerTransactions.id,
@@ -71,7 +76,8 @@ async function computeLiveDayCashFlows(branchId: string, registerDate: string) {
     .from(customerLedgerTransactions)
     .where(
       and(
-        sql`to_char(${customerLedgerTransactions.transactionDate} AT TIME ZONE 'Asia/Karachi', 'YYYY-MM-DD') = ${registerDate}`,
+        gte(customerLedgerTransactions.transactionDate, dayStart),
+        lte(customerLedgerTransactions.transactionDate, dayEnd),
         eq(customerLedgerTransactions.transactionType, 'Cash Recovery')
       )
     )
@@ -88,7 +94,7 @@ async function computeLiveDayCashFlows(branchId: string, registerDate: string) {
 
   const cashRecoveriesTotal = cashRecoveries.reduce((s, r) => s + r.amount, 0);
 
-  // 3. Vendor Cash Payments (PKT date match)
+  // 3. Vendor Cash Payments (sargable PKT timestamp range)
   const vendorPayRows = await db
     .select({
       id: vendorLedgerTransactions.id,
@@ -101,8 +107,9 @@ async function computeLiveDayCashFlows(branchId: string, registerDate: string) {
     .from(vendorLedgerTransactions)
     .where(
       and(
-        sql`to_char(${vendorLedgerTransactions.transactionDate} AT TIME ZONE 'Asia/Karachi', 'YYYY-MM-DD') = ${registerDate}`,
-        eq(vendorLedgerTransactions.paymentMode, 'Cash')
+        gte(vendorLedgerTransactions.transactionDate, dayStart),
+        lte(vendorLedgerTransactions.transactionDate, dayEnd),
+        sql`(lower(trim(coalesce(${vendorLedgerTransactions.paymentMode}, ''))) LIKE '%cash%' AND lower(trim(coalesce(${vendorLedgerTransactions.paymentMode}, ''))) NOT LIKE '%bank%')`
       )
     )
     .orderBy(desc(vendorLedgerTransactions.transactionDate));
@@ -118,7 +125,7 @@ async function computeLiveDayCashFlows(branchId: string, registerDate: string) {
 
   const vendorCashPaidTotal = vendorCashPayments.reduce((s, v) => s + v.amount, 0);
 
-  // 4. Customer Cash Payouts (PKT date match)
+  // 4. Customer Cash Payouts (sargable PKT timestamp range)
   const customerPayoutRows = await db
     .select({
       debitAmount: customerLedgerTransactions.debitAmount,
@@ -126,7 +133,8 @@ async function computeLiveDayCashFlows(branchId: string, registerDate: string) {
     .from(customerLedgerTransactions)
     .where(
       and(
-        sql`to_char(${customerLedgerTransactions.transactionDate} AT TIME ZONE 'Asia/Karachi', 'YYYY-MM-DD') = ${registerDate}`,
+        gte(customerLedgerTransactions.transactionDate, dayStart),
+        lte(customerLedgerTransactions.transactionDate, dayEnd),
         eq(customerLedgerTransactions.transactionType, 'Cash Payout')
       )
     );
@@ -135,9 +143,10 @@ async function computeLiveDayCashFlows(branchId: string, registerDate: string) {
     0
   );
 
-  // 5. Sale Return Cash Refunds (PKT date & branch match)
+  // 5. Sale Return Cash Refunds (sargable PKT timestamp range & branch match)
   const returnConds = [
-    sql`to_char(${saleReturns.returnDate} AT TIME ZONE 'Asia/Karachi', 'YYYY-MM-DD') = ${registerDate}`,
+    gte(saleReturns.returnDate, dayStart),
+    lte(saleReturns.returnDate, dayEnd),
     eq(saleReturns.refundMode, 'Cash Refund'),
   ];
   if (branchId !== 'all') {
@@ -294,7 +303,7 @@ export async function GET(req: NextRequest) {
   } catch (error: any) {
     console.error('GET /api/cash-register error:', error);
     return NextResponse.json(
-      { success: false, error: error.message || 'Failed to load cash register' },
+      { success: false, error: 'Failed to load cash register' },
       { status: 500 }
     );
   }
@@ -336,6 +345,12 @@ export async function POST(req: NextRequest) {
 
     if (action === 'set_opening') {
       const openVal = Math.max(0, parseFloat(String(openingCash)) || 0);
+      if (session?.status === 'Closed') {
+        return NextResponse.json(
+          { success: false, error: 'Cannot modify opening cash of a closed register. Reopen it first.' },
+          { status: 409 }
+        );
+      }
       if (session) {
         await db
           .update(cashRegisterSessions)
@@ -364,6 +379,12 @@ export async function POST(req: NextRequest) {
     }
 
     if (action === 'add_entry') {
+      if (session?.status === 'Closed') {
+        return NextResponse.json(
+          { success: false, error: 'Cannot add entries to a closed register. Reopen it first.' },
+          { status: 409 }
+        );
+      }
       const amt = Math.max(0, parseFloat(String(amount)) || 0);
       if (amt <= 0 || !description.trim()) {
         return NextResponse.json(
@@ -406,7 +427,22 @@ export async function POST(req: NextRequest) {
     }
 
     if (action === 'delete_entry' && entryId) {
-      await db.delete(cashRegisterEntries).where(eq(cashRegisterEntries.id, entryId));
+      if (!session) {
+        return NextResponse.json({ success: false, error: 'Register session not found' }, { status: 404 });
+      }
+      if (session.status === 'Closed') {
+        return NextResponse.json(
+          { success: false, error: 'Cannot delete entries from a closed register. Reopen it first.' },
+          { status: 409 }
+        );
+      }
+      const deleted = await db
+        .delete(cashRegisterEntries)
+        .where(and(eq(cashRegisterEntries.id, entryId), eq(cashRegisterEntries.sessionId, session.id)))
+        .returning({ id: cashRegisterEntries.id });
+      if (deleted.length === 0) {
+        return NextResponse.json({ success: false, error: 'Entry not found in this register session' }, { status: 404 });
+      }
       return NextResponse.json({ success: true, message: 'Entry deleted' });
     }
 
@@ -448,6 +484,8 @@ export async function POST(req: NextRequest) {
         liveFlows.cashRecoveriesTotal +
         manualIn -
         liveFlows.vendorCashPaidTotal -
+        liveFlows.customerCashPayoutsTotal -
+        liveFlows.saleReturnCashRefundsTotal -
         manualOut;
 
       const counted = Math.max(0, parseFloat(String(actualCountedCash ?? expected)) || 0);
@@ -488,7 +526,7 @@ export async function POST(req: NextRequest) {
   } catch (error: any) {
     console.error('POST /api/cash-register error:', error);
     return NextResponse.json(
-      { success: false, error: error.message || 'Failed to update cash register' },
+      { success: false, error: 'Failed to update cash register' },
       { status: 500 }
     );
   }

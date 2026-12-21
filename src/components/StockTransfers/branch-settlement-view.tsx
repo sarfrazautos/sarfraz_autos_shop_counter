@@ -18,6 +18,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import type { BranchOption } from "./types";
+import { fetchBankAccounts, type BankAccountItem } from "@/lib/api/bank-accounts/bank-accounts-api";
 
 interface SettlementSummary {
 	goodsSentValue: number;
@@ -70,6 +71,8 @@ export function BranchSettlementView() {
 	const [payAmount, setPayAmount] = useState<number>(0);
 	const [payDate, setPayDate] = useState<string>("");
 	const [paymentMode, setPaymentMode] = useState<"Cash" | "Bank Transfer" | "Cheque">("Cash");
+	const [bankAccounts, setBankAccounts] = useState<BankAccountItem[]>([]);
+	const [bankAccountId, setBankAccountId] = useState<string>("");
 	const [refNumber, setRefNumber] = useState<string>("");
 	const [notes, setNotes] = useState<string>("");
 	const [isSubmittingPay, setIsSubmittingPay] = useState(false);
@@ -78,6 +81,14 @@ export function BranchSettlementView() {
 		const nowPkt = new Date(Date.now() + 5 * 60 * 60 * 1000).toISOString().split("T")[0];
 		setSelectedMonth((prev) => prev || nowPkt.slice(0, 7));
 		setPayDate((prev) => prev || nowPkt);
+		fetchBankAccounts(true)
+			.then((res) => {
+				if (res.success && Array.isArray(res.data)) {
+					setBankAccounts(res.data);
+					if (res.data.length > 0) setBankAccountId(res.data[0].id);
+				}
+			})
+			.catch(() => {});
 	}, []);
 
 	const fetchReportData = useCallback(async () => {
@@ -166,6 +177,10 @@ export function BranchSettlementView() {
 			toast.error("Please enter a valid payment amount.");
 			return;
 		}
+		if (paymentMode === "Bank Transfer" && !bankAccountId) {
+			toast.error("Please select a bank account for bank transfer.");
+			return;
+		}
 
 		const payerBranchId = payDirection === "receive" ? otherBranchId : myBranchId;
 		const receiverBranchId = payDirection === "receive" ? myBranchId : otherBranchId;
@@ -180,6 +195,7 @@ export function BranchSettlementView() {
 					receiverBranchId,
 					amount: payAmount,
 					paymentMode,
+					bankAccountId: paymentMode === "Bank Transfer" ? bankAccountId || null : null,
 					referenceNumber: refNumber || undefined,
 					notes: notes || undefined,
 					transactionDate: payDate || undefined,
@@ -276,7 +292,7 @@ export function BranchSettlementView() {
 			`• Payments Received: Rs. ${summary.paymentsReceived.toLocaleString()}\n` +
 			`• Payments Paid: Rs. ${summary.paymentsPaid.toLocaleString()}\n` +
 			`• *${statusWord}:* Rs. ${Math.abs(summary.overallNetBalance).toLocaleString()}`;
-		window.open(`https://wa.me/?text=${encodeURIComponent(msg)}`, "_blank");
+		window.open(`https://wa.me/?text=${encodeURIComponent(msg)}`, "_blank", "noopener,noreferrer");
 	};
 
 	return (
@@ -494,6 +510,25 @@ export function BranchSettlementView() {
 								<option value="Cheque">Cheque</option>
 							</select>
 						</div>
+						{paymentMode === "Bank Transfer" && (
+							<div>
+								<label className="text-[11px] font-semibold text-muted-foreground block mb-1">
+									Bank Account *
+								</label>
+								<select
+									value={bankAccountId}
+									onChange={(e) => setBankAccountId(e.target.value)}
+									className="w-full h-8 px-2 rounded-md border text-xs bg-background"
+								>
+									<option value="">Select bank account...</option>
+									{bankAccounts.map((b) => (
+										<option key={b.id} value={b.id}>
+											{b.bankName} — {b.accountNumber}
+										</option>
+									))}
+								</select>
+							</div>
+						)}
 						<div>
 							<label className="text-[11px] font-semibold text-muted-foreground block mb-1">
 								Ref / Slip #

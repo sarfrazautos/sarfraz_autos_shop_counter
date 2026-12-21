@@ -190,10 +190,59 @@ export async function POST(req: NextRequest) {
 		}
 
 		const orderItemRateMap = new Map<string, number>();
-		if (linkedOrder?.items) {
-			for (const oi of linkedOrder.items) {
-				if (oi.productId) {
-					orderItemRateMap.set(oi.productId, Number(oi.unitRate || 0));
+		const orderItemQtyMap = new Map<string, number>();
+		if (linkedOrder) {
+			if (authCheck.user.userType === 'staff' && linkedOrder.branchId !== branchId) {
+				return NextResponse.json(
+					{ success: false, error: 'Forbidden: Cannot create a return for an order from another branch.' },
+					{ status: 403 }
+				);
+			}
+			if (linkedOrder.customerId && linkedOrder.customerId !== customerId) {
+				return NextResponse.json(
+					{ success: false, error: 'Return customer does not match the linked invoice customer.' },
+					{ status: 400 }
+				);
+			}
+			if (linkedOrder.items) {
+				for (const oi of linkedOrder.items) {
+					if (oi.productId) {
+						orderItemRateMap.set(oi.productId, Number(oi.unitRate || 0));
+						orderItemQtyMap.set(oi.productId, (orderItemQtyMap.get(oi.productId) || 0) + Number(oi.quantity || 0));
+					}
+				}
+			}
+			const existingReturns = await db
+				.select({
+					productId: saleReturnItems.productId,
+					qty: saleReturnItems.quantity,
+				})
+				.from(saleReturnItems)
+				.innerJoin(saleReturns, eq(saleReturnItems.returnId, saleReturns.id))
+				.where(eq(saleReturns.orderId, linkedOrder.id));
+
+			const alreadyReturnedMap = new Map<string, number>();
+			for (const er of existingReturns) {
+				alreadyReturnedMap.set(er.productId, (alreadyReturnedMap.get(er.productId) || 0) + Number(er.qty || 0));
+			}
+
+			const requestedQtyByProd = new Map<string, number>();
+			for (const it of items) {
+				requestedQtyByProd.set(it.productId, (requestedQtyByProd.get(it.productId) || 0) + it.quantity);
+			}
+			for (const [pid, reqQty] of requestedQtyByProd.entries()) {
+				const soldQty = orderItemQtyMap.get(pid) || 0;
+				const prevRet = alreadyReturnedMap.get(pid) || 0;
+				const remaining = Math.max(0, soldQty - prevRet);
+				if (soldQty === 0 || reqQty > remaining) {
+					const pname = prodMap.get(pid)?.name || pid;
+					return NextResponse.json(
+						{
+							success: false,
+							error: `Cannot return ${reqQty} of "${pname}". Remaining returnable qty on invoice: ${remaining}.`,
+						},
+						{ status: 400 }
+					);
 				}
 			}
 		}
@@ -206,12 +255,17 @@ export async function POST(req: NextRequest) {
 		let totalQuantity = 0;
 		let totalAmount = 0;
 		const stockAddByProd = new Map<string, number>();
+		const isStaffUser = authCheck.user.userType === 'staff';
 
 		const returnItemRows = items.map((it, idx) => {
 			const prod = prodMap.get(it.productId)!;
+			const orderRate = orderItemRateMap.get(prod.id);
 			const defaultRate =
-				orderItemRateMap.get(prod.id) ?? Number(prod.wholesalePrice || prod.retailPrice || 0);
-			const unitRate = it.unitRate !== undefined ? Number(it.unitRate.toFixed(2)) : defaultRate;
+				orderRate ?? Number(prod.wholesalePrice || prod.retailPrice || 0);
+			let unitRate = it.unitRate !== undefined ? Number(it.unitRate.toFixed(2)) : defaultRate;
+			if (isStaffUser && unitRate > defaultRate + 0.01) {
+				unitRate = defaultRate;
+			}
 			const lineTotal = Number((unitRate * it.quantity).toFixed(2));
 
 			totalQuantity += it.quantity;

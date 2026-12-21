@@ -45,6 +45,7 @@ function RiderTrackingContent() {
 
     const [rider, setRider] = useState<RiderData | null>(null);
     const [loading, setLoading] = useState(true);
+    const [profileError, setProfileError] = useState<{ status: number; message: string } | null>(null);
     const [isTracking, setIsTracking] = useState(false);
     const [gpsErrorMsg, setGpsErrorMsg] = useState<string>("");
     
@@ -63,6 +64,10 @@ function RiderTrackingContent() {
 
     const watchIdRef = useRef<number | null>(null);
     const wakeLockRef = useRef<any>(null);
+    const activeStatusRef = useRef<"idle" | "en_route_delivery" | "offline">("idle");
+    useEffect(() => {
+        activeStatusRef.current = activeStatus;
+    }, [activeStatus]);
 
     const getRiderHeaders = (): HeadersInit => {
         const token =
@@ -81,8 +86,27 @@ function RiderTrackingContent() {
             const res = await fetch(`/api/riders/${riderId}`, {
                 headers: getRiderHeaders(),
             });
-            const json = await res.json();
+            const json = await res.json().catch(() => ({}));
+            if (res.status === 401 || res.status === 403) {
+                setProfileError({
+                    status: res.status,
+                    message:
+                        json?.error ||
+                        "This tracking link is expired or unauthorized. Please request a fresh dispatch link from the counter manager.",
+                });
+                return;
+            }
+            if (!res.ok) {
+                setProfileError({
+                    status: res.status,
+                    message:
+                        json?.error ||
+                        `Rider ID (${riderId}) is not registered in the system. Please verify with the counter manager.`,
+                });
+                return;
+            }
             if (json.success && json.data) {
+                setProfileError(null);
                 setRider(json.data);
                 setActiveStatus(json.data.currentStatus || "idle");
                 setCoords({
@@ -94,6 +118,10 @@ function RiderTrackingContent() {
             }
         } catch (e) {
             console.error("Failed to fetch rider profile", e);
+            setProfileError({
+                status: 500,
+                message: "Network error while connecting to Sarfraz Autos Dispatch Gateway.",
+            });
         } finally {
             setLoading(false);
         }
@@ -112,7 +140,7 @@ function RiderTrackingContent() {
     ) => {
         if (!riderId) return;
         try {
-            const statusToSend = statusOverride || activeStatus;
+            const statusToSend = statusOverride || activeStatusRef.current;
             const res = await fetch(`/api/riders/${riderId}/location`, {
                 method: "POST",
                 headers: getRiderHeaders(),
@@ -222,6 +250,8 @@ function RiderTrackingContent() {
             watchIdRef.current = null;
         }
         setIsTracking(false);
+        setActiveStatus("offline");
+        activeStatusRef.current = "offline";
         releaseWakeLock();
 
         if (coords) {
@@ -258,14 +288,18 @@ function RiderTrackingContent() {
     }
 
     if (!rider) {
+        const isAuthErr = profileError?.status === 401 || profileError?.status === 403;
         return (
             <div className="min-h-screen bg-slate-50 flex flex-col items-center justify-center p-6 text-center">
                 <div className="size-14 rounded-2xl bg-red-50 border border-red-200 text-red-600 flex items-center justify-center mb-4">
                     <AlertCircle className="size-7" />
                 </div>
-                <h1 className="text-base font-bold text-slate-900">Rider Not Found</h1>
+                <h1 className="text-base font-bold text-slate-900">
+                    {isAuthErr ? "Access Denied / Invalid Link" : "Rider Not Found"}
+                </h1>
                 <p className="text-xs text-slate-500 mt-1 max-w-xs">
-                    Rider ID ({riderId}) is not registered in the system. Please verify with the counter manager.
+                    {profileError?.message ||
+                        `Rider ID (${riderId}) is not registered in the system. Please verify with the counter manager.`}
                 </p>
             </div>
         );

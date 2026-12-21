@@ -131,8 +131,12 @@ function parseRowsFromSheetMatrix(matrix: unknown[][]): ParsedExcelRow[] {
 		if (!sku || !name) continue;
 		if (sku.toLowerCase() === "item code" || sku.toLowerCase() === "sku") continue;
 
-		const rawPrice = (cells[colIdx.cp] || "0").replace(/[^0-9.-]/g, "");
-		const price = Math.max(0, parseFloat(rawPrice) || 0);
+		const cleanedPrice = (cells[colIdx.cp] || "")
+			.replace(/^(?:rs\.?|pkr)\s*/i, "")
+			.replace(/,/g, "")
+			.trim();
+		const numericMatch = cleanedPrice.match(/^-?\d+(?:\.\d+)?$/);
+		const price = numericMatch ? Math.max(0, parseFloat(numericMatch[0]) || 0) : 0;
 		const urduRaw = cells[colIdx.urdu] || "";
 		const urduName = urduRaw === "-" ? "" : urduRaw;
 

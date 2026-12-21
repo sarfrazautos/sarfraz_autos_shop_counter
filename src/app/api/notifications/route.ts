@@ -10,7 +10,7 @@ export async function GET(req: NextRequest) {
     if (authCheck.errorResponse) return authCheck.errorResponse;
 
     const { searchParams } = new URL(req.url);
-    const page = Math.max(1, parseInt(searchParams.get('page') || '1', 10));
+    const page = Math.max(1, parseInt(searchParams.get('page') || '1', 10) || 1);
     const pageSize = 12; // STRICT REQUIREMENT: 12 ITEMS PER PAGE
     const offset = (page - 1) * pageSize;
 
@@ -126,10 +126,10 @@ export async function PATCH(req: NextRequest) {
     if (authCheck.errorResponse) return authCheck.errorResponse;
 
     const body = await req.json();
-    const { id, markAllRead } = body;
+    const { id, markAllRead, isRead } = body;
 
     if (markAllRead) {
-      await db.update(notifications).set({ isRead: true });
+      await db.update(notifications).set({ isRead: true }).where(eq(notifications.isRead, false));
       return NextResponse.json({
         success: true,
         message: 'All notifications marked as read',
@@ -137,14 +137,15 @@ export async function PATCH(req: NextRequest) {
     }
 
     if (id) {
+      const nextRead = typeof isRead === 'boolean' ? isRead : true;
       await db
         .update(notifications)
-        .set({ isRead: true })
+        .set({ isRead: nextRead })
         .where(eq(notifications.id, id));
 
       return NextResponse.json({
         success: true,
-        message: 'Notification marked as read',
+        message: nextRead ? 'Notification marked as read' : 'Notification marked as unread',
       });
     }
 
@@ -184,18 +185,39 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    let safeActionUrl: string | null = null;
+    if (actionUrl !== null && actionUrl !== undefined && actionUrl !== '') {
+      const candidate = String(actionUrl).trim();
+      const isInternalPath =
+        /^\/(?!\/|\\)/.test(candidate) && !/[\r\n]/.test(candidate);
+      let isSafeHttps = false;
+      try {
+        const parsed = new URL(candidate);
+        isSafeHttps = parsed.protocol === 'https:';
+      } catch {
+        isSafeHttps = false;
+      }
+      if (!isInternalPath && !isSafeHttps) {
+        return NextResponse.json(
+          { success: false, error: 'Invalid actionUrl. Use an internal path or https:// URL.' },
+          { status: 400 }
+        );
+      }
+      safeActionUrl = candidate;
+    }
+
     const notifId = `NOTIF-${Date.now()}`;
 
     await db.insert(notifications).values({
       id: notifId,
-      title,
-      description,
+      title: String(title).trim(),
+      description: String(description).trim(),
       notificationType: type,
       branchId,
       isRead: false,
-      isUrgent,
-      actionUrl,
-      actionLabel,
+      isUrgent: Boolean(isUrgent),
+      actionUrl: safeActionUrl,
+      actionLabel: actionLabel ? String(actionLabel).trim() : null,
       createdAt: new Date(),
     });
 
@@ -208,6 +230,53 @@ export async function POST(req: NextRequest) {
     console.error('POST /api/notifications error:', error);
     return NextResponse.json(
       { success: false, error: 'Failed to create notification' },
+      { status: 500 }
+    );
+  }
+}
+
+export async function DELETE(req: NextRequest) {
+  try {
+    const authCheck = await requireAdmin(req);
+    if (authCheck.errorResponse) return authCheck.errorResponse;
+
+    const { searchParams } = new URL(req.url);
+    const id = searchParams.get('id')?.trim();
+    const clearRead = searchParams.get('clearRead') === 'true';
+
+    if (clearRead) {
+      await db.delete(notifications).where(eq(notifications.isRead, true));
+      return NextResponse.json({
+        success: true,
+        message: 'All read notifications cleared',
+      });
+    }
+
+    if (id) {
+      const deleted = await db
+        .delete(notifications)
+        .where(eq(notifications.id, id))
+        .returning({ id: notifications.id });
+      if (deleted.length === 0) {
+        return NextResponse.json(
+          { success: false, error: 'Notification not found' },
+          { status: 404 }
+        );
+      }
+      return NextResponse.json({
+        success: true,
+        message: 'Notification deleted',
+      });
+    }
+
+    return NextResponse.json(
+      { success: false, error: 'Provide id or clearRead=true' },
+      { status: 400 }
+    );
+  } catch (error) {
+    console.error('DELETE /api/notifications error:', error);
+    return NextResponse.json(
+      { success: false, error: 'Failed to delete notification' },
       { status: 500 }
     );
   }

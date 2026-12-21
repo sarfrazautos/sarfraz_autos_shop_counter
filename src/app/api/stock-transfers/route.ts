@@ -65,7 +65,7 @@ export async function GET(req: NextRequest) {
   } catch (error: any) {
     console.error('GET /api/stock-transfers error:', error);
     return NextResponse.json(
-      { success: false, error: error.message || 'Failed to fetch stock transfers' },
+      { success: false, error: 'Failed to fetch stock transfers' },
       { status: 500 }
     );
   }

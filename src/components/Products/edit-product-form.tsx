@@ -145,8 +145,11 @@ export function EditProductForm({ productId }: EditProductFormProps) {
 
 	useEffect(() => {
 		if (!loadedProduct || hydratedId === loadedProduct.id) return;
+		const apiBrand = (loadedProduct as { brand?: string }).brand;
 		const detectedBrand =
-			POPULAR_BRANDS.find((b) => loadedProduct.name.toLowerCase().includes(b.toLowerCase())) || "Crown";
+			(typeof apiBrand === "string" && apiBrand.trim()) ||
+			POPULAR_BRANDS.find((b) => loadedProduct.name.toLowerCase().includes(b.toLowerCase())) ||
+			"Crown";
 
 		setProductName(loadedProduct.name || "");
 		setListingType((loadedProduct.type as ProductType) || "Wholesale");
@@ -270,9 +273,10 @@ export function EditProductForm({ productId }: EditProductFormProps) {
 		try {
 			await updateProduct(productId, {
 				name: productName,
+				brand: brandName,
 				sku,
 				category,
-				type: listingType,
+				listingType,
 				bikeModel: selectedModels.join(", ") || "Universal",
 				costPrice,
 				retailPrice,
@@ -290,6 +294,10 @@ export function EditProductForm({ productId }: EditProductFormProps) {
 
 			queryClient.invalidateQueries({ queryKey: queryKeys.products.all });
 			queryClient.invalidateQueries({ queryKey: queryKeys.products.detail(productId) });
+			queryClient.invalidateQueries({ queryKey: queryKeys.tradeSchemes.all });
+			queryClient.invalidateQueries({ queryKey: queryKeys.notifications.all });
+			queryClient.invalidateQueries({ queryKey: queryKeys.reports.all });
+			queryClient.invalidateQueries({ queryKey: queryKeys.dashboard.analytics(30) });
 			setIsSubmitting(false);
 			setShowSuccessBanner(true);
 		} catch (err: any) {

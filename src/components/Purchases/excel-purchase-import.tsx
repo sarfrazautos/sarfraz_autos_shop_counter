@@ -25,6 +25,7 @@ import type { ExcelImportRow } from "./types";
 import type { VendorProfile } from "@/components/Vendors/types";
 import type { ProductItem } from "@/components/Products/types";
 import { BRANCHES, type BranchId } from "@/components/Counter/types";
+import { fetchBankAccounts, type BankAccountItem } from "@/lib/api/bank-accounts/bank-accounts-api";
 import type { ParsedBillResult } from "@/lib/purchases/bill-parser";
 
 interface ExcelPurchaseImportProps {
@@ -180,6 +181,9 @@ export function ExcelPurchaseImport({
 	const [purchaseDate, setPurchaseDate] = useState<string>("");
 	const [targetBranchId, setTargetBranchId] = useState<BranchId>("main");
 	const [paidAmount, setPaidAmount] = useState<number>(0);
+	const [paymentMode, setPaymentMode] = useState<"Cash" | "Online / Bank">("Cash");
+	const [bankAccounts, setBankAccounts] = useState<BankAccountItem[]>([]);
+	const [bankAccountId, setBankAccountId] = useState<string>("");
 	const [discountMode, setDiscountMode] = useState<"percent" | "fixed">("percent");
 	const [discountInput, setDiscountInput] = useState<string>("0");
 	const [remarks, setRemarks] = useState<string>("");
@@ -192,6 +196,14 @@ export function ExcelPurchaseImport({
 	useEffect(() => {
 		const todayPkt = new Date(Date.now() + 5 * 60 * 60 * 1000).toISOString().split("T")[0];
 		setPurchaseDate(todayPkt);
+		fetchBankAccounts(true)
+			.then((res) => {
+				if (res.success && Array.isArray(res.data)) {
+					setBankAccounts(res.data);
+					if (res.data.length > 0) setBankAccountId(res.data[0].id);
+				}
+			})
+			.catch(() => {});
 	}, []);
 
 	useEffect(() => {
@@ -697,9 +709,22 @@ export function ExcelPurchaseImport({
 			toast.error(msg);
 			return;
 		}
+		const unlinkedRow = rows.find((r) => !r.productId);
+		if (unlinkedRow) {
+			const msg = `Item "${unlinkedRow.productName}" is not linked to a catalog product. Please link or remove all unlinked rows before importing.`;
+			setErrorMessage(msg);
+			toast.error(msg);
+			return;
+		}
 		const emptyQtyRow = rows.find((r) => !r.quantity || r.quantity <= 0);
 		if (emptyQtyRow) {
 			const msg = `Billed Qty is empty for "${emptyQtyRow.productName}". Please enter a quantity greater than 0.`;
+			setErrorMessage(msg);
+			toast.error(msg);
+			return;
+		}
+		if (paidAmount > 0 && paymentMode === "Online / Bank" && !bankAccountId) {
+			const msg = "Please select a bank account for Online / Bank payment.";
 			setErrorMessage(msg);
 			toast.error(msg);
 			return;
@@ -721,6 +746,8 @@ export function ExcelPurchaseImport({
 					purchaseDate: purchaseDate || undefined,
 					branchId: targetBranchId,
 					paidAmount: paidAmount || 0,
+					paymentMode: paidAmount > 0 ? paymentMode : "Cash",
+					bankAccountId: paidAmount > 0 && paymentMode === "Online / Bank" ? bankAccountId || null : null,
 					discountMode,
 					discountInput: rawDiscountVal,
 					discountAmount: discountValue,
@@ -863,7 +890,7 @@ export function ExcelPurchaseImport({
 										`• Paid: Rs. ${savedSummary.paidAmount.toLocaleString()}\n` +
 										`• Balance Payable: Rs. ${savedSummary.balanceDue.toLocaleString()}\n\n` +
 										`Thank you — Sarfraz Autos`;
-									window.open(`https://wa.me/${waPhone}?text=${encodeURIComponent(msg)}`, "_blank");
+									window.open(`https://wa.me/${waPhone}?text=${encodeURIComponent(msg)}`, "_blank", "noopener,noreferrer");
 								}}
 								className="h-7 text-[11px] font-bold gap-1.5 bg-emerald-600 hover:bg-emerald-700 text-white cursor-pointer"
 							>
@@ -952,7 +979,7 @@ export function ExcelPurchaseImport({
 
 						<div className="space-y-1.5">
 							<label className="text-xs font-semibold text-foreground">
-								Cash Paid to Vendor (PKR)
+								Amount Paid to Vendor (PKR)
 							</label>
 							<Input
 								type="text"
@@ -966,6 +993,42 @@ export function ExcelPurchaseImport({
 								className="h-9 text-xs font-mono font-bold"
 							/>
 						</div>
+						{paidAmount > 0 && (
+							<>
+								<div className="space-y-1.5">
+									<label className="text-xs font-semibold text-foreground">
+										Payment Mode
+									</label>
+									<select
+										value={paymentMode}
+										onChange={(e) => setPaymentMode(e.target.value as "Cash" | "Online / Bank")}
+										className="w-full h-9 px-2 rounded-lg border text-xs bg-background focus:outline-none focus:ring-1 focus:ring-primary"
+									>
+										<option value="Cash">Cash</option>
+										<option value="Online / Bank">Online / Bank</option>
+									</select>
+								</div>
+								{paymentMode === "Online / Bank" && (
+									<div className="space-y-1.5">
+										<label className="text-xs font-semibold text-foreground">
+											Bank Account *
+										</label>
+										<select
+											value={bankAccountId}
+											onChange={(e) => setBankAccountId(e.target.value)}
+											className="w-full h-9 px-2 rounded-lg border text-xs bg-background focus:outline-none focus:ring-1 focus:ring-primary"
+										>
+											<option value="">Select bank account...</option>
+											{bankAccounts.map((b) => (
+												<option key={b.id} value={b.id}>
+													{b.bankName} — {b.accountNumber}
+												</option>
+											))}
+										</select>
+									</div>
+								)}
+							</>
+						)}
 					</div>
 
 					{/* Live Parsed Preview Table */}

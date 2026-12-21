@@ -39,13 +39,13 @@ export async function GET(
 
 		const conditions = [eq(bankTransactions.bankAccountId, bankAccountId)];
 		if (fromDate) {
-			const start = new Date(`${fromDate}T00:00:00.000Z`);
+			const start = new Date(`${fromDate}T00:00:00.000+05:00`);
 			if (!Number.isNaN(start.getTime())) {
 				conditions.push(gte(bankTransactions.transactionDate, start));
 			}
 		}
 		if (toDate) {
-			const end = new Date(`${toDate}T23:59:59.999Z`);
+			const end = new Date(`${toDate}T23:59:59.999+05:00`);
 			if (!Number.isNaN(end.getTime())) {
 				conditions.push(lte(bankTransactions.transactionDate, end));
 			}

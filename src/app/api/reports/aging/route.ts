@@ -10,7 +10,7 @@ export async function GET(req: NextRequest) {
     if (authCheck.errorResponse) return authCheck.errorResponse;
 
     const { searchParams } = new URL(req.url);
-    const page = Math.max(1, parseInt(searchParams.get('page') || '1', 10));
+    const page = Math.max(1, parseInt(searchParams.get('page') || '1', 10) || 1);
     const pageSize = 12; // STRICT REQUIREMENT: 12 ITEMS PER PAGE
     const offset = (page - 1) * pageSize;
 
@@ -118,7 +118,7 @@ export async function GET(req: NextRequest) {
         }
 
         // Reconcile slices against actual currentBalance so bucket sums always match totalBalance
-        let slicesTotal = round2(unpaidSlices.reduce((sum, s) => sum + s.amount, 0));
+        const slicesTotal = round2(unpaidSlices.reduce((sum, s) => sum + s.amount, 0));
         if (slicesTotal > balance) {
           let excess = round2(slicesTotal - balance);
           for (const s of unpaidSlices) {
@@ -148,7 +148,7 @@ export async function GET(req: NextRequest) {
             bucket8To15 = round2(bucket8To15 + slice.amount);
           } else if (daysOld <= 22) {
             bucket16To22 = round2(bucket16To22 + slice.amount);
-          } else if (daysOld < 28) {
+          } else if (daysOld <= 28) {
             bucket23To28 = round2(bucket23To28 + slice.amount);
           } else {
             bucketAbove28 = round2(bucketAbove28 + slice.amount);

@@ -42,6 +42,12 @@ export async function rebuildVendorLedgerBalances(
   txOrDb: DbLike,
   vendorId: string
 ): Promise<number> {
+  if ('execute' in txOrDb && typeof (txOrDb as { execute?: unknown }).execute === 'function') {
+    const { sql } = await import('drizzle-orm');
+    await (txOrDb as { execute: (q: unknown) => Promise<unknown> }).execute(
+      sql`SELECT id FROM vendors WHERE id = ${vendorId} FOR UPDATE`
+    );
+  }
   const [vendorRow] = await txOrDb
     .select({
       id: vendors.id,

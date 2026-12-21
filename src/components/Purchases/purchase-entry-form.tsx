@@ -31,6 +31,7 @@ import { toast } from "sonner";
 import type { VendorProfile } from "@/components/Vendors/types";
 import type { ProductItem } from "@/components/Products/types";
 import { BRANCHES, type BranchId } from "@/components/Counter/types";
+import { fetchBankAccounts, type BankAccountItem } from "@/lib/api/bank-accounts/bank-accounts-api";
 
 interface PurchaseEntryFormProps {
 	editPurchaseId?: string;
@@ -54,6 +55,9 @@ export function PurchaseEntryForm({ editPurchaseId }: PurchaseEntryFormProps = {
 	const [purchaseDate, setPurchaseDate] = useState<string>("");
 	const [branchId, setBranchId] = useState<BranchId>("main");
 	const [paidAmount, setPaidAmount] = useState<number>(0);
+	const [paymentMode, setPaymentMode] = useState<"Cash" | "Online / Bank">("Cash");
+	const [bankAccounts, setBankAccounts] = useState<BankAccountItem[]>([]);
+	const [bankAccountId, setBankAccountId] = useState<string>("");
 	const [discountMode, setDiscountMode] = useState<"percent" | "fixed">("percent");
 	const [discountInput, setDiscountInput] = useState<string>("0");
 	const [billAttachmentUrl, setBillAttachmentUrl] = useState<string | null>(null);
@@ -89,6 +93,14 @@ export function PurchaseEntryForm({ editPurchaseId }: PurchaseEntryFormProps = {
 					fetch("/api/vendors?limit=100"),
 					fetch("/api/products?all=true"),
 				]);
+				fetchBankAccounts(true)
+					.then((bRes) => {
+						if (bRes.success && Array.isArray(bRes.data)) {
+							setBankAccounts(bRes.data);
+							if (bRes.data.length > 0) setBankAccountId(bRes.data[0].id);
+						}
+					})
+					.catch(() => {});
 				const vData = await vRes.json();
 				const pData = await pRes.json();
 
@@ -509,6 +521,12 @@ export function PurchaseEntryForm({ editPurchaseId }: PurchaseEntryFormProps = {
 			toast.error(msg);
 			return;
 		}
+		if (!isEditMode && paidAmount > 0 && paymentMode === "Online / Bank" && !bankAccountId) {
+			const msg = "Please select a bank account for Online / Bank payment.";
+			setError(msg);
+			toast.error(msg);
+			return;
+		}
 
 		setIsSubmitting(true);
 		setError(null);
@@ -530,6 +548,8 @@ export function PurchaseEntryForm({ editPurchaseId }: PurchaseEntryFormProps = {
 					purchaseDate: purchaseDate || undefined,
 					branchId,
 					paidAmount: paidAmount || 0,
+					paymentMode: !isEditMode && paidAmount > 0 ? paymentMode : "Cash",
+					bankAccountId: !isEditMode && paidAmount > 0 && paymentMode === "Online / Bank" ? bankAccountId || null : null,
 					discountMode,
 					discountInput: rawDiscountVal,
 					discountAmount: discountValue,
@@ -668,7 +688,7 @@ export function PurchaseEntryForm({ editPurchaseId }: PurchaseEntryFormProps = {
 												`• Paid: Rs. ${savedBillSummary.paidAmount.toLocaleString()}\n` +
 												`• Balance Payable: Rs. ${savedBillSummary.balanceDue.toLocaleString()}\n\n` +
 												`Thank you — Sarfraz Autos`;
-											window.open(`https://wa.me/${waPhone}?text=${encodeURIComponent(msg)}`, "_blank");
+											window.open(`https://wa.me/${waPhone}?text=${encodeURIComponent(msg)}`, "_blank", "noopener,noreferrer");
 										}}
 										className="h-7 text-[11px] font-bold gap-1.5 border-emerald-500/40 bg-emerald-600 text-white hover:bg-emerald-700 cursor-pointer"
 									>
@@ -1173,6 +1193,42 @@ export function PurchaseEntryForm({ editPurchaseId }: PurchaseEntryFormProps = {
 											className="h-9 text-xs font-mono font-bold"
 										/>
 									</div>
+									{!isEditMode && paidAmount > 0 && (
+										<div className="grid grid-cols-1 gap-2 pt-1">
+											<div className="space-y-1">
+												<label className="text-[11px] font-semibold text-foreground">
+													Payment Mode
+												</label>
+												<select
+													value={paymentMode}
+													onChange={(e) => setPaymentMode(e.target.value as "Cash" | "Online / Bank")}
+													className="w-full h-9 px-2 rounded-lg border text-xs bg-background focus:outline-none"
+												>
+													<option value="Cash">Cash</option>
+													<option value="Online / Bank">Online / Bank</option>
+												</select>
+											</div>
+											{paymentMode === "Online / Bank" && (
+												<div className="space-y-1">
+													<label className="text-[11px] font-semibold text-foreground">
+														Bank Account *
+													</label>
+													<select
+														value={bankAccountId}
+														onChange={(e) => setBankAccountId(e.target.value)}
+														className="w-full h-9 px-2 rounded-lg border text-xs bg-background focus:outline-none"
+													>
+														<option value="">Select bank account...</option>
+														{bankAccounts.map((b) => (
+															<option key={b.id} value={b.id}>
+																{b.bankName} — {b.accountNumber}
+															</option>
+														))}
+													</select>
+												</div>
+											)}
+										</div>
+									)}
 								</div>
 
 								<div className="flex flex-col gap-2 pt-2">

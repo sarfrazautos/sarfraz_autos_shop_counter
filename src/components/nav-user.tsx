@@ -15,19 +15,33 @@ import {
 	DropdownMenuSeparator,
 	DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { UsersIcon, BellIcon, LifeBuoyIcon, LogOutIcon, Loader2 } from "lucide-react";
 import { toast } from "@/components/ui/toast";
 import { logoutAdminAction } from "@/app/actions/auth-actions";
 
-const user = {
-	name: "Shahmeer (Owner)",
-	email: "admin@sarfrazautos-counter.com",
-	avatar: "/logo.png",
-};
-
 export function NavUser() {
 	const [isLoggingOut, setIsLoggingOut] = useState(false);
+	const [user, setUser] = useState<{ name: string; email: string; avatar: string }>({
+		name: "Account",
+		email: "",
+		avatar: "/logo.png",
+	});
+
+	useEffect(() => {
+		fetch("/api/auth/me")
+			.then((r) => (r.ok ? r.json() : null))
+			.then((json) => {
+				if (json?.success && json?.user) {
+					setUser({
+						name: json.user.name || json.user.role || "Account",
+						email: json.user.email || "",
+						avatar: "/logo.png",
+					});
+				}
+			})
+			.catch(() => {});
+	}, []);
 
 	const handleLogout = async () => {
 		setIsLoggingOut(true);
@@ -38,8 +52,14 @@ export function NavUser() {
 		});
 		try {
 			await logoutAdminAction();
+			if (typeof window !== "undefined") {
+				window.localStorage.removeItem("sarfraz_pos_terminal_storage");
+			}
 			window.location.href = "/auth";
 		} catch {
+			if (typeof window !== "undefined") {
+				window.localStorage.removeItem("sarfraz_pos_terminal_storage");
+			}
 			window.location.href = "/auth";
 		}
 	};

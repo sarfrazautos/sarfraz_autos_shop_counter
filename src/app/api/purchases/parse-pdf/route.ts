@@ -51,14 +51,29 @@ export async function POST(req: NextRequest) {
 		}
 
 		const pdf = await getDocumentProxy(bytes);
-		if (pdf.numPages > MAX_PDF_PAGES) {
+		let text = '';
+		try {
+			if (pdf.numPages > MAX_PDF_PAGES) {
+				return NextResponse.json(
+					{ error: `PDF exceeds the maximum limit of ${MAX_PDF_PAGES} pages.` },
+					{ status: 413 }
+				);
+			}
+			const extracted = await extractText(pdf, { mergePages: true });
+			text = extracted.text || '';
+		} finally {
+			const destroyable = pdf as { destroy?: () => Promise<void> };
+			if (typeof destroyable.destroy === 'function') {
+				await destroyable.destroy();
+			}
+		}
+
+		if (text.length > 2_000_000) {
 			return NextResponse.json(
-				{ error: `PDF exceeds the maximum limit of ${MAX_PDF_PAGES} pages.` },
+				{ error: 'PDF text content exceeds the maximum allowed size.' },
 				{ status: 413 }
 			);
 		}
-
-		const { text } = await extractText(pdf, { mergePages: true });
 
 		if (!text || !text.trim()) {
 			return NextResponse.json(

@@ -6,6 +6,27 @@ export function getTodayPktDateString(): string {
 }
 
 /**
+ * Formats a Date as YYYY-MM-DD in Asia/Karachi (+05:00).
+ */
+export function formatPktDateString(date: Date): string {
+  return new Date(date.getTime() + 5 * 60 * 60 * 1000).toISOString().split('T')[0];
+}
+
+/**
+ * Returns start-of-day UTC instant for a YYYY-MM-DD date in Asia/Karachi (+05:00).
+ */
+export function pktStartOfDay(dateStr: string): Date {
+  return new Date(`${dateStr}T00:00:00.000+05:00`);
+}
+
+/**
+ * Returns end-of-day UTC instant for a YYYY-MM-DD date in Asia/Karachi (+05:00).
+ */
+export function pktEndOfDay(dateStr: string): Date {
+  return new Date(`${dateStr}T23:59:59.999+05:00`);
+}
+
+/**
  * Validates that a YYYY-MM-DD string represents a real calendar date (no Feb 31 rollover)
  * within [2000-01-01, todayPkt + 1 day].
  */

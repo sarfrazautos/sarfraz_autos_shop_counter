@@ -146,16 +146,23 @@ export async function getAdminSession(req?: NextRequest): Promise<AdminSessionUs
 	if (customUser) return customUser;
 
 	// 2. Fallback: verify Better Auth session cookie if present
-	const betterAuthCookie = req
-		? req.cookies.get("better-auth.session_token")?.value
-		: (await cookies()).get("better-auth.session_token")?.value;
+	const cookieStore = req ? req.cookies : await cookies();
+	const betterAuthCookie =
+		cookieStore.get("__Secure-better-auth.session_token")?.value ||
+		cookieStore.get("better-auth.session_token")?.value;
 
 	if (betterAuthCookie) {
 		try {
 			const { auth } = await import("@/lib/auth");
 			const reqHeaders = req ? req.headers : await headers();
 			const session = await auth.api.getSession({ headers: reqHeaders });
-			if (session?.user) {
+			const allowedAdminEmail = (process.env.ADMIN_EMAIL || "admin@sarfrazautos-counter.com")
+				.trim()
+				.toLowerCase();
+			if (
+				session?.user?.email &&
+				session.user.email.trim().toLowerCase() === allowedAdminEmail
+			) {
 				return {
 					email: session.user.email,
 					name: session.user.name || "Administrator",
@@ -173,7 +180,20 @@ export async function getAdminSession(req?: NextRequest): Promise<AdminSessionUs
 	return null;
 }
 
-export async function requireAdmin(
+const staffCheckCache = new Map<
+	string,
+	{ active: boolean; branchId: string; allowedPages: string[]; expiresAt: number }
+>();
+
+export async function invalidateStaffSessionCache(email?: string): Promise<void> {
+	if (email) {
+		staffCheckCache.delete(email.trim().toLowerCase());
+	} else {
+		staffCheckCache.clear();
+	}
+}
+
+export async function requireSession(
 	req?: NextRequest
 ): Promise<{ user: AdminSessionUser; errorResponse?: never } | { user?: never; errorResponse: NextResponse }> {
 	const user = await getAdminSession(req);
@@ -188,13 +208,68 @@ export async function requireAdmin(
 			),
 		};
 	}
+	// Live revocation & permission refresh for staff accounts (no DB schema migration required)
+	if (user.userType === "staff") {
+		const cacheKey = user.email.trim().toLowerCase();
+		const now = Date.now();
+		let cached = staffCheckCache.get(cacheKey);
+		if (!cached || now >= cached.expiresAt) {
+			if (staffCheckCache.size > 500) {
+				for (const [k, v] of staffCheckCache.entries()) {
+					if (now >= v.expiresAt) staffCheckCache.delete(k);
+				}
+			}
+			try {
+				const { db } = await import("@/db");
+				const { staffAccounts } = await import("@/schema");
+				const { eq } = await import("drizzle-orm");
+				const [row] = await db
+					.select({
+						isActive: staffAccounts.isActive,
+						branchId: staffAccounts.branchId,
+						allowedPages: staffAccounts.allowedPages,
+					})
+					.from(staffAccounts)
+					.where(eq(staffAccounts.email, cacheKey))
+					.limit(1);
+				cached = row
+					? {
+							active: Boolean(row.isActive),
+							branchId: row.branchId,
+							allowedPages: Array.isArray(row.allowedPages) ? row.allowedPages : [],
+							expiresAt: now + 15_000,
+						}
+					: { active: false, branchId: "main", allowedPages: [], expiresAt: now + 15_000 };
+				staffCheckCache.set(cacheKey, cached);
+			} catch {
+				// Leave token payload as fallback only if transient DB lookup fails
+			}
+		}
+		if (cached && !cached.active) {
+			return {
+				errorResponse: NextResponse.json(
+					{ success: false, error: "Unauthorized: Staff account has been disabled or removed." },
+					{ status: 401 }
+				),
+			};
+		}
+		if (cached) {
+			return {
+				user: {
+					...user,
+					branchId: cached.branchId,
+					allowedPages: cached.allowedPages,
+				},
+			};
+		}
+	}
 	return { user };
 }
 
-export async function requireMasterAdmin(
+export async function requireAdmin(
 	req?: NextRequest
 ): Promise<{ user: AdminSessionUser; errorResponse?: never } | { user?: never; errorResponse: NextResponse }> {
-	const auth = await requireAdmin(req);
+	const auth = await requireSession(req);
 	if (auth.errorResponse) return auth;
 	if (auth.user.userType !== "admin") {
 		return {
@@ -210,11 +285,17 @@ export async function requireMasterAdmin(
 	return { user: auth.user };
 }
 
+export async function requireMasterAdmin(
+	req?: NextRequest
+): Promise<{ user: AdminSessionUser; errorResponse?: never } | { user?: never; errorResponse: NextResponse }> {
+	return requireAdmin(req);
+}
+
 export async function requirePermission(
 	req: NextRequest | undefined,
 	requiredPages: string | string[]
 ): Promise<{ user: AdminSessionUser; errorResponse?: never } | { user?: never; errorResponse: NextResponse }> {
-	const auth = await requireAdmin(req);
+	const auth = await requireSession(req);
 	if (auth.errorResponse) return auth;
 	if (auth.user.userType === "admin") {
 		return { user: auth.user };
@@ -257,11 +338,15 @@ export async function generateRiderDeviceToken(riderId: string): Promise<string>
 
 export async function verifyRiderDeviceToken(riderId: string, token?: string | null): Promise<boolean> {
 	if (!token) return false;
-	const expected = await generateRiderDeviceToken(riderId);
-	if (token.length !== expected.length) return false;
-	let diff = 0;
-	for (let i = 0; i < token.length; i++) {
-		diff |= token.charCodeAt(i) ^ expected.charCodeAt(i);
+	try {
+		const expected = await generateRiderDeviceToken(riderId);
+		if (token.length !== expected.length) return false;
+		let diff = 0;
+		for (let i = 0; i < token.length; i++) {
+			diff |= token.charCodeAt(i) ^ expected.charCodeAt(i);
+		}
+		return diff === 0;
+	} catch {
+		return false;
 	}
-	return diff === 0;
 }

@@ -223,21 +223,36 @@ export function NotificationsView() {
 	};
 
 	// Clear all read
-	const handleClearRead = () => {
+	const handleClearRead = async () => {
+		const res = await fetch("/api/notifications?clearRead=true", { method: "DELETE" });
+		if (!res.ok) return;
+		queryClient.invalidateQueries({ queryKey: queryKeys.notifications.all });
 		setNotifications((prev) => prev.filter((n) => !n.read));
 	};
 
 	// Toggle individual read
 	const handleToggleRead = async (id: string) => {
-		await markNotificationRead(id);
+		const target = notifications.find((n) => n.id === id);
+		const nextRead = target ? !target.read : true;
+		const res = await fetch("/api/notifications", {
+			method: "PATCH",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify({ id, isRead: nextRead }),
+		});
+		if (!res.ok) return;
 		queryClient.invalidateQueries({ queryKey: queryKeys.notifications.all });
 		setNotifications((prev) =>
-			prev.map((n) => (n.id === id ? { ...n, read: !n.read } : n))
+			prev.map((n) => (n.id === id ? { ...n, read: nextRead } : n))
 		);
 	};
 
 	// Delete individual notification
-	const handleDelete = (id: string) => {
+	const handleDelete = async (id: string) => {
+		const res = await fetch(`/api/notifications?id=${encodeURIComponent(id)}`, {
+			method: "DELETE",
+		});
+		if (!res.ok) return;
+		queryClient.invalidateQueries({ queryKey: queryKeys.notifications.all });
 		setNotifications((prev) => prev.filter((n) => n.id !== id));
 	};
 
@@ -693,7 +708,8 @@ export function NotificationsView() {
 							{/* Right: Actions */}
 							<div className="flex items-center gap-2 self-end sm:self-center shrink-0 pt-2 sm:pt-0">
 								{/* Destination Link Button */}
-								{item.actionUrl && (
+								{item.actionUrl &&
+									(/^\/(?!\/|\\)/.test(item.actionUrl) || item.actionUrl.startsWith("https://")) && (
 									<Button
 										size="sm"
 										variant={item.read ? "outline" : "default"}

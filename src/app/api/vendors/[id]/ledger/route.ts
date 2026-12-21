@@ -7,6 +7,7 @@ import { eq, asc, sql } from 'drizzle-orm';
 import { parseBackDateInput } from '@/lib/date-utils';
 import { vendorLedgerPostSchema } from '@/lib/purchases/purchase-validation';
 import { recordBankTransaction } from '@/lib/bank-ledger';
+import { modeFromVendorPaymentMode } from '@/lib/cash-receiving/receipt-meta';
 import {
   rebuildVendorLedgerBalances,
   sortVendorTransactionsChronologically,
@@ -97,7 +98,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
     });
   } catch (error: any) {
     console.error('Error fetching vendor ledger:', error);
-    return NextResponse.json({ error: error.message || 'Failed to fetch vendor ledger' }, { status: 500 });
+    return NextResponse.json({ error: 'Failed to fetch vendor ledger' }, { status: 500 });
   }
 }
 
@@ -150,15 +151,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     const cleanAmount = Number(amount.toFixed(2));
     const currentBal = parseFloat(vendor.currentBalance || '0');
     const isReduction = transactionType === 'PAYMENT' || transactionType === 'CREDIT_NOTE';
-
-    if (isReduction && cleanAmount > currentBal) {
-      return NextResponse.json(
-        {
-          error: `Amount (Rs. ${cleanAmount.toLocaleString()}) exceeds current vendor payable balance (Rs. ${currentBal.toLocaleString()}).`,
-        },
-        { status: 400 }
-      );
-    }
+    const isBankPayment = modeFromVendorPaymentMode(paymentMode) === 'Online / Bank';
 
     const delta = isReduction ? -cleanAmount : cleanAmount;
     const txId = `VTX-${crypto.randomUUID().slice(0, 12)}`;
@@ -175,8 +168,20 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     const finalDescription = `${description?.trim() || defaultDesc}${chequeTag} [by ${authCheck.user.email}]`;
     const finalRefNumber = referenceNumber?.trim() || chequeNumber?.trim() || null;
 
+    let overBalanceError: string | null = null;
     const txResult = await getTxDb().transaction(async (tx) => {
       await tx.execute(sql`SELECT id FROM vendors WHERE id = ${id} FOR UPDATE`);
+      const [lockedVendor] = await tx
+        .select({ currentBalance: vendors.currentBalance })
+        .from(vendors)
+        .where(eq(vendors.id, id))
+        .limit(1);
+      const lockedBal = parseFloat(lockedVendor?.currentBalance || '0');
+
+      if (isReduction && cleanAmount > lockedBal + 0.001) {
+        overBalanceError = `Amount (Rs. ${cleanAmount.toLocaleString()}) exceeds current vendor payable balance (Rs. ${lockedBal.toLocaleString()}).`;
+        throw new Error('VENDOR_OVER_PAY');
+      }
 
       const updatedVendorRows = await tx
         .update(vendors)
@@ -206,7 +211,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
 
       const syncedBalance = await rebuildVendorLedgerBalances(tx, id);
 
-      if (transactionType === 'PAYMENT' && bankAccountId && cleanAmount > 0) {
+      if (transactionType === 'PAYMENT' && isBankPayment && bankAccountId && cleanAmount > 0) {
         await recordBankTransaction(tx, {
           bankAccountId,
           sourceType: 'Vendor Payout',
@@ -230,7 +235,19 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
         .limit(1);
 
       return { updatedBal: syncedBalance, insertedTx: refreshedTx || insertedRows[0] };
+    }).catch((err) => {
+      if (err instanceof Error && err.message === 'VENDOR_OVER_PAY' && overBalanceError) {
+        return null;
+      }
+      throw err;
     });
+
+    if (!txResult && overBalanceError) {
+      return NextResponse.json({ error: overBalanceError }, { status: 400 });
+    }
+    if (!txResult) {
+      return NextResponse.json({ error: 'Failed to record vendor transaction' }, { status: 500 });
+    }
 
     const { updatedBal, insertedTx } = txResult;
 
@@ -254,6 +271,6 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     return NextResponse.json(responsePayload);
   } catch (error: any) {
     console.error('Error creating vendor ledger transaction:', error);
-    return NextResponse.json({ error: error.message || 'Failed to record transaction' }, { status: 500 });
+    return NextResponse.json({ error: 'Failed to record transaction' }, { status: 500 });
   }
 }

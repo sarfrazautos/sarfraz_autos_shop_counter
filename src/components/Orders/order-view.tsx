@@ -140,6 +140,8 @@ export function OrderView() {
 			updateOrderStatus(id, status),
 		onSuccess: () => {
 			queryClient.invalidateQueries({ queryKey: queryKeys.orders.all });
+			queryClient.invalidateQueries({ queryKey: queryKeys.reports.all });
+			queryClient.invalidateQueries({ queryKey: queryKeys.dashboard.analytics(30) });
 		},
 	});
 
@@ -150,6 +152,12 @@ export function OrderView() {
 			queryClient.invalidateQueries({ queryKey: queryKeys.customers.all });
 			queryClient.invalidateQueries({ queryKey: queryKeys.ledger.all });
 			queryClient.invalidateQueries({ queryKey: queryKeys.products.all });
+			queryClient.invalidateQueries({ queryKey: queryKeys.notifications.all });
+			queryClient.invalidateQueries({ queryKey: queryKeys.reports.all });
+			queryClient.invalidateQueries({ queryKey: queryKeys.bankAccounts.all });
+			queryClient.invalidateQueries({ queryKey: queryKeys.couriers.all });
+			queryClient.invalidateQueries({ queryKey: queryKeys.cashRegister.all });
+			queryClient.invalidateQueries({ queryKey: queryKeys.dashboard.analytics(30) });
 		},
 	});
 
@@ -437,7 +445,7 @@ export function OrderView() {
 						</div>
 						<AlertDialogTitle>Are you sure you want to delete this order?</AlertDialogTitle>
 						<AlertDialogDescription>
-							This will cancel invoice <span className="font-semibold text-foreground">#{deleteTargetOrder?.invoiceNumber}</span> for <span className="font-semibold text-foreground">{deleteTargetOrder?.customerName}</span> (Rs. {deleteTargetOrder?.totalAmount?.toLocaleString()}) and restore inventory stock to the branch.
+							This will cancel invoice <span className="font-semibold text-foreground">#{deleteTargetOrder?.invoiceNumber}</span> for <span className="font-semibold text-foreground">{deleteTargetOrder?.customerName}</span> (Rs. {(deleteTargetOrder?.netBill ?? deleteTargetOrder?.totalAmount)?.toLocaleString()}) and restore inventory stock to the branch.
 						</AlertDialogDescription>
 					</AlertDialogHeader>
 					<AlertDialogFooter>

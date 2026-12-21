@@ -46,8 +46,8 @@ export default function MapDemo({ className = "h-96 rounded-lg border" }: MapDem
     const { data: ridersData } = useQuery({
         queryKey: queryKeys.riders.all,
         queryFn: () => fetchRiders(),
-        refetchInterval: 1000 * 5, // poll location every 5s
-        staleTime: 1000 * 3,
+        refetchInterval: 1000 * 20, // poll location every 20s to balance freshness and DB usage
+        staleTime: 1000 * 10,
     });
 
     const riders: RiderItem[] = ridersData?.data || [];
@@ -93,6 +93,8 @@ export default function MapDemo({ className = "h-96 rounded-lg border" }: MapDem
                         className={`p-1.5 rounded-full shadow-lg border-2 border-white ${
                             r.status === "en_route_delivery"
                                 ? "bg-amber-500 text-white animate-bounce"
+                                : r.status === "offline"
+                                ? "bg-slate-400 text-white"
                                 : "bg-emerald-600 text-white"
                         }`}
                     >
@@ -109,11 +111,17 @@ export default function MapDemo({ className = "h-96 rounded-lg border" }: MapDem
                                     className={`text-[9px] px-1.5 py-0 ${
                                         r.status === "en_route_delivery"
                                             ? "bg-amber-500/15 text-amber-700"
+                                            : r.status === "offline"
+                                            ? "bg-slate-500/15 text-slate-600"
                                             : "bg-emerald-500/15 text-emerald-700"
                                     }`}
                                     variant="outline"
                                 >
-                                    {r.status === "en_route_delivery" ? "En Route" : "Idle / Available"}
+                                    {r.status === "en_route_delivery"
+                                        ? "En Route"
+                                        : r.status === "offline"
+                                        ? "Offline"
+                                        : "Idle / Available"}
                                 </Badge>
                             </div>
                             <p className="text-muted-foreground flex items-center gap-1">

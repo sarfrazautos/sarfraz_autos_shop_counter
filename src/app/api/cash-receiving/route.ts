@@ -61,7 +61,7 @@ export async function GET(req: NextRequest) {
     }
 
     if (startDate) {
-      const fromDt = new Date(`${startDate}T00:00:00`);
+      const fromDt = new Date(`${startDate}T00:00:00.000+05:00`);
       if (!Number.isNaN(fromDt.getTime())) {
         custConditions.push(gte(customerLedgerTransactions.transactionDate, fromDt));
         vendConditions.push(gte(vendorLedgerTransactions.transactionDate, fromDt));
@@ -69,7 +69,7 @@ export async function GET(req: NextRequest) {
     }
 
     if (endDate) {
-      const toDt = new Date(`${endDate}T23:59:59.999`);
+      const toDt = new Date(`${endDate}T23:59:59.999+05:00`);
       if (!Number.isNaN(toDt.getTime())) {
         custConditions.push(lte(customerLedgerTransactions.transactionDate, toDt));
         vendConditions.push(lte(vendorLedgerTransactions.transactionDate, toDt));
@@ -213,7 +213,7 @@ export async function GET(req: NextRequest) {
     return NextResponse.json(
       {
         success: false,
-        error: error instanceof Error ? error.message : 'Failed to fetch cash receipts',
+        error: 'Failed to fetch cash receipts',
       },
       { status: 500 }
     );

@@ -2,6 +2,11 @@ const rateBuckets = new Map<string, { count: number; resetAt: number }>();
 
 export function checkRateLimit(key: string, maxRequests: number, windowMs: number): boolean {
 	const now = Date.now();
+	if (rateBuckets.size > 1000) {
+		for (const [k, v] of rateBuckets.entries()) {
+			if (now >= v.resetAt) rateBuckets.delete(k);
+		}
+	}
 	const bucket = rateBuckets.get(key);
 	if (!bucket || now >= bucket.resetAt) {
 		rateBuckets.set(key, { count: 1, resetAt: now + windowMs });
@@ -63,8 +68,15 @@ export function isImageMagic(bytes: Uint8Array, mime: string): boolean {
 
 export function isSpreadsheetMagic(bytes: Uint8Array, ext: string): boolean {
 	if (ext === ".csv") {
-		// Ensure it is not a binary executable/archive disguised as CSV
+		// Reject binary executables, archives, PDFs, or NUL-byte payloads disguised as CSV
 		if (bytes.length >= 2 && bytes[0] === 0x4d && bytes[1] === 0x5a) return false; // MZ
+		if (bytes.length >= 4 && bytes[0] === 0x7f && bytes[1] === 0x45 && bytes[2] === 0x4c && bytes[3] === 0x46) return false; // ELF
+		if (bytes.length >= 4 && bytes[0] === 0x50 && bytes[1] === 0x4b && bytes[2] === 0x03 && bytes[3] === 0x04) return false; // ZIP
+		if (isPdfMagic(bytes)) return false;
+		const sampleLen = Math.min(bytes.length, 4096);
+		for (let i = 0; i < sampleLen; i++) {
+			if (bytes[i] === 0x00) return false;
+		}
 		return true;
 	}
 	if (ext === ".xlsx") {

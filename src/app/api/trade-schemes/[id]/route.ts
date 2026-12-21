@@ -100,6 +100,7 @@ export async function PUT(
     }
 
     const {
+      productId,
       title,
       type,
       buyQuantity,
@@ -113,17 +114,116 @@ export async function PUT(
     } = body;
 
     const updatePayload: Record<string, any> = {};
-    if (title !== undefined) updatePayload.title = title;
-    if (type !== undefined) updatePayload.schemeType = type;
-    if (buyQuantity !== undefined) updatePayload.buyQuantity = parseInt(buyQuantity, 10);
-    if (freeQuantity !== undefined) updatePayload.freeQuantity = parseInt(freeQuantity, 10);
-    if (netSchemeRate !== undefined)
-      updatePayload.netSchemeRate = netSchemeRate ? String(netSchemeRate) : null;
+
+    if (productId !== undefined && typeof productId === 'string' && productId.trim()) {
+      const targetProduct = await db.query.products.findFirst({
+        where: eq(products.id, productId.trim()),
+        columns: { id: true },
+      });
+      if (!targetProduct) {
+        return NextResponse.json(
+          { success: false, error: 'Selected product not found' },
+          { status: 400 }
+        );
+      }
+      updatePayload.productId = productId.trim();
+    }
+
+    if (title !== undefined) {
+      if (typeof title !== 'string' || !title.trim()) {
+        return NextResponse.json(
+          { success: false, error: 'Scheme title is required' },
+          { status: 400 }
+        );
+      }
+      updatePayload.title = title.trim();
+    }
+
+    if (type !== undefined) {
+      if (type !== 'buy_x_get_y' && type !== 'net_rate') {
+        return NextResponse.json(
+          { success: false, error: 'Invalid scheme type' },
+          { status: 400 }
+        );
+      }
+      updatePayload.schemeType = type;
+      if (type === 'buy_x_get_y') {
+        updatePayload.netSchemeRate = null;
+      }
+    }
+
+    if (buyQuantity !== undefined) {
+      const parsedBuy = parseInt(String(buyQuantity), 10);
+      if (Number.isNaN(parsedBuy) || parsedBuy < 1) {
+        return NextResponse.json(
+          { success: false, error: 'Buy quantity must be at least 1' },
+          { status: 400 }
+        );
+      }
+      updatePayload.buyQuantity = parsedBuy;
+    }
+
+    if (freeQuantity !== undefined) {
+      const parsedFree = parseInt(String(freeQuantity), 10);
+      if (Number.isNaN(parsedFree) || parsedFree < 0) {
+        return NextResponse.json(
+          { success: false, error: 'Free quantity cannot be negative' },
+          { status: 400 }
+        );
+      }
+      updatePayload.freeQuantity = parsedFree;
+    }
+
+    if (netSchemeRate !== undefined) {
+      if (netSchemeRate === null || netSchemeRate === '') {
+        updatePayload.netSchemeRate = null;
+      } else {
+        const parsedRate = Number(netSchemeRate);
+        if (!Number.isFinite(parsedRate) || parsedRate <= 0) {
+          return NextResponse.json(
+            { success: false, error: 'Net scheme rate must be greater than 0' },
+            { status: 400 }
+          );
+        }
+        updatePayload.netSchemeRate = parsedRate.toFixed(2);
+      }
+    }
+
     if (applicableTier !== undefined) updatePayload.applicableTier = applicableTier;
-    if (validFrom !== undefined) updatePayload.validFrom = new Date(validFrom);
-    if (validTo !== undefined) updatePayload.validTo = new Date(validTo);
-    if (status !== undefined) updatePayload.status = status;
-    if (remarks !== undefined) updatePayload.remarks = remarks;
+
+    if (validFrom !== undefined) {
+      const parsedFrom = new Date(validFrom);
+      if (Number.isNaN(parsedFrom.getTime())) {
+        return NextResponse.json(
+          { success: false, error: 'Invalid start date' },
+          { status: 400 }
+        );
+      }
+      updatePayload.validFrom = parsedFrom;
+    }
+
+    if (validTo !== undefined) {
+      const parsedTo = new Date(validTo);
+      if (Number.isNaN(parsedTo.getTime())) {
+        return NextResponse.json(
+          { success: false, error: 'Invalid end date' },
+          { status: 400 }
+        );
+      }
+      updatePayload.validTo = parsedTo;
+    }
+
+    if (status !== undefined) {
+      if (status !== 'Active' && status !== 'Paused' && status !== 'Expired') {
+        return NextResponse.json(
+          { success: false, error: 'Invalid status' },
+          { status: 400 }
+        );
+      }
+      updatePayload.status = status;
+    }
+
+    if (remarks !== undefined) updatePayload.remarks = String(remarks);
 
     await db.update(tradeSchemes).set(updatePayload).where(eq(tradeSchemes.id, id));
 

@@ -10,36 +10,39 @@ export async function GET(req: NextRequest) {
     if (authCheck.errorResponse) return authCheck.errorResponse;
 
     const { searchParams } = new URL(req.url);
-    const daysParam = parseInt(searchParams.get('days') || '30', 10);
+    const daysParam = parseInt(searchParams.get('days') || '30', 10) || 30;
     const days = [7, 30, 60].includes(daysParam) ? daysParam : 30;
 
-    const startDate = new Date();
-    startDate.setDate(startDate.getDate() - days);
-    startDate.setHours(0, 0, 0, 0);
+    const todayPktMs = Date.now() + 5 * 60 * 60 * 1000;
+    const todayPktDate = new Date(todayPktMs).toISOString().split('T')[0];
+    const startPktDate = new Date(todayPktMs - (days - 1) * 24 * 60 * 60 * 1000)
+      .toISOString()
+      .split('T')[0];
+    const startDate = new Date(`${startPktDate}T00:00:00.000+05:00`);
 
-    // 1. Daily Sales Revenue (excluding Cancelled orders)
+    // 1. Daily Sales Revenue (excluding Cancelled orders, PKT timezone)
     const dailyRows = await db
       .select({
-        dayStr: sql<string>`TO_CHAR(${orders.createdAt}, 'YYYY-MM-DD')`,
+        dayStr: sql<string>`TO_CHAR(${orders.createdAt} AT TIME ZONE 'Asia/Karachi', 'YYYY-MM-DD')`,
         totalSales: sql<number>`COALESCE(SUM(${orders.totalAmount}::numeric), 0)`,
       })
       .from(orders)
       .where(and(gte(orders.createdAt, startDate), ne(orders.orderStatus, 'Cancelled')))
-      .groupBy(sql`TO_CHAR(${orders.createdAt}, 'YYYY-MM-DD')`);
+      .groupBy(sql`TO_CHAR(${orders.createdAt} AT TIME ZONE 'Asia/Karachi', 'YYYY-MM-DD')`);
 
     const salesMap = new Map<string, number>();
     dailyRows.forEach((r) => {
       salesMap.set(r.dayStr, Number(r.totalSales));
     });
 
-    // Generate continuous date array for the period
+    // Generate continuous date array for the exact `days` PKT period
     const dailyRevenue = [];
     for (let i = days - 1; i >= 0; i--) {
-      const d = new Date();
-      d.setDate(d.getDate() - i);
-      const dateKey = d.toISOString().split('T')[0];
+      const dateKey =
+        i === 0
+          ? todayPktDate
+          : new Date(todayPktMs - i * 24 * 60 * 60 * 1000).toISOString().split('T')[0];
       const rawSales = salesMap.get(dateKey) || 0;
-      // Convert to thousands (k PKR) for chart display
       dailyRevenue.push({
         date: dateKey,
         salesRevenue: Math.round((rawSales / 1000) * 10) / 10,

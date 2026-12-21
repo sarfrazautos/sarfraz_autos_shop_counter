@@ -48,7 +48,7 @@ export function LatestChange() {
 					Low stock & order alerts
 				</p>
 				<span className="text-[10px] text-muted-foreground">
-					3 new alerts requiring action.
+					Check live notifications & reorder queue.
 				</span>
 				<span className="text-[10px] text-primary font-medium hover:underline flex items-center gap-1 pt-1">
 					<Bell className="size-2.5" />

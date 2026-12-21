@@ -14,14 +14,18 @@ export function QueryProvider({ children }: QueryProviderProps) {
       new QueryClient({
         defaultOptions: {
           queries: {
-            // Keep cached data fresh for 5 minutes (prevents reloading when returning to a page)
-            staleTime: 5 * 60 * 1000,
+            // Keep cached data fresh briefly so multi-branch updates stay timely
+            staleTime: 30 * 1000,
             // Keep inactive data in memory for 30 minutes
             gcTime: 30 * 60 * 1000,
-            // Prevent auto refetching when switching application windows/tabs
-            refetchOnWindowFocus: false,
-            // Retry failed requests once before showing error state
-            retry: 1,
+            // Refresh transactional views when returning to the tab
+            refetchOnWindowFocus: true,
+            // Retry transient failures once, never retry deterministic 4xx errors
+            retry: (failureCount, error) => {
+              const msg = error instanceof Error ? error.message : "";
+              if (/\b(400|401|403|404|409)\b/.test(msg)) return false;
+              return failureCount < 1;
+            },
           },
         },
       })

@@ -10,7 +10,7 @@ export async function GET(req: NextRequest) {
     if (authCheck.errorResponse) return authCheck.errorResponse;
 
     const { searchParams } = new URL(req.url);
-    const page = Math.max(1, parseInt(searchParams.get('page') || '1', 10));
+    const page = Math.max(1, parseInt(searchParams.get('page') || '1', 10) || 1);
     const pageSize = 12; // STRICT REQUIREMENT: 12 ITEMS PER PAGE
     const offset = (page - 1) * pageSize;
 

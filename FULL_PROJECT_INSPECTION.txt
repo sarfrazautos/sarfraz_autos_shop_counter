@@ -1,0 +1,1152 @@
+================================================================================
+SARFRAZ AUTOS — SHOP COUNTER POS & INVENTORY
+FULL PROJECT TECHNICAL INSPECTION & ENGINEERING AUDIT REPORT
+================================================================================
+Inspector Role : Senior / Staff Software Engineer (10+ yrs production systems)
+Audit Mode     : Strictly READ-ONLY (zero code modified, zero DB mutations)
+Repository     : a:\shop_counter (branch main @ 3a1455a)
+Inspection Date: 2026-12-20
+Deliverable    : FULL_PROJECT_INSPECTION.txt
+
+NOTE ON PRODUCTION DATABASE:
+  .env points to the live production Neon PostgreSQL database. .env was NOT
+  read during this inspection, and no database queries or mutations were run.
+
+================================================================================
+EXECUTIVE SCORECARD & VERIFIED CODEBASE METRICS
+================================================================================
+Verified Inventory:
+  - Total TS/TSX files under src/   : 285
+  - API route files (src/app/api/)  : 55
+  - PostgreSQL tables               : 38 (34 in src/schema.ts + 4 in src/auth-schema.ts)
+  - API routes calling requireAdmin : 43 (accepts ANY authenticated user incl. staff!)
+  - API routes calling requireMasterAdmin : 8
+  - TypeScript check (tsc --noEmit) : PASS (0 errors)
+  - ESLint (npm run lint)           : FAIL — 457 problems (226 errors, 231 warnings)
+      * 193  @typescript-eslint/no-unused-vars
+      * 145  @typescript-eslint/no-explicit-any
+      *  53  react-hooks/set-state-in-effect (cascading renders)
+      *  28  react-hooks/exhaustive-deps
+      *  19  react/no-unescaped-entities
+      *   8  @next/next/no-img-element
+      *   4  @typescript-eslint/no-require-imports (scratch/*.js)
+      *   2  @next/next/no-location-assign-relative-destination (nav-user.tsx)
+      *   2  prefer-const (price-updater/route.ts, aging/route.ts)
+      *   1  @typescript-eslint/no-empty-object-type (ui/textarea.tsx)
+      *   1  react-hooks/purity (Counter/counter-view.tsx:1108)
+      *   1  react-hooks/immutability (Authentication/signup-form.tsx:84)
+
+Automated Pattern Scan (excluding src/components/ui/ and map-runtime.ts):
+  - `any` type/cast annotations     : 130 hits across 53 files
+  - `@ts-ignore` / `@ts-nocheck`    :   0 hits (Good!)
+  - `dangerouslySetInnerHTML`       :   0 hits (Good!)
+  - `document.write()`              :   4 hits (3 escaped; 1 XSS in invoice-sheet.tsx)
+  - `eval()` / `new Function()`     :   0 hits (Good!)
+  - `sql.raw()`                     :   0 hits (Good!)
+  - `console.log()`                 :  19 hits across 2 files
+  - `console.error()` / `.warn()`   : 151 hits across 80 files
+  - Empty `catch {}` blocks         :   0 hits
+  - `useState(...new Date()...)`    :   0 hits (Next.js 16 cacheComponents safe!)
+  - `window.open(..., "_blank")`    :  20 hits across 15 files (missing noopener,noreferrer)
+  - `db.transaction()` calls        :  23 call sites across 15 API route files
+  - Raw `fetch()` calls             : 150 hits across 47 files (bypasses API client layer)
+  - `invalidateQueries()` calls     :  66 hits across 17 files (major cross-page gaps)
+  - Git-tracked scratch scripts     : scratch/check.js, scratch/clean_schemes.js (.env NOT tracked)
+
+Grouped Entry Counts in This Report:
+  - CRITICAL : 21 entries (immediate financial loss, data corruption, or security risk)
+  - HIGH     : 68 entries
+  - MEDIUM   : 40 entries (some entries group multiple related endpoints/files)
+  - LOW/INFO :  4 grouped entries (covering 30+ individual low/info items)
+
+================================================================================
+TOP 10 HIGHEST-RISK ISSUES (FIX FIRST)
+================================================================================
+1. [CRITICAL] Destructive DB script tracked in git: scratch/clean_schemes.js
+   unconditionally wipes ALL trade_schemes.net_scheme_rate on DATABASE_URL.
+2. [CRITICAL] Staff RBAC & Fraud Risks: proxy.ts ignores allowedPages on APIs;
+   staff can pass unlimited freeQuantity & 100% bill discount on orders, forge
+   arbitrary sale-return quantities/rates even on linked orders, dump customer
+   balances/bank IBANs/courier ledgers/costPrice, and create unvalidated
+   customers with arbitrary openingBalance. 43 API routes call requireAdmin()
+   which allows staff (defense-in-depth failure if proxy.ts changes).
+3. [CRITICAL] LedgerView Edit Customer silently wipes defaultDiscountPercent to 0,
+   resets customerType/paymentMethod, and writes "--" strings into PostgreSQL.
+4. [CRITICAL] Cash Register close_register omits Customer Cash Payouts AND Sale
+   Return Cash Refunds — permanently persisting overstated expected cash and
+   fake shortages. Multi-branch cash flows (recoveries & vendor payouts) have
+   no branchId and get TRIPLE-COUNTED across 3 branches & Balance Sheet.
+5. [CRITICAL] Clicking Trash icon on a Daily Attendance row calls
+   DELETE /api/team/[id], permanently deleting the ENTIRE EMPLOYEE, their staff
+   login account, and full attendance archive (via onDelete: 'cascade').
+6. [CRITICAL] OrderEditForm switching Cash -> Credit/Khata does NOT reset
+   cashReceived and server marks the bill PAID; OrderTable "Net Amount" &
+   OrderStats show GROSS subtotal (and only page 1 of 12!); OrderEditDialog
+   double-discounts Net Scheme because GET /api/orders omits standardRate.
+7. [CRITICAL] DELETE / PATCH /api/cash-receiving/[id] can delete/mutate
+   Opening Balance, Return Adjustment, and walkin rows; PATCH defaults omitted
+   paymentMode to 'Cash' (deleting bank outflow & inflating bank balance) and
+   silently overwrites omitted transactionDate to TODAY.
+8. [CRITICAL] Race conditions & missing UNIQUE(product_id, branch_id) allow
+   double stock restoration on concurrent order/return/transfer DELETE/PATCH,
+   duplicate product_branch_stock rows (phantom double stock), vendor
+   overpayments, and courier double-settlements.
+9. [CRITICAL] Excel Price Parser turns "Rs. 1,200.50" into 0.12; Trade Schemes
+   Create attaches schemes to availableProducts[0] (wrong product!) for any
+   item outside page 1; Add Product "Save as Draft" is completely fake.
+10. [CRITICAL] Open Redirect via ?redirect= on /auth login, non-revocable 7-day
+    stateless sessions, broken rider device-token flow (tokens discarded on
+    create -> riders get 401), stored XSS in thermal print header
+    (invoice-sheet.tsx:493-495), and vulnerable xlsx@0.18.5 dependency.
+
+================================================================================
+SECTION 1: CALCULATION & FINANCIAL ACCURACY ISSUES
+================================================================================
+
+--- 1A. CRITICAL CALCULATION ISSUES ---
+
+* [CALC-C1] Cash Register close_register omits Customer Cash Payouts & Sale Return Cash Refunds
+  - Locations:
+    * src/app/api/cash-register/route.ts:445-451 (vs GET lines 224-232)
+    * src/components/CashRegister/cash-register-view.tsx:197-225, 336-344, 551-559
+  - Problem: GET subtracts customerCashPayoutsTotal and saleReturnCashRefundsTotal
+    from expectedClosingCash, but POST close_register omits BOTH.
+    Example: Opening 10,000 + Sales 50,000 - Return Refund 15,000 - Payout 5,000
+    = Rs. 40,000 expected. Cashier counts Rs. 40,000 -> DB stores expected
+    Rs. 60,000 with a fake -Rs. 20,000 shortage. GET then returns live expected
+    (40,000) alongside stale stored difference (-20,000). UI KPI card and PDF
+    summary also omit both fields, so inflows - outflows != displayed expected.
+  - Fix: Extract shared computeExpectedClosingCash() helper for GET and
+    close_register; expose and render both fields in UI summary & PDF; keep
+    closed-session snapshot and variance consistent.
+
+* [CALC-C2] Multi-branch Cash Double/Triple-Counting in Cash Register & Balance Sheet
+  - Locations:
+    * src/schema.ts:238-255, 597-613 (no branchId on customer/vendor ledgers)
+    * src/app/api/cash-register/route.ts:62-135
+    * src/app/api/reports/balance-sheet/route.ts:115-128
+  - Problem: orders and saleReturns filter by branchId, but Cash Recovery,
+    Cash Payout, and vendor Cash PAYMENT have NO branch filter. A Rs. 100,000
+    recovery at Main Branch appears in all 3 branches' cash registers (+300,000).
+    Balance Sheet sums latest cash across all branches, triple-counting cash.
+  - Fix: Add branchId (default 'main') to customer_ledger_transactions and
+    vendor_ledger_transactions, record acting branch on insert, and filter
+    cash-register by branchId. Until migrated, attribute un-branched ledger
+    cash flows to 'main' only (not every branch).
+
+* [CALC-C3] Balance Sheet Cash-in-Hand Ignores All Live Flows for Open Sessions
+  - Locations: src/app/api/reports/balance-sheet/route.ts:115-128
+  - Problem: expected_closing_cash defaults to '0.00' and is only written by
+    close_register. While status === 'Open', expectedVal is 0, so Balance Sheet
+    falls back to openingCash — ignoring ALL of today's sales, recoveries,
+    payouts, refunds, and expenses. If expectedVal < 0, `expectedVal > 0`
+    is false and masks the negative drawer balance with openingCash.
+  - Fix: Compute live expected cash via shared cash-register helper for Open
+    sessions (and missing today sessions), and never hide negative values.
+
+* [CALC-C4] OrderTable "Net Amount", OrderStats & Delete Modal Show GROSS Subtotal (Not Net Bill)
+  - Locations:
+    * src/app/api/orders/route.ts:218-222 (maps subtotalAmount -> totalAmount)
+    * src/components/Orders/order-table.tsx:194-196, 302-304
+    * src/components/Orders/order-stats.tsx:11-13, 22-27, 40-44
+    * src/components/Orders/order-view.tsx:444
+  - Problem: Rs. 10,000 subtotal - Rs. 2,000 discount = Rs. 8,000 netBill.
+    OrderTable "Net Amount", OrderStats "Sales Revenue Billed", and Delete
+    dialog show Rs. 10,000, while WhatsApp/InvoiceSheet show Rs. 8,000.
+    OrderStats ALSO sums only the current 12-row paginated page!
+  - Fix: Display order.netBill everywhere and return server-side SQL aggregates
+    (excluding Cancelled) across all matching rows for OrderStats.
+
+* [CALC-C5] OrderEditForm Switching Cash -> Credit/Khata Silently Marks Bill PAID
+  - Locations:
+    * src/app/api/orders/route.ts:488-493
+    * src/app/api/orders/[id]/route.ts:455-465
+    * src/components/Orders/order-edit-dialog.tsx:229-234, 958-1065
+    * src/app/(pages)/dashboard/orders/edit/[id]/order-edit-form.tsx:210-215, 488-514
+  - Problem: Server sums `cleanCash + cleanOnline` regardless of paymentMethod.
+    Both edit UIs ignore cash when paymentMethod='Credit / Khata', and
+    OrderEditForm does NOT reset cashReceived to 0. Changing a Rs. 5,000 Cash
+    order to Credit/Khata shows "Khata Balance Due: Rs. 5,000", submits
+    cashReceived: 5000, and server records totalPaid=5000 / netBalanceAdded=0.
+    Both edit UIs also omit "COD / Courier" from the dropdown.
+  - Fix: Enforce paymentMethod invariants server-side (Credit/Khata & COD force
+    cash=0, online=0; Cash forces online=0; Online forces cash=0); clear
+    irrelevant fields on switch; add "COD / Courier" option.
+
+* [CALC-C6] PUT /api/customers/[id] Clamps currentBalance to 0 While Ledger Goes Negative
+  - Locations: src/app/api/customers/[id]/route.ts:121-185
+  - Problem: Updating openingBalance down creates permanent divergence between
+    customers.currentBalance (clamped via Math.max(0, ...)) and ledger
+    runningBalance (negative advance credit), with NO transaction, NO FOR UPDATE
+    lock, and unanchored Opening Balance sort.
+  - Fix: Wrap in getTxDb().transaction with FOR UPDATE, call
+    rebuildCustomerLedgerBalances(tx, id), and save its un-clamped return value.
+
+* [CALC-C7] PATCH /api/cash-receiving/[id] Defaults Omitted paymentMode to 'Cash'
+  - Locations: src/app/api/cash-receiving/[id]/route.ts:327, 405-417
+  - Problem: Editing only amount/note on an 'Online / Bank' vendor payout
+    without sending paymentMode overwrites mode to 'Cash' and runs
+    reverseBankTransactionsByReference — deleting the bank outflow and
+    inflating bank_accounts.current_balance by the full payout amount!
+  - Fix: Default mode from existing vendorTx.paymentMode instead of 'Cash'.
+
+* [CALC-C8] Excel Product Price Parser Turns "Rs. 1,200.50" Into 0.12
+  - Locations: src/components/Products/excel-product-upload.tsx:125-126
+  - Problem: `.replace(/[^0-9.-]/g, "")` leaves the dot in "Rs.", turning
+    "Rs. 1,200.50" into ".1200.50" -> parseFloat() = 0.12! Blank/bad cells
+    become 0 and silently overwrite DB prices with 0.00.
+  - Fix: Strip currency prefixes (Rs./PKR) and commas first, enforce strict
+    numeric regex, and flag invalid/zero prices instead of defaulting to 0.
+
+* [CALC-C9] DELETE/PATCH /api/purchases/[id] Wipes ALL Vendor Ledger Rows for purchaseId
+  - Locations: src/app/api/purchases/[id]/route.ts:198-200, 460; src/schema.ts:601
+  - Problem: Deletes every vendor_ledger_transactions row matching purchaseId,
+    silently destroying separate later partial PAYMENTs, DEBIT_NOTEs, or
+    CREDIT_NOTEs linked to that purchase and leaving bank_transactions orphaned.
+  - Fix: Only delete/replace initial bill-creation rows; block or explicitly
+    warn if subsequent payments/notes reference the purchase.
+
+* [CALC-C10] Purchase Bank Payouts Non-Atomic, Orphaned on Edit/Delete, Cash Register Desync
+  - Locations:
+    * src/app/api/purchases/route.ts:470-506
+    * src/app/api/purchases/[id]/route.ts:191-203, 457-572
+    * src/app/api/cash-register/route.ts:104
+    * src/components/Purchases/purchase-entry-form.tsx:520-538, 1160-1174
+    * src/components/Purchases/excel-purchase-import.tsx:660-687, 971-988
+  - Problem: POST runs bank tx in a separate transaction after db.batch commits
+    (partial commit if bank fails); DELETE/PATCH never reverse bank_transactions;
+    PATCH hardcodes paymentMode='Cash / Bank', which cash-register ignores
+    (strictly matches 'Cash'), dropping edited cash purchases from Cash Register;
+    neither purchase form exposes paymentMode or bankAccountId inputs.
+  - Fix: Put all purchase writes + bank validation/tx in one DB transaction;
+    store/forward paymentMode & bankAccountId; reverse bank tx on DELETE/PATCH.
+
+--- 1B. HIGH CALCULATION ISSUES ---
+
+* [CALC-H1] OrderEditDialog Double-Discounts Net Scheme (GET /api/orders omits standardRate)
+  - Locations: src/app/api/orders/route.ts:127-146; order-view.tsx:161-164; order-edit-dialog.tsx:167, 289-299
+  - Problem: stdRate falls back to the already-discounted Net Scheme rate;
+    toggling Net Scheme OFF then ON compounds discount (e.g. 1100 -> 1000 -> 909.09).
+    Toggling OFF also fails to restore buy_x_get_y freeQuantity; qty edits don't
+    recalc freeQuantity.
+  - Fix: Return standardRate in GET /api/orders or fetch GET /api/orders/[id]
+    when OrderEditDialog opens.
+
+* [CALC-H2] Two Scheme Bugs: net_rate Ignores buyQuantity + GET Fabricates freeQuantity
+  - Locations:
+    * src/components/Counter/counter-view.tsx:194, 1256
+    * src/app/api/orders/route.ts:117-125, 418-423, 438-441
+    * src/app/api/orders/[id]/route.ts:121-130
+  - Problem:
+    1. CounterView sets isSchemeApplied=true when sch.hasScheme even below
+       buyQuantity; server applies net_rate without checking qty >= buyQuantity.
+    2. GET /api/orders & GET /api/orders/[id] invent freeQuantity from CURRENT
+       live trade_schemes when stored freeQuantity===0 and isSchemeApplied=true;
+       saving that edited order then DEDUCTS phantom free units from stock!
+    3. flat_discount is treated as physical free units on client vs unit-rate
+       override on server.
+  - Fix: Persist exact applied flag & freeQuantity at sale time; NEVER recompute
+    freeQuantity on GET; align flat_discount and enforce qty >= buyQuantity.
+
+* [CALC-H3] Counter POS Staff Rate Edit Prints Different Total Than DB Charges
+  - Locations: src/components/Counter/counter-view.tsx:1280-1286, 1957-1968
+  - Problem: Rate input is editable for staff; server recomputes catalog price
+    for staff, yet CounterView prints InvoiceSheet from client generatedOrder
+    (not server totals). Customer Khata is debited a different amount than slip.
+  - Fix: Make rate input read-only for staff and always render InvoiceSheet from
+    the authoritative server response.
+
+* [CALC-H4] CounterView parseInt Truncation & COD Fee Rounding Drift
+  - Locations: src/components/Counter/counter-view.tsx:1203-1206, 1957-1968, 2513, 2688, 2694, 2715, 2779, 2811, 2837
+  - Problem: Uses parseInt for rate, shipping, cash, online, and split inputs
+    (truncates paisas like 1318.18). COD deduction uses Math.round vs server's
+    .toFixed(2).
+  - Fix: Use parseFloat with 2-decimal rounding matching server everywhere.
+
+* [CALC-H5] InvoiceSheet & bill-pdf.ts: COD/Cancelled Added to Customer Balance, Wrong % Label, Clamped Opening Balance
+  - Locations: src/components/Orders/invoice-sheet.tsx:194-214, 617, 1079; src/lib/bill-pdf.ts:81-102; src/app/api/orders/route.ts:227-236; src/app/api/orders/[id]/route.ts:111-118
+  - Problem:
+    1. COD orders (cash=0, online=0) add full netBill to customer's printed
+       Final Balance Due even though DB adds 0 (courier owes net after fee).
+    2. Cancelled orders lack CANCELLED banner and still add bill to balance.
+    3. Discount % label divides by grossSubtotal instead of discountableGross
+       (10% on 50% fixed-rate cart prints "(5%)").
+    4. Opening balance clamped with Math.max(0, ...), erasing advance credits.
+    5. Flat Rs. discount > discountableGross caps discountRatio at 1, leaving
+       remainder unaccounted for across items.
+  - Fix: Treat COD/Cancelled as 0 customer balance impact; divide % label by
+    discountableGross; stop clamping negative opening balances.
+
+* [CALC-H6] CounterView net (effectiveRate) Preview Ignores isFixedRate
+  - Locations: src/components/Counter/counter-view.tsx:1975-1988
+  - Problem: Divides discountValue by total subtotal (not discountableSubtotal)
+    and shows discounted net rate on Fixed Rate items too — disagrees with
+    InvoiceSheet and bill-pdf.ts.
+  - Fix: Mirror discountableSubtotal denominator and skip isFixedRate items.
+
+* [CALC-H7] OrderTable WhatsApp Drops Online Payment & Change Returned
+  - Locations: src/components/Orders/order-table.tsx:157-166
+  - Problem: Sends only cashReceived (Online shows Rs. 0, doesn't subtract
+    change) and sends per-bill finalBalance instead of cumulative balance.
+  - Fix: Reuse single shared receipt-summary formatter across Table, Sheet, PDF.
+
+* [CALC-H8] EditReceiptDialog Shows Inverted "Balance change" Sign
+  - Locations: src/components/CashReceiving/edit-receipt-dialog.tsx:107, 375-383
+  - Problem: Increasing a Customer IN recovery or Vendor PAYMENT prints
+    "Balance change: +Rs. X" when the party's balance actually DECREASES!
+  - Fix: Negate delta for non-payout receipts and label increases/decreases clearly.
+
+* [CALC-H9] Bill Parser Mis-parses Integer Prices as Huge Free Quantities (FOC) & Flat Discount as %
+  - Locations: src/lib/purchases/bill-parser.ts:161-180, 245-264, 331-348, 405-424, 447, 453, 479-488, 543-563
+  - Problem:
+    1. harrMatch runs before tstMatch without checking buyQty+foc === totalQty
+       (integer price 200 becomes freeQuantity: 200!). Same risk in fourColMatch.
+    2. colDisc matches flat rupee "Discount" as discount % (Rs. 500 -> -4x rate!).
+    3. SUMMARY_ROW_PREFIXES omits plain "total", importing "Total 50,000" as item.
+    4. Multi-line totals scanner scans product rows ("Net Bolt 12mm" overwrites netTotal).
+    5. colFree/colRate/colBuyQty/colAmount exclude lists too loose; lastNum picks "12" from "14,746 12%".
+  - Fix: Validate buyQty+foc===totalQty; separate flat vs % discount and clamp
+    % to [0,100]; add "total" to summary prefixes; restrict totals scan to
+    footer rows; tighten column matching and ignore trailing-% tokens.
+
+* [CALC-H10] Purchase `fixed` Discount Spreads Onto isFixedRate Items' Landed costPrice
+  - Locations: src/app/api/purchases/route.ts:304-310, 409-424; src/app/api/purchases/[id]/route.ts:336-340, 413-427
+  - Problem: Unlike percent mode, flat Rs. discount mode spreads across ALL items
+    including isFixedRate=true (excel-purchase-import auto-selects fixed mode!).
+  - Fix: Exempt isFixedRate items consistently in both percent and fixed modes.
+
+* [CALC-H11] products.costPrice Blindly Overwritten (Not Weighted Avg; No Revert on Edit/Delete)
+  - Locations: src/app/api/purchases/route.ts:428-436; src/app/api/purchases/[id]/route.ts:169-189, 369-384, 428-451
+  - Problem: Backdated purchases overwrite newer costPrice; DELETE/item-removal
+    never reverts costPrice; POST and item-removal never update products.status.
+  - Fix: Update products.status on all stock mutations; implement weighted avg
+    or latest-date-wins costPrice recomputation.
+
+* [CALC-H12] Sale Return Bank Refund Loses bankAccountId on Create/Edit; PATCH Resets Discount to 0
+  - Locations:
+    * src/schema.ts:911-935 (sale_returns lacks bankAccountId, subtotalAmount, discountAmount)
+    * src/app/api/sale-returns/route.ts:331-345
+    * src/app/api/sale-returns/[id]/route.ts:73, 130-136, 304-319
+    * src/components/SaleReturns/sale-returns-view.tsx:419, 1007-1020
+  - Problem:
+    1. Creating Bank Refund without bankAccountId silently skips bank outflow.
+    2. Editing pre-selects bankAccounts[0] (moves outflow from Bank B to Bank A!).
+    3. PATCH omitting bankAccountId reverses old outflow without re-posting new one.
+    4. PATCH omitting discountAmount resets it to 0, over-crediting Customer Khata.
+  - Fix: Add bankAccountId, subtotalAmount, discountAmount columns to sale_returns;
+    require valid bankAccountId for Bank Refund; preserve existing values on omit.
+
+* [CALC-H13] Sale Return loadInvoiceIntoForm Ignores freeQuantity & Flat-Discount Rounding Drift
+  - Locations: src/components/SaleReturns/sale-returns-view.tsx:199-256, 310-317
+  - Problem: Ignores bonus units (refunds full rate on Buy-10-Get-1 orders),
+    converts flat Rs. discount to rounded % (e.g. 500/3000 -> 16.67% -> 500.10),
+    shows "SKU • Universal" (wrong field names), and races product load.
+  - Fix: Return sku/bikeModel on GET /api/orders/[id], read tradeScheme/tier
+    directly from order payload, keep flat discounts in amount mode, and factor
+    in freeQuantity when computing return rate.
+
+* [CALC-H14] deficit-items Dead Unpurchased-Sales Logic & Truthy "0.00" Cost Bug
+  - Locations: src/app/api/purchases/deficit-items/route.ts:30-80; purchase-entry-form.tsx:241
+  - Problem: Only checks currentBranchStock < 0 (soldRows/purchasedRows unused,
+    ignoring returns & transfers). String "0.00" is truthy in JS, so fallback to
+    85% of wholesalePrice never triggers for zero-cost items.
+  - Fix: Use `Number(prod.costPrice) > 0`; remove dead queries or compute net
+    sold minus net inward properly.
+
+* [CALC-H15] PATCH /api/purchases/[id] Silently Clamps paidAmount & discountInput
+  - Locations: src/app/api/purchases/[id]/route.ts:336-343
+  - Problem: Reducing a Rs. 10,000 bill (Rs. 8,000 paid) to Rs. 6,000 silently
+    drops Rs. 2,000 already paid from both bill and vendor Khata.
+  - Fix: Return HTTP 400 matching POST validation when paidAmount > netTotal or
+    discount exceeds bounds.
+
+* [CALC-H16] Cash Register Exact-Matches paymentMode='Cash' & Omits Cash Courier Settlements
+  - Locations: src/app/api/cash-register/route.ts:21-167, 104; src/app/api/couriers/settle/route.ts:89-103
+  - Problem: Free-text vendor paymentMode values ('cash', 'Cash Payment',
+    'Cash / Bank') are silently excluded. Cash COD settlements from couriers
+    never enter cash-register or Balance Sheet.
+  - Fix: Enforce strict paymentMode enum across vendor ledger/purchases and
+    include cash courier settlements in cash-register flows.
+
+* [CALC-H17] Balance Sheet Branch Filter Mixes Scoped Stock/Cash With Global Payables/Receivables/Banks
+  - Locations: src/app/api/reports/balance-sheet/route.ts:58, 64-73, 115-138; balance-sheet-view.tsx:69-78, 196, 200
+  - Problem: Selecting a branch yields meaningless netPosition mixing 1-branch
+    stock/cash with 3-branch debts/banks. Negative stock omitted from branchMap
+    so branch totals != summary.totalStockCostValue. Inactive non-zero bank
+    accounts and Claim Pool stock are excluded. Independent rounding creates +-1-3 PKR drift.
+  - Fix: Separate branch-scoped vs company-wide sections clearly; include
+    negative stock in branchMap; include non-zero inactive bank accounts and
+    claim pool cost value.
+
+* [CALC-H18] Aging Day-28 Boundary Bug + Unstable Pagination + Float Sums
+  - Locations: src/app/api/reports/aging/route.ts:53, 69, 146-156, 200-209; aging-report-view.tsx:70, 183, 418
+  - Problem: `daysOld < 28` puts day-28 invoices in 28+ instead of 23-28.
+    Missing SQL ORDER BY causes duplicate/skipped rows across pages. Summary
+    floats unrounded. UI shows page row count (<=12) labeled "Total Active Accounts".
+  - Fix: Align <=28 (or relabel 23-27 / 28+), add deterministic orderBy, anchor
+    Opening Balance first in FIFO sort, round summary totals, display totalCount.
+
+* [CALC-H19] Top Selling Inconsistent freeQuantity Sums, Ignores Returns, & Highlights From Truncated Slice
+  - Locations: src/app/api/reports/top-selling/route.ts:101, 123, 130, 132, 135-136, 176-178, 216, 237
+  - Problem: summary & product rows sum qty+freeQty, while sortBy=quantity,
+    categoryBreakdown, and bikeModelBreakdown sum qty only. Highlights pick
+    winners only from the top `limit` slice. Unweighted AVG(unit_rate). Ignores
+    sale returns. Reads global totalStock even when branch-filtered.
+  - Fix: Unify qty+freeQty everywhere; query highlights via SQL LIMIT 1; use
+    weighted avg rate; subtract returns (or show gross/returns/net); join branch stock.
+
+* [CALC-H20] Dashboard Analytics Off-By-One Window (days+1 vs days) & Ignores Returns
+  - Locations: src/app/api/dashboard/analytics/route.ts:16-18, 36-48
+  - Problem: Summary/charts query 31 days while dailyRevenue loop builds 30 days
+    (totals exceed sum of chart bars). Also ignores saleReturns.
+  - Fix: Set startDate to PKT midnight of `today - (days - 1)` days.
+
+* [CALC-H21] Stock Transfer Net Toggle Invents Free Qty=1 & Edit Modal Hides/Corrupts freeQuantity
+  - Locations: src/components/StockTransfers/stock-transfers-view.tsx:343-360, 793-813, 1060-1102; src/app/api/stock-transfers/route.ts:187-189
+  - Problem: `freeQuantity || 1` cuts unitCost on 0-free items; toggling off
+    doesn't restore cost; DB merges qty+freeQty permanently; Edit modal
+    reverse-engineers billedQty and hides freeQuantity so editing qty transfers
+    hidden extra units!
+  - Fix: Store freeQuantity & discountPercent columns in stock_transfer_items;
+    preserve listCost before Net toggle; display freeQuantity in Edit modal.
+
+* [CALC-H22] Vendor Ledger Modal/View Total Mismatch, Mislabeling & Missing Bank Selector
+  - Locations: src/components/Vendors/vendor-ledger-modal.tsx:76-99, 177-185, 419; vendor-ledger-view.tsx:141-147, 166-175, 255-269, 621, 669-688
+  - Problem:
+    1. Both UIs offer Bank Transfer/Cheque without bankAccountId selector (bank
+       ledger never deducted!).
+    2. DEBIT_NOTE / CREDIT_NOTE / ADJUSTMENT labeled "PAYMENT" in tables/PDFs.
+    3. totalBilled/totalPaid omit OPENING, DEBIT_NOTE, CREDIT_NOTE so KPI diff
+       != currentBalance.
+    4. VendorLedgerView shows WA "Payment Sent Confirmation" on OPENING rows!
+  - Fix: Add bank selector + cheque fields; label all tx types accurately;
+    reconcile KPIs to currentBalance; guard WA button with `!isBill && !isOpening`.
+
+* [CALC-H23] Pervasive PKT (UTC+5) vs UTC Timezone Drift Across 12+ Endpoints & Views
+  - Locations:
+    * src/app/api/reports/top-selling/route.ts:51-81
+    * src/app/api/dashboard/analytics/route.ts:18, 23, 28, 39
+    * src/app/api/cash-receiving/route.ts:64-77
+    * src/app/api/bank-accounts/[id]/ledger/route.ts:42-50
+    * src/app/api/customers/[id]/ledger/route.ts:71-77, 111 (endDate drops after 05:00 PKT!)
+    * src/app/api/reports/aging/route.ts:87, 145, 160
+    * src/app/api/orders/route.ts:169-177 & orders/[id]/route.ts:168-176
+    * src/app/api/purchases/route.ts:56-68 & claims/route.ts:35-44
+    * src/app/api/riders/route.ts:28-31 & notifications/route.ts:91-94
+    * src/components/Vendors/vendor-ledger-view.tsx:219
+    * src/components/Purchases/purchases-view.tsx:123-125 & purchase-entry-form.tsx:112
+    * src/components/SaleReturns/sale-returns-view.tsx:420
+    * src/components/StockTransfers/stock-transfers-view.tsx:343
+  - Problem: Orders/entries between 00:00 and 04:59 AM PKT shift onto the previous
+    day on UTC servers; endDate filters exclude most of the end day!
+  - Fix: Add pktStartOfDay()/pktEndOfDay()/formatPktDate() helpers in
+    src/lib/date-utils.ts, use `AT TIME ZONE 'Asia/Karachi'` in SQL, and migrate
+    schema timestamps to `timestamptz`.
+
+* [CALC-H24] Other Notable Calculation / Numeric Bugs
+  - `src/components/Products/price-updater-view.tsx:279-284, 988`: Hard Rs. 10
+    floor bumps Rs. 5 items UP during decreases; dividing by price=0 -> Infinity%.
+  - `src/components/Products/product-stats.tsx:83-86`: Wholesale inventory worth
+    is mislabeled "Retail val"; formats Rs. 15M as "Rs. 15000.0k".
+  - `src/components/Attendance/attendance-stats.tsx:15, 40-45`: halfDay counted
+    as 100% (1.0) instead of 0.5; headline excludes late/halfDay while "% turn
+    out" includes them (shows "0" with "100% turn out").
+  - `src/components/Attendance/attendance-history-view.tsx:247-252, 560`:
+    "Late Punctuality Rate" displays raw count; "Total Shift Duration" displays
+    time range string.
+  - `src/components/conversation-volume-chart.tsx:205` & `csat-responses-chart.tsx:98-100`:
+    `Number(value) * 1000` causes IEEE-754 float artifacts (2299.9999999999995)
+    and pre-rounding drops Rs. 50–500 accuracy.
+  - `src/components/TradeSchemes/trade-schemes-view.tsx:234-235`: Division by zero
+    -> NaN% / -Infinity% when wholesalePrice=0 or buyQty+freeQty=0.
+  - `src/components/Products/add-product-form.tsx:269-270` & `edit-product-form.tsx:296-297`:
+    Markup % (`profit/cost`) mislabeled as Profit Margin % (`profit/sell`).
+  - `src/app/api/branches/settlement/route.ts:32`: Range end omits `.999` ms.
+  - `src/lib/store/use-pos-store.ts:61, 74-86`: `Math.max(1, NaN)` = NaN;
+    toggling Net Scheme OFF resets Retail items to Wholesale rate!
+  - `src/components/Reports/top-orders-card.tsx:65`: Small totals render "Rs. 0k".
+  - `src/components/Ledger/ledger-view.tsx:448-451`: creditPercent not clamped >= 0.
+  - `src/components/delta.tsx:42-44`: 0% delta styled red in badge variant.
+
+--- 1C. CROSS-PAGE CALCULATION DISCREPANCY MATRIX (ORDERS) ---
+
+  Metric            | Counter POS     | POST/PATCH API   | Order Edit UI        | Invoice/Print     | Bill PDF         | Order Table/Stats
+  ------------------+-----------------+------------------+----------------------+-------------------+------------------+-------------------
+  Order Net Bill    | sub-disc+ship   | Server recompute | sub-disc+ship        | order.netBill     | order.netBill    | GROSS subtotal!
+  Line net w/ Fixed | WRONG (/sub,    | N/A              | N/A                  | /discountableGross| Matches Sheet    | N/A
+                    | hits Fixed too) |                  |                      | skips Fixed       |                  |
+  Discount % Label  | User %          | Stores Rs. only  | Broken if Rs.>base   | WRONG (/grossSub) | Not shown        | N/A
+  freeQuantity      | Live+manual     | Staff bypass!    | Stale on edit/toggle | Fabricated on GET | Same fabricated  | Hardcoded "10+1"
+  standardRate      | Stored on item  | PATCH trusts     | Dialog MISSING->2x   | N/A               | N/A              | N/A
+  totalPaid/Balance | COD Math.round  | Sums cash+online | Page keeps cash on   | COD/Cancelled     | COD/Cancelled    | WA drops online
+                    | Khata bug       | ignores method   | Khata; omits COD     | added to balance! | added to balance | & change!
+
+================================================================================
+SECTION 2: CROSS-PAGE / POPUP SYNC, CACHE INVALIDATION & STATIC/HARDCODED DATA
+================================================================================
+
+--- 2A. CROSS-PAGE & POPUP SYNCHRONIZATION FAILURES ---
+
+* [SYNC-1] CRITICAL: LedgerView drops customerType, paymentMethod, defaultDiscountPercent
+  - Location: src/components/Ledger/ledger-view.tsx:180-196, 231-262; customer-form-dialog.tsx:118
+  - Impact: Default Discount badge never shows; clicking Edit Customer wipes
+    defaultDiscountPercent to 0, resets type/paymentMethod, and saves "--"
+    strings into real DB columns for nullable fields!
+* [SYNC-2] HIGH: Systemic Missing TanStack Query Invalidations Across Modules
+  - Query key mismatch: `src/components/stats.tsx:22` uses ["dashboard-analytics", 30]
+    while `src/lib/query-keys.ts:77` defines ["dashboard", "analytics", 30].
+  - `src/lib/query-keys.ts` is missing factories for: vendors, purchases,
+    bankAccounts, couriers, stockTransfers, cashRegister, saleReturns, claims,
+    staffAccess, branches, reorderList — and splits customers.aging vs reports.aging.
+  - Default `staleTime: 5 min` & `refetchOnWindowFocus: false`
+    (src/components/providers/query-provider.tsx:18-24) leaves multi-branch POS
+    stock, balances, and registers stale for up to 5 minutes!
+  - Orders create/edit/delete miss invalidations for: bank-accounts, couriers,
+    cash-register, dashboard, reports (statusMutation only invalidates orders).
+  - AddProductForm NEVER invalidates products.all (new product hidden for 5 min!).
+  - StockTransfersView (raw fetch) NEVER invalidates products.all.
+  - TradeSchemesView never invalidates products.all (embedded tradeScheme stale).
+  - Product edit/delete/price-updater/excel-upload never invalidate
+    tradeSchemes.all, dashboard.analytics, or notifications.all.
+  - Purchases, SaleReturns, Claims never invalidate ANY React Query keys.
+  - Ledger, Customers, CashReceiving, Vendors, BankAccounts, Couriers never
+    invalidate reports.all (Balance Sheet, Aging, Top Selling) or dashboard.
+  - LedgerView, CashReceivingView, and CouriersView fetch bankAccounts once on
+    mount into local useState (never refreshed!).
+  - VendorView & VendorLedgerView bypass TanStack Query completely.
+* [SYNC-3] HIGH: VendorLedgerModal calls onPaymentRecorded() on OPEN instead of SAVE
+  - Location: src/components/Vendors/vendor-ledger-modal.tsx:157-159, 167-194
+  - Impact: Vendor table & Total Payable KPI stay stale after recording payment
+    until user closes and reopens a modal.
+* [SYNC-4] HIGH: CustomerSearchSelect bypasses React Query & renders blank in Edit views
+  - Location: src/components/Counter/customer-search-select.tsx:30-91
+  - Impact: Cached balance stays stale; never fetches selectedCustomerId on
+    mount in OrderEditDialog / OrderEditForm so linked customer appears blank.
+* [SYNC-5] HIGH: Broken Cross-Page Links & Query Params
+  - AgingReportView links `/dashboard/ledger?customer=<name>` -> LedgerView
+    never reads useSearchParams() (always opens first customer alphabetically).
+  - NotificationsView "Create Purchase Bill" links `/dashboard/purchases?fromReorder=true`
+    -> PurchasesView never reads fromReorder or fetches /api/reorder-list!
+* [SYNC-6] HIGH: QuickStockDialog sends stale relative delta for "Set Exact"
+  - Location: src/components/Products/quick-stock-dialog.tsx:67-76
+  - Impact: Computes delta from 5-min-stale cache instead of sending newQuantity.
+    Cache=10, DB=6 (after POS sale), user sets Exact=20 -> DB becomes 16!
+* [SYNC-7] HIGH: Branch Settlement bank transfers omit bankAccountId & CounterView
+  uses localStorage cart/branch that leaks across user logouts
+  - Locations: branch-settlement-view.tsx:165-177; use-pos-store.ts:38-102; nav-user.tsx:33-45
+  - Impact: Logout never clears `sarfraz_pos_terminal_storage` — next staff user
+    inherits Admin's branch, customer PII, and cart!
+* [SYNC-8] HIGH: BankLedgerModal & VendorLedgerModal retain previous entity's data/filters
+  - Locations: bank-ledger-modal.tsx:44-108; vendor-ledger-modal.tsx:136-163
+  - Impact: Bank A's balance/rows flash inside Bank B's modal; search/dates/draft
+    entries carry over; BankLedgerModal fires API request on every keystroke.
+* [SYNC-9] HIGH: ProductsView Branch Filter Tab doesn't filter rows or KPI stats
+  - Locations: src/app/api/products/route.ts:23-60, 130-156; products-view.tsx:82-87
+  - Impact: Every branch tab displays identical catalog, stock, and inventory value.
+* [SYNC-10] HIGH: CounterView branch switch keeps stale cart stock & resetCounter() keeps backdated orderDate
+  - Locations: src/components/Counter/counter-view.tsx:520-536, 766-791
+* [SYNC-11] HIGH: OrderEditDialog missing `isOpen` in useEffect deps & stale paste closure
+  - Locations: src/components/Orders/order-edit-dialog.tsx:136-184, 371-396
+  - Impact: Cancel then reopen same order shows dirty unsaved edits.
+* [SYNC-12] HIGH: Post-save state retention risks duplicate/misattributed entries
+  - Locations: purchase-entry-form.tsx:557; excel-purchase-import.tsx:714-715;
+    sale-returns-view.tsx:591-598, 982-986; cash-register-view.tsx:710-725
+  - Impact: Old invoiceNumber, customer, defaultDiscountPercent, and closeNotes
+    remain selected after submit or date switch.
+* [SYNC-13] MEDIUM: ProductDetailDialog race condition & stale Overview tab
+  - Location: src/components/Products/product-detail-dialog.tsx:82-96, 200-255
+* [SYNC-14] MEDIUM: Excel Purchase Import catalog race (drops file before catalog loads)
+  - Location: src/components/Purchases/excel-purchase-import.tsx:194-205, 294-339
+* [SYNC-15] MEDIUM: VendorView silently truncates directory & Total Payable KPI to 12 rows;
+  PurchasesView has NO pagination UI (KPIs & PDF sum page 1 = 12 rows only!);
+  NotificationsView has NO pagination UI (beyond 12 unreachable) & caps stock alerts at 60.
+  - Locations: vendor-view.tsx:40-49; purchases-view.tsx:76-89; notifications-view.tsx:441; api/notifications/route.ts:78
+
+--- 2B. STATIC, HARDCODED & FABRICATED CONTENT ---
+
+* [STATIC-1] HIGH: System Health claims "100% Real Live Telemetry" with hardcoded fake data
+  - Locations: system-health-view.tsx:35-41, 52-61, 70-89, 116-118, 122;
+    branch-connectivity.tsx:30-32, 83-89; api/system-health/route.ts:36-38, 60, 70-71
+  - Details: Vercel Edge Bandwidth hardcoded "18.4 GB / 100 GB"; every branch
+    shows "Just now", 142 transactions, 3 active staff; "3 of 3 Terminals Online"
+    ignores offline/degraded status; error fallback shows fake healthy "9.2 MB";
+    tablesCount hardcoded 20 (actual DB has 38 tables!); media status 'healthy'
+    even when BLOB_READ_WRITE_TOKEN is missing or list() throws!
+* [STATIC-2] HIGH: Live Dashboard renders fake activity feed (support-activity.tsx)
+  - Location: src/components/support-activity.tsx:23-48 (rendered in dashboard.tsx:29)
+  - Details: Shows 4 hardcoded fake events ("#SA-64276 Afraz Auto Works",
+    "Kashif Raza checked-in at DHA Counter").
+* [STATIC-3] HIGH: Hardcoded Notification Alerts & Permanent Pulsing Red Bell Dot
+  - Locations: src/components/latest-change.tsx:48-51 ("3 new alerts requiring action.");
+    src/components/app-header.tsx:71-75 (dot always visible regardless of unreadCount).
+* [STATIC-4] HIGH: Trade Schemes fabricates totalDispatchedBonus: 12 & Nov 2026 dates
+  - Locations: src/components/TradeSchemes/trade-schemes-view.tsx:177-178, 242, 266-268
+  - Details: Every scheme shows 12 bonus units; KPI sums 12 * pageRows; validFrom
+    ("2026-11-01") & validTo ("2026-11-30") have no date picker inputs!
+* [STATIC-5] MEDIUM: Hardcoded Branches, Addresses, Phones, Owners & Emails Everywhere
+  - BRANCHES array: src/components/Counter/types.ts:13-37 (used by CounterView,
+    purchases-view.tsx, purchase-entry-form.tsx, excel-purchase-import.tsx),
+    Map.tsx:16-36, team/*, system-health-view.tsx:70-81, help-center-view.tsx,
+    products-view.tsx:82-87, add/edit-product-form.tsx, orders/route.ts:180-205.
+  - Hardcoded Owner/Email: nav-user.tsx:22-26 ("Shahmeer (Owner)",
+    "admin@sarfrazautos-counter.com" — shown to staff & leaks login email!),
+    counter-view.tsx:1278, price-updater/route.ts:71, excel-upload/apply/route.ts:141,
+    auth-actions.ts:41,62, staff-access/route.ts:109,224.
+  - Hardcoded Phone "0333-1285556" & "Saddar Auto Market, Karachi":
+    bill-pdf.ts:115-116, ledger-view.tsx:598, aging-report-view.tsx:127.
+  - Hardcoded names: "Tariq Mehmood" (counter-view.tsx:2299, Reports/types.ts),
+    "Kashif Raza" / "Sarfraz Ahmed" (Reports/types.ts), "10+1 Free" / "× 10 / 11"
+    badges (order-table.tsx:280, counter-view.tsx:3190,3212), hardcoded
+    "Legacy: All Routes & Age > 0 Days" (aging-report-view.tsx:139),
+    hardcoded "Saddar (Main)" on all notifications (notifications-view.tsx:208),
+    hardcoded generateStaticParams [{ id: "SA-37376" }] (orders/edit/[id]/page.tsx:5-9),
+    hardcoded categories/bike models in TopSellingView & CounterView,
+    4 different walk-in customer names across files, prefilled Meezan Bank
+    defaults in BankAccountsView, Unsplash female portrait fallback for all team
+    members (team-view.tsx:41), "Across 3 branches" (product-stats.tsx:48,
+    attendance-stats.tsx:28), "50k" credit limit fallback when limit=0.
+* [STATIC-6] MEDIUM: Misleading "Consistent Growth" badge on Sales Chart
+  - Location: src/components/conversation-volume-chart.tsx:109-114 (shows green
+    "Consistent Growth" whenever totalSales > 0, even if sales fell 90%).
+* [STATIC-7] LOW: Dead SaaS template files & unused mock fixtures
+  - src/components/testimonials.tsx (fake Canva/Zomato/HubSpot reviews + uifaces URLs)
+  - src/components/formater.ts (USD / $ currency helpers in a PKR app; typo in filename)
+  - Unused mock arrays: INITIAL_PRODUCTS (420 lines), INITIAL_ORDERS (315 lines),
+    INITIAL_TRADE_SCHEMES (130 lines), INITIAL_MEMBERS, INITIAL_ATTENDANCE_RECORDS,
+    INITIAL_NOTIFICATIONS, COMMON_COUNTER_ITEMS, STORAGE_QUOTAS, BRANCH_NODES.
+  - Dead UI strings/buttons: "Search items" button (app-sidebar.tsx:66-75),
+    "Export Invoices" button (order-view.tsx), "Export CSV" button
+    (attendance-history-view.tsx:222-225), "Save as Draft" button
+    (add-product-form.tsx:1202-1215), fake "Mark All Present"
+    (attendance-view.tsx:142-155), fake client-only Clear Read / Delete
+    (notifications-view.tsx:226-243), dead "Store: Configured..." slice
+    (system-health-view.tsx:50).
+
+================================================================================
+SECTION 3: SECURITY & ACCESS CONTROL ISSUES
+================================================================================
+
+* [SEC-C1] CRITICAL: Unconditional Destructive DB Script Tracked in Git
+  - Location: scratch/clean_schemes.js:1-14 (also scratch/check.js:1-22)
+  - Proof: Verified directly — loads .env and runs
+    `UPDATE trade_schemes SET net_scheme_rate = NULL WHERE net_scheme_rate IS NOT NULL`
+    with zero confirmation, no scheme_type filter, no transaction, no dry-run.
+  - Fix: Remove scratch/ from git, add to .gitignore & eslint ignores.
+
+* [SEC-C2] CRITICAL: Broken Staff RBAC — Active Data Exposure & Fraud Paths
+  - Locations: src/proxy.ts:12-25; src/lib/session.ts:171-186;
+    api/customers/route.ts; api/products/route.ts; api/couriers/route.ts;
+    api/bank-accounts/route.ts; api/orders/route.ts:403-479;
+    api/sale-returns/route.ts:163-232; api/upload/route.ts:19,54
+  - Active Staff-Reachable Vulnerabilities (allowed by proxy.ts today!):
+    1. isStaffApiAllowed() ignores adminUser.allowedPages completely (a user
+       with only ['sale-returns'] can POST orders, customers, uploads, etc.).
+    2. Staff can pass unlimited freeQuantity (no scheme/flat_discount) and up to
+       100% bill discount on POST /api/orders.
+    3. Staff can forge arbitrary quantity & unitRate on POST /api/sale-returns
+       (even linked to an order from another branch/customer!).
+    4. Staff can dump up to 1,000 customer PII/balances/credit limits/discounts
+       and POST unvalidated customers with arbitrary openingBalance & 100% discount.
+    5. Staff can read supplier costPrice & totalValue via GET /api/products.
+    6. Staff can read courier balances/full ledgers via GET /api/couriers.
+    7. Staff can read company bank balances/account #s/IBANs via GET /api/bank-accounts.
+    8. Staff can overwrite admin-edited pending quantities via POST /api/reorder-list.
+    9. Staff can upload 8 MB files to ANY folder (slips/bills/vendors/orders).
+  - Defense-in-Depth Failure (blocked by proxy.ts today, vulnerable if proxy changes):
+    * 43 of 55 API route files call requireAdmin() (which accepts staff!),
+      including DELETE/edit purchases, products, stock, price-updater,
+      excel-upload/apply, settlements, team, attendance, riders, notifications,
+      system-health, and cash-receiving DELETE. Only 8 files call requireMasterAdmin().
+  - Fix: Rename requireAdmin -> requireSession; enforce requireMasterAdmin or
+    requirePermission inside every handler; pass allowedPages into
+    isStaffApiAllowed(); strip sensitive fields for staff; enforce server-side
+    order/return caps.
+
+* [SEC-H1] HIGH: Open Redirect (and javascript: URI Risk) on Admin Login
+  - Location: src/components/Authentication/signup-form.tsx:76-84
+  - Problem: `window.location.href = requestedRedirect` without validating origin.
+  - Fix: Accept only safe relative paths matching `/^\/dashboard(\/|$|\?)/`
+    (no `//`, no `\`, no control chars).
+
+* [SEC-H2] HIGH: Stored XSS in Thermal Print HTML (invoice-sheet.tsx)
+  - Location: src/components/Orders/invoice-sheet.tsx:493-495
+  - Problem: t.branchLine, t.address, and t.cityPhone are written unescaped into
+    iframeDoc.write(). (Other 3 document.write templates — sale-returns-view,
+    claim-management-panel, stock-transfers-view — DO use escapeHtml properly.)
+  - Fix: Wrap all interpolated branch/header strings in escapeHtml().
+
+* [SEC-H3] HIGH: Stored javascript: XSS / Open Redirect in Notifications actionUrl
+  - Locations: src/app/api/notifications/route.ts:165-199; notifications-view.tsx:696-705
+  - Fix: Zod-validate actionUrl to internal `/...` paths only (or allowlisted https).
+
+* [SEC-H4] HIGH: Non-Revocable 7-Day Stateless Sessions
+  - Locations: src/lib/session.ts:29, 89-133; auth-actions.ts:127-148; staff-access/route.ts:200-325
+  - Problem: Disabling/deleting staff, changing branch/pages, or rotating
+    ADMIN_PASSWORD does NOT invalidate existing cookies for up to 7 days.
+  - Fix: Add sessionVersion (integer) on staff_accounts (or DB-backed sessions)
+    and verify isActive + version on each request.
+
+* [SEC-H5] HIGH: Better Auth Fallback Grants Unconditional Master Admin & Breaks on HTTPS
+  - Locations: src/lib/session.ts:149-169; src/auth-schema.ts:4-16; auth-actions.ts:144-148
+  - Problem: Any Better Auth user maps to admin/["*"] (no role column or email
+    check); only reads non-__Secure- cookie (breaks on HTTPS prod); logout never
+    revokes Better Auth session.
+  - Fix: Check both cookie names (or auth.api.getSession directly), restrict
+    admin elevation explicitly, and revoke on logout (or remove fallback).
+
+* [SEC-H6] HIGH: Broken, Non-Rotatable, Non-Expiring Rider Device Tokens
+  - Locations: src/lib/session.ts:249-267; api/riders/route.ts:68; rider-dispatch-panel.tsx:113,126,365; rider/[id]/page.tsx:66-96; api/riders/[id]/location/route.ts:46-98
+  - Problem: POST /api/riders discards the generated token -> dispatched links
+    have NO token -> riders get 401 ("Rider Not Found"). Deterministic HMAC token
+    can never expire or rotate per rider; leaked token exposes customer PII and
+    permits unvalidated, un-rate-limited GPS flooding (RLL-Date.now() collisions!).
+  - Fix: Store SHA-256 hash of CSPRNG per-rider token with rotation endpoint;
+    pass via URL fragment `#token=`; validate lat/lng/speed/status with Zod;
+    rate-limit pings.
+
+* [SEC-H7] HIGH: Public Unauthenticated Vercel Blobs for Financial Slips/Bills + Memory DoS
+  - Location: src/app/api/upload/route.ts:30-43, 62, 81-85
+  - Problem: Payment slips, vendor bills, and order proofs uploaded with
+    `access: 'public'` (permanent public URLs). req.formData() buffers whole
+    body into RAM before checking 8 MB limit.
+  - Fix: Use private/authenticated file proxy for financial folders; enforce
+    Content-Length check before req.formData().
+
+* [SEC-H8] HIGH: Vulnerable Dependency xlsx@0.18.5 + Excel/PDF Parser DoS
+  - Locations: package.json:45; parse-excel/route.ts:60-71; excel-product-upload.tsx:241-257; parse-pdf/route.ts:52-72
+  - Problem: xlsx@0.18.5 carries CVE-2023-30533 (Prototype Pollution) and
+    CVE-2024-22363 (ReDoS). No zip-bomb/sheet-count/column-count/row-count caps;
+    parse-pdf leaks pdf.destroy() and doesn't cap extracted text size; .csv
+    magic check only rejects 'MZ'.
+  - Fix: Migrate to exceljs or patched SheetJS >=0.20.x; add strict sheet/col/row/
+    decompressed size limits; destroy PDF handle in finally; validate CSV bytes.
+
+* [SEC-H9] HIGH: CSV Formula Injection, Broken Quoting & '#' Truncation in TopSellingTable Export
+  - Location: src/components/Reports/top-selling-table.tsx:50-89
+  - Problem: Doesn't neutralize =,+,-,@,\t,\r prefixes; misses quote escaping on
+    sku/category/bikeModel; encodeURI leaves '#' unencoded (truncates file on
+    "Nut #10"); exports unfiltered products instead of filtered rows.
+  - Fix: Use safe csvCell() helper + Blob/URL.createObjectURL on filtered rows.
+
+* [SEC-H10] HIGH: In-Memory Auth Lockout Allows Admin DoS & Multi-Instance Bypass
+  - Locations: src/app/actions/auth-actions.ts:16-18, 33-39, 108-120; upload-guards.ts:1-16
+  - Problem: Keyed only by email (hardcoded & shown in nav-user.tsx!), letting
+    anyone lock out the owner indefinitely; in-memory Map fails on serverless
+    and never evicts expired keys (memory leak). Same issue for vendor/order/
+    purchase idempotency Maps.
+  - Fix: Move rate limits & idempotency keys to Redis/PostgreSQL; key login
+    lockout by (ip, email) with TTL cleanup.
+
+* [SEC-M1] MEDIUM: Raw error.message / DB Internals Leaked in 15+ API Routes
+  - Locations: vendors/*, cash-receiving/*, cash-register, couriers,
+    balance-sheet, top-selling, purchases/*, deficit-items, last-rate,
+    stock-transfers, system-health/route.ts:105-113.
+  - Fix: Log details server-side; return sanitized error messages to clients.
+
+* [SEC-M2] MEDIUM: Weak Security Headers & Overbroad Image Remote Patterns
+  - Location: next.config.ts:7-17, 28-32
+  - Problem: CSP is Report-Only with no directives or report-uri; no HSTS;
+    `*.public.blob.vercel-storage.com` & bare `vercel-storage.com` allow
+    /_next/image proxying from ANY Vercel Blob tenant.
+  - Fix: Enforce real CSP, add Strict-Transport-Security, pin exact Blob host.
+
+* [SEC-M3] MEDIUM: Blocking scryptSync, Weak Min-6 Password Policy & Cleartext Edit Input
+  - Locations: src/lib/password.ts:5-22; staff-access/route.ts:16,27;
+    staff-access-view.tsx:86-93, 586 (Math.random generator, type="text" password!)
+  - Fix: Async scrypt with encoded N/r/p, min 10-12 / max 128 chars,
+    crypto.getRandomValues(), type="password" with toggle.
+
+* [SEC-M4] MEDIUM: proxy.ts Unanchored Asset Exclusion & Empty allowedPages Redirect Loop
+  - Locations: src/proxy.ts:5-10, 55-57, 108-120; src/lib/session.ts:127, 236-243
+  - Problem: Any route ending in .png/.svg/.jpg bypasses proxy.ts auth;
+    staff with allowedPages=[] loops /dashboard/counter -> /dashboard/counter infinitely.
+  - Fix: Anchor static filenames; redirect empty-permission staff to /auth?error=no_permissions.
+
+* [SEC-M5] MEDIUM: Missing Zod / Input Validation Across Many Write APIs
+  - Locations: customers, customers/[id], vendors, bank-accounts, couriers,
+    cash-register (userName spoofable!), products, products/[id], price-updater,
+    trade-schemes, trade-schemes/[id], team, attendance, riders, notifications.
+  - Fix: Strict Zod schemas on every POST/PUT/PATCH endpoint; derive actor
+    identity from session (never req.body).
+
+* [SEC-L1] LOW: 20 window.open(..., "_blank") calls missing "noopener,noreferrer"
+  - Locations: Ledger, Orders, Purchases, Vendors, Couriers, Aging, SaleReturns,
+    BranchSettlement, RiderDispatchPanel.
+  - Fix: Pass "noopener,noreferrer" or use `<a target="_blank" rel="noopener noreferrer">`.
+
+* [SEC-L2] LOW: src/lib/auth.ts:10,20-21 defaults BETTER_AUTH_URL to http://localhost:3000;
+  paymentProofUrl / slipUrl rendered without client-side https:// scheme check;
+  HTTP LAN deployments drop Secure session cookies (document HTTPS requirement).
+
+================================================================================
+SECTION 4: BUGS, RACE CONDITIONS, DATA INTEGRITY & SCHEMA/DB ISSUES
+================================================================================
+
+* [BUG-C1] CRITICAL: Daily Attendance Trash Icon Permanently Deletes Entire Employee & Login
+  - Locations: attendance-view.tsx:128-140; attendance-table.tsx:419-428, 571-595;
+    api/team/[id]/route.ts:109; src/schema.ts:297, 1066
+  - Problem: Calls DELETE /api/team/${employeeId} which cascades to wipe the
+    employee, staff_accounts login, and ALL historical attendance!
+  - Fix: Add DELETE /api/attendance/[id] to delete only that day's log; switch
+    team_members to soft-delete.
+
+* [BUG-C2] CRITICAL: DELETE/PATCH /api/cash-receiving/[id] Lacks transactionType / walkin Guards
+  - Locations: src/app/api/cash-receiving/[id]/route.ts:82-86, 151-166, 521-528
+  - Problem: Can DELETE or mutate Opening Balance, standalone Return Adjustment,
+    and walkin rows. Omitted transactionDate silently overwrites row to TODAY!
+  - Fix: Require isCustomerReceiptType() and block 'walkin'; preserve existing
+    transactionDate when omitted.
+
+* [BUG-C3] CRITICAL: Trade Schemes Create Attaches Scheme to Wrong Product (Page-1 Bug)
+  - Locations: trade-schemes-view.tsx:133-137, 190-195, 280-290, 809-812; product-search-select.tsx:46-51, 68-71
+  - Problem: Picking any product not in page 1 (12 items) resets picker to null
+    and silently saves the scheme onto availableProducts[0]!
+  - Fix: Keep full selected ProductItem in state and submit selectedProduct.id.
+
+* [BUG-C4] CRITICAL: listingType Silently Dropped in Add & Edit Product Forms
+  - Locations: add-product-form.tsx:241 & edit-product-form.tsx:267 (send `type`)
+    vs api/products/route.ts:214 & api/products/[id]/route.ts:182 (read `listingType`).
+  - Fix: Send `listingType` consistently across forms, types, and APIs.
+
+* [BUG-C5] CRITICAL: Race Conditions — Double Stock Restore/Deduct, Vendor/Courier Overpay
+  - Locations:
+    * orders/[id]/route.ts:244-261, 638-692 (read outside tx, no FOR UPDATE)
+    * sale-returns/[id]/route.ts:59-65, 137-173, 346-389 (read outside tx -> double deduct!)
+    * stock-transfers/[id]/route.ts:48-51, 206-274 (read outside tx -> double reversal!)
+    * products/stock/route.ts:38-64 (lost update on concurrent adjust)
+    * vendors/[id]/ledger/route.ts:142-180 (balance check before FOR UPDATE)
+    * couriers/settle/route.ts:36-70 (no FOR UPDATE, allows negative balance)
+    * purchases/[id]/route.ts:519-520 (unsorted vendor lock ordering -> deadlock risk)
+    * purchases/route.ts:490 (rebuildVendorLedgerBalances called outside tx unlocked!)
+  - Fix: Read & lock target rows (`FOR UPDATE`) INSIDE transactions (sorted ID
+    order when locking two rows); check DELETE ... RETURNING row count.
+
+* [BUG-C6] CRITICAL: Dangerous onDelete: 'cascade' on Financial & Audit Ledger Tables
+  - Locations: src/schema.ts:242, 419, 578, 627, 700; DELETE handlers on
+    customers/[id], vendors/[id], bank-accounts, couriers.
+  - Problem: Deleting one customer/vendor/bank/courier silently wipes historical
+    invoices/purchases/ledger entries and orphans cross-table references (and
+    customers/[id] doesn't even block deleting 'walkin'!).
+  - Fix: Change to `onDelete: 'restrict'`, block hard DELETE when history or
+    non-zero balance exists, and use soft-deactivation (isActive=false).
+
+* [BUG-C7] CRITICAL: Missing Composite UNIQUE Constraints (Duplicate Stock, Bills, Cash Sessions)
+  - Locations: src/schema.ts:78-91 (product_branch_stock), 288-307 (attendance_records),
+    575-597 (purchases vendor_id+invoice_number), 810-831 (cash_register_sessions),
+    1084-1102 (reorder_queue pending).
+  - Real bug already triggered: products/[id]/route.ts upserts `pbs_${id}_main`
+    while stock/excel/transfers insert `PBS-...` -> TWO rows for same
+    (product, branch), doubling totalStock!
+  - Fix: Deduplicate rows, add uniqueIndex constraints, use ON CONFLICT on
+    natural composite keys with one ID format.
+
+* [BUG-C8] CRITICAL: Non-Atomic Bulk Product / Price Updater / Excel Upload Writes
+  - Locations: api/products/route.ts:245-270; products/[id]/route.ts:200-287;
+    price-updater/route.ts:37-77; excel-upload/apply/route.ts:125-155
+  - Problem: Failure mid-loop leaves rows 1..N-1 mutated with zero price history
+    and no rollback (also risks PG 65,535 bind-param limit).
+  - Fix: Wrap in getTxDb().transaction with chunked batched SQL.
+
+* [BUG-H1] HIGH: GET /api/team ignores branchId filter (`conditions` never passed to .where())
+  - Location: src/app/api/team/route.ts:16-36 (coupled with TeamStats deriving from filtered list).
+* [BUG-H2] HIGH: GET /api/attendance ignores targetDate default (`void targetDate;`)
+  - Locations: src/app/api/attendance/route.ts:21-29; attendance-view.tsx:40-69, 108-115
+  - Impact: Daily Roster loads all historical days (<=50 rows); editing a past
+    row silently updates TODAY's row and wipes overtimeHours to 0.00!
+* [BUG-H3] HIGH: Excel Purchase Import submits unlinked rows -> loose substring auto-match on server
+  - Locations: excel-purchase-import.tsx:633-702; api/purchases/route.ts:239-247
+  - Impact: "Plate" or "Kit" updates stock/costPrice of wrong catalog item!
+* [BUG-H4] HIGH: PATCH /api/sale-returns/[id] wipes 'Sent to Company' claim status back to 'Pending'
+  - Location: src/app/api/sale-returns/[id]/route.ts:140-142, 176-200, 357-359
+* [BUG-H5] HIGH: DELETE /api/customers/[id]/ledger allows deleting Sale Invoice & Return Adjustment;
+  POST /api/customers/[id]/ledger allows posting to 'walkin' (permanent divergence);
+  lastPaymentDate stays stale on delete.
+  - Locations: customers/[id]/ledger/route.ts:183-295, 344-360; recalculate-customer-ledger.ts
+* [BUG-H6] HIGH: vendors/[id]/ledger posts bank outflow even when paymentMode==='Cash' if bankAccountId sent
+  - Location: src/app/api/vendors/[id]/ledger/route.ts:209-225
+* [BUG-H7] HIGH: Order Cancel/Delete ignores linked Sale Returns (double stock restore!);
+  PATCH fails on PRD-CUSTOM/deleted products; courier columns stay populated after leaving COD.
+  - Location: src/app/api/orders/[id]/route.ts:296-300, 470-491, 502, 765
+* [BUG-H8] HIGH: Editable customerName/Phone/City silently ignored by orders server
+  - Locations: counter-view.tsx:1109; order-edit-dialog.tsx:408; order-edit-form.tsx:327; order-validation.ts
+* [BUG-H9] HIGH: Product `brand` dropped, `selectedColors` dead, EditProductForm resets
+  lowStockThreshold to 15 & overwrites retailPrice=0 with wholesalePrice;
+  price-updater has no target field selector (maps 'both' -> 'retail').
+  - Locations: add/edit-product-form.tsx; products/route.ts; products/[id]/route.ts; price-updater-view.tsx
+* [BUG-H10] HIGH: CounterView fabricates branch stock `totalStock / 3`, ignores payment-mode
+  buttons for Khata customers, lets payment useEffect overwrite manual split/online,
+  and allows >100% on Rs.->% switch; OrderEditDialog rate input lacks step="any".
+* [BUG-H11] HIGH: Excel product upload bySku self-collides on duplicate new SKUs (updates
+  uninserted ID, increments updatedCount); preview/apply rules diverge.
+  - Locations: excel-upload/apply/route.ts:106-155; preview/route.ts:47
+* [BUG-H12] HIGH: Rider mobile app stale activeStatus closure flips "En Route" back to "idle";
+  stopTracking() never sets UI state to "offline".
+  - Location: src/app/(pages)/rider/[id]/page.tsx:101-135, 166-229
+* [BUG-H13] HIGH: LedgerView trash icon shows on read-only ORD-LEDGER-* rows (mismatch vs
+  "HIST-ORD-"); fallback voucher modal reads tx.runningBalance/collectorName (always Rs. 0!).
+  - Locations: src/components/Ledger/ledger-view.tsx:129-174, 1458 (vs api/ledger/route.ts:109)
+* [BUG-H14] HIGH: POST /api/customers negative unlogged openingBalance + non-atomic +
+  `creditLimit: 0` silently coerced to 100,000.
+  - Location: src/app/api/customers/route.ts:143-173
+* [BUG-H15] HIGH: GET /api/sale-returns & GET /api/claims filter search in JS after LIMIT;
+  Claims KPI card "Sent to Company" always shows 0 while statusFilter="Pending"!
+  - Locations: api/sale-returns/route.ts:56-75; api/claims/route.ts:48-90; claim-management-panel.tsx:66,82
+
+* [SCHEMA-M1] MEDIUM: Missing FKs on core columns (orders.customerId, bankAccountId,
+  courierId; orderItems.productId; courierLedgerTransactions.orderId;
+  saleReturns.customerId; claimItems.customerId).
+* [SCHEMA-M2] MEDIUM: Zero CHECK constraints across entire schema (negative prices,
+  discounts, >100%, qty<=0, self-transfers from_branch_id=to_branch_id).
+* [SCHEMA-M3] MEDIUM: Missing indexes on hot FKs & sort columns:
+  order_items.product_id (hit by correlated SUM on every product search!),
+  orders.created_at, orders.bank_account_id, orders.courier_id,
+  product_price_history.product_id, customer_ledger_transactions.(order_id, transaction_date),
+  vendor_ledger_transactions.purchase_id, trade_schemes.status,
+  courier_ledger_transactions.order_id, stock_transfer_items.product_id,
+  sale_returns.order_id, sale_return_items.product_id, claim_items.product_id.
+* [SCHEMA-M4] MEDIUM: Wrong Drizzle relations() cardinality (`one()` instead of `many()`
+  on ordersRelations.ledgerTransaction & purchasesRelations.ledgerTransaction).
+* [SCHEMA-M5] MEDIUM: numeric(10,2) max 99,999,999.99 vs Zod max 100,000,000 (22003 500);
+  cashRegisterSessions.registerDate stored as varchar(20); naive timestamps (no TZ);
+  5 redundant non-unique indexes on `.unique()` columns; demoUsers table in prod schema.
+* [BUG-M1] MEDIUM: Controlled decimal inputs strip trailing '.' in purchase-entry-form,
+  excel-purchase-import (paidAmount), sale-returns-view, stock-transfers-view,
+  branch-settlement-view; parseInt truncates decimals in LedgerView.
+* [BUG-M2] MEDIUM: Weak Date.now()/slice(-6) IDs & 24-bit invoiceNumbers cause collisions
+  (bank-accounts, customers, couriers, riders location logs, notifications,
+  trade-schemes, orders, purchases, excel-purchase-import).
+* [BUG-M3] MEDIUM: Multi-model bikeModel ("70cc, 100cc") breaks exact eq() filter in
+  GET /api/products; GET /api/products & excel-purchase-import ignore trade_schemes
+  validFrom/validTo expiry dates!
+* [BUG-M4] MEDIUM: parseReceiptDescription TAG_BANK regex eats arbitrary user notes
+  ending in `[a - b]`; PATCH /api/cash-receiving/[id] ignores paymentMode for
+  customer receipts and wipes note from bank description.
+* [BUG-M5] MEDIUM: PUT /api/vendors/[id] wipes nullable fields to null and resets
+  'Inactive' -> 'Active' on partial update.
+* [BUG-M6] MEDIUM: GET /api/cash-receiving silently caps combined results at 40;
+  GET /api/bank-accounts/[id]/ledger searches in JS after LIMIT 300;
+  GET /api/stock-transfers filters branch in JS after LIMIT 100.
+* [BUG-M7] MEDIUM: PATCH /api/claims wipes companyNote & returns 200 on 0 rows;
+  Mark Sent to Company bulk-updates ALL visible pending claims with no confirmation!
+* [BUG-M8] MEDIUM: Notifications mark-as-unread always sets isRead=true;
+  Offline riders render green "Idle / Available" on Map.tsx;
+  TeamOnDuty shows green badge for 'on-leave' members.
+* [BUG-M9] MEDIUM: PATCH /api/orders & PATCH /api/purchases/[id] skip duplicate
+  checks / ignore `product_branch_stock` 0-row updates;
+  stock-transfers `GET /api/branches/settlement` accepts '2026-99' & allows same branch.
+* [BUG-M10] MEDIUM: Conflicting deployment configs — wrangler.jsonc (Cloudflare OpenNext)
+  vs package.json (`next build`, no @opennextjs/cloudflare), @vercel/blob, and
+  Next 16 cacheComponents (Node.js runtime required).
+
+================================================================================
+SECTION 5: ERROR HANDLING GAPS
+================================================================================
+
+* [ERR-H1] HIGH: recordBankTransaction() silently returns null when bankAccountId
+  is invalid/missing — committing orders, purchases, recoveries, payouts, refunds,
+  and courier settlements with ZERO bank ledger update!
+  (Location: src/lib/bank-ledger.ts:44-46)
+* [ERR-H2] HIGH: False-success optimistic UI before server confirmation (no onError!)
+  - LedgerView handleSaveRecovery: closes modal, clears inputs, flashes success,
+    and enables WhatsApp "Payment Received" button BEFORE mutation completes!
+  - AddMemberSheet: fake 1.1s delay, shows "Saved!" even on 409/500 failure!
+  - AppHeader & 3 other clipboard copy buttons: uncaught rejected Promise still
+    shows "Copied!" checkmark on HTTP LAN.
+* [ERR-H3] HIGH: Silent mutation failures (zero onError / ignored !res.ok)
+  - VendorLedgerModal handleRecordPayment: swallows ALL 4xx/5xx silently.
+  - CouriersView: save/delete/settle have zero onError; isError shows "No Couriers".
+  - TradeSchemesView: zero onError; Save lacks disabled={isPending}.
+  - ProductsView: delete/stock mutations have zero onError; bulk delete loop lacks
+    try/catch and pending state; product-table pin toggle swallows 403/errors.
+  - CashRegisterView: postAction clears entryAmount/entryDesc even on failure;
+    delete_entry has no confirmation dialog; loadRegister ignores !res.ok.
+  - Rider mobile page: failed GPS POSTs give zero warning ("Tracking Active" lie).
+  - NotificationsView / TeamView / AttendanceView / History / SystemHealth /
+    TopSellingView / BalanceSheetView / AgingReportView / DashboardStats /
+    BankAccountsView / PurchaseEntryForm / StockTransfersView / OrderView:
+    missing isError UIs or unchecked res.ok — failures masquerade as empty/"Rs. 0"!
+* [ERR-H4] HIGH: Missing double-submit locks on financial mutations
+  - LedgerView recovery button, TradeSchemesView save button, OrderEditDialog &
+    OrderEditForm (re-enabled in finally during 900ms redirect window), no client
+    Idempotency-Key sent by Orders, Ledger, CashReceiving, Excel Import, SaleReturns.
+* [ERR-M1] MEDIUM: parseBackDateInput() throws plain Error -> HTTP 500 instead of 400
+  - Locations: orders, purchases, purchases/[id], sale-returns, sale-returns/[id],
+    customers/[id]/ledger, vendors/[id]/ledger, bank-accounts/[id]/ledger,
+    branches/settlement, stock-transfers, stock-transfers/[id].
+* [ERR-M2] MEDIUM: NaN query params (?page=abc, ?limit=abc) crash SQL with HTTP 500
+  - Locations: customers, customers/[id]/ledger, vendors, orders, products,
+    trade-schemes, aging, top-selling, attendance, notifications.
+* [ERR-M3] MEDIUM: Missing 404 checks on PUT/DELETE returning 200 OK
+  - Locations: staff-access DELETE, bank-accounts PUT/DELETE, couriers PUT/DELETE,
+    products/[id] DELETE (also FK 23503 returns 500 instead of 409),
+    reorder-list PATCH/DELETE, claims PATCH, riders/[id] PATCH.
+* [ERR-M4] MEDIUM: Unhandled popup-blocker silent returns & missing <input type="file"> reset
+  - Popup block silent in cash-receiving, sale-returns, stock-transfers.
+  - File input value not cleared after upload in CashReceiving, LedgerView,
+    EditReceiptDialog, ExcelPurchaseImport, ExcelProductUpload, Add/EditProductForm
+    (re-selecting same file fails to trigger onChange).
+* [ERR-M5] MEDIUM: GlobalError uses unstyled Tailwind tokens if layout CSS fails &
+  calls reset() instead of reload(); Error boundary claims "Your data has not
+  been modified" even after partial writes.
+* [ERR-L1] LOW: Overuse of blocking native alert()/confirm() instead of shadcn
+  AlertDialog/toast (CounterView, OrderEditDialog/Form, LedgerView,
+  BankAccountsView, CouriersView, StaffAccessView, Add/EditProductForm).
+
+================================================================================
+SECTION 6: BAD PRACTICES, PERFORMANCE, ARCHITECTURE & TOOLING
+================================================================================
+
+* [PERF-1] CounterView 1-second setInterval re-renders ENTIRE 3,303-line component
+  every second for a `currentTime` state value that is NEVER rendered in JSX!
+  (Location: src/components/Counter/counter-view.tsx:480-496)
+* [PERF-2] Non-sargable SQL `to_char(col AT TIME ZONE 'Asia/Karachi', 'YYYY-MM-DD') = $1`
+  in cash-register/route.ts forces full table scans instead of half-open PKT ranges.
+* [PERF-3] rebuildBankAccountBalance() updates EVERY historical row on every bank
+  tx while holding FOR UPDATE lock (O(N) write storm per online sale!).
+* [PERF-4] Full-table unpaginated reads into Node memory: balance-sheet, aging
+  (also risks 65,535 bind params), couriers, ledger ('walkin'), vendors/[id]/ledger,
+  reorder-list (loads entire product_branch_stock!), orders/route.ts (loads ALL
+  active trade_schemes), system-health (Blob list() caps at 1,000, no cursor).
+* [PERF-5] 5-second rider polling on /dashboard/map (720 req/hr per tab — keeps
+  Neon Serverless Postgres awake, defeating scale-to-zero!).
+* [PERF-6] Un-debounced search inputs firing DB query per keystroke in ProductsView,
+  BankLedgerModal, and ClaimManagementPanel.
+* [PERF-7] Correlated subquery `SELECT SUM(oi.quantity)` per product row against
+  unindexed order_items.product_id; N+1 sequential updates in transactions.
+* [ARCH-1] Giant God-Components & massive duplicated business logic:
+  - counter-view.tsx (3,303 lines), ledger-view.tsx (1,922), sale-returns-view.tsx (1,692),
+    edit-product-form.tsx (1,480), add-product-form.tsx (1,455),
+    excel-purchase-import.tsx (1,389), order-edit-dialog.tsx (1,284),
+    invoice-sheet.tsx (1,185), stock-transfers-view.tsx (1,182),
+    cash-receiving-view.tsx (1,175), purchase-entry-form.tsx (1,163).
+  - Discount/scheme/WhatsApp/bank-fetch/ledger-rebuild logic duplicated across
+    3–5 files each; add & edit product forms ~90% copy-pasted.
+* [ARCH-2] TypeScript & ESLint Debt:
+  - 457 lint issues (226 errors, 231 warnings), including 145 explicit `any`s,
+    193 unused vars, 53 React 19 `set-state-in-effect` cascading renders,
+    28 exhaustive-deps warnings, 1 render purity error (counter-view.tsx:1108),
+    1 immutability error (signup-form.tsx:84).
+  - 150 raw fetch() calls bypassing typed API client layer; missing API clients
+    for Vendors, Cash Register, Couriers; API route importing UI type OrderRecord.
+* [ARCH-3] Runtime / Config / Hygiene Issues:
+  - src/db.ts imports `dotenv/config` at runtime, throws at import time, and
+    creates WebSocket Pool with no `pool.on('error')` handler or max limit.
+  - Two toast libraries mounted simultaneously in src/app/layout.tsx (ui/toast + sonner).
+  - Dev/CLI packages in runtime `dependencies` (@neon/config, @neon/env,
+    @tanstack/react-query-devtools, dotenv, shadcn); missing `typecheck` script.
+  - src/seed.ts is broken against current schema (FREQUENT_CUSTOMERS=[] -> FK fail).
+  - Duplicate "System health" sidebar entry; ~60 <TooltipProvider> instances per
+    OrderTable page; 19 console.log statements; eslint/tsconfig/.gitignore miss
+    .open-next/ and scratch/.
+  - bill-pdf.ts uses jsPDF helvetica (mojibake on Urdu/emojis!) and regex fails
+    to strip CounterView's `[🔒 Fixed Rate]` tag.
+  - product-detail-dialog.tsx / product-search-select.tsx accessibility & image
+    `sizes` warnings; signup-form password toggle tabIndex={-1} & no aria-label.
+
+================================================================================
+SECTION 7: GOOD PRACTICES ALREADY OBSERVED
+================================================================================
++ Monetary columns in src/schema.ts use numeric(10,2)/numeric(12,2) (never float/real)
+  and stock columns use integer.
++ Zero SQL injection (sql.raw = 0), zero dangerouslySetInnerHTML, zero eval/new Function,
+  zero @ts-ignore/@ts-nocheck, zero empty catch blocks.
++ Zero useState(new Date()) violations — dates consistently initialized in useEffect
+  for Next.js 16 cacheComponents compliance.
++ AppShell correctly wraps `await connection()` + getAdminSession() inside <Suspense>.
++ src/lib/security/html-escape.ts cleanly escapes all 6 metacharacters (& < > " ' `)
+  and IS used in CashReceiving, SaleReturns, ClaimManagementPanel, StockTransfers,
+  Ledger salesman sheet, and InvoiceSheet item/customer fields.
++ Strong password hashing in src/lib/password.ts (per-user 16-byte random salt +
+  scrypt + timingSafeEqual) and SHA-256 + timingSafeEqual for admin login.
++ Session cookies hardened (httpOnly, sameSite: strict, secure in production) and
+  BETTER_AUTH_SECRET enforces >=16 chars with no hardcoded fallback secret.
++ Better Auth has disableSignUp: true; upload endpoint verifies MIME allowlist
+  (no SVG/HTML), UUID filenames, folder allowlist, and magic bytes.
++ Dynamic imports for jsPDF + jspdf-autotable keep initial client bundles lean.
++ ACID transactions (`getTxDb().transaction`) already used in 15 core financial
+  API routes (orders, purchases/[id], sale-returns, stock-transfers, cash-receiving,
+  bank-accounts ledger, customers/vendors ledger, couriers/settle, products/stock).
++ Server-side price recomputation for staff on POST /api/orders; isAllowedBlobUrl
+  validates paymentProofUrl; requireMasterAdmin properly enforced on staff-access,
+  products/pin, reorder-list, bank-accounts writes, orders/[id], sale-returns/[id].
++ src/lib/date-utils.ts properly guards calendar rollovers (e.g. Feb 31).
++ Strict TypeScript ("strict": true) passes `npx tsc --noEmit` with 0 errors.
++ .env and .neon are properly excluded by .gitignore and NOT tracked in git.
++ Clean AlertDialog usage across VendorDeleteDialog, TeamCard, AttendanceTable,
+  RiderDispatchPanel; neon.ts sets 7d TTL on preview branches.
+
+================================================================================
+SECTION 8: RECOMMENDED PHASED REMEDIATION ROADMAP
+================================================================================
+
+PHASE 1 — STOP-BLEEDING (Security, Active Data Loss, Financial Emergencies)
+  1. Delete scratch/clean_schemes.js & scratch/check.js from git; add to .gitignore.
+  2. Fix LedgerView openEditCustomer (map customerType, paymentMethod,
+     defaultDiscountPercent; stop saving "--").
+  3. Fix CashRegister close_register (subtract customerCashPayouts &
+     saleReturnCashRefunds) and align UI KPI card + PDF summary.
+  4. Fix Attendance trash icon (add DELETE /api/attendance/[id]; never delete employee!).
+  5. Fix Open Redirect on /auth login, invoice-sheet.tsx:493-495 XSS, and
+     notifications actionUrl validation.
+  6. Enforce real RBAC: pass allowedPages into isStaffApiAllowed(), rename
+     requireAdmin -> requireSession, enforce requireMasterAdmin on all admin routes,
+     enforce staff caps on POST /api/orders & POST /api/sale-returns, strip
+     costPrice/balances/IBANs from staff reads.
+  7. Guard DELETE/PATCH /api/cash-receiving/[id] (isCustomerReceiptType, block walkin,
+     preserve omitted paymentMode & transactionDate).
+  8. Fix Excel price parser ("Rs. 1,200.50" -> 0.12), TradeSchemes wrong-product
+     bug, AddProduct listingType/brand/fake Draft button, and VendorLedgerView
+     OPENING WhatsApp button.
+
+PHASE 2 — FINANCIAL INTEGRITY, ATOMICITY & CROSS-PAGE SYNC
+  1. Add UNIQUE(product_id, branch_id), UNIQUE(vendor_id, invoice_number),
+     UNIQUE(branch_id, register_date), UNIQUE(employee_id, attendance_date),
+     and partial UNIQUE on reorder_queue(product_id, branch_id) WHERE status='pending'.
+  2. Move ALL balance/stock/status checks + FOR UPDATE locks INSIDE transactions
+     (orders, purchases, sale-returns, stock-transfers, vendors/ledger, couriers/settle,
+     products/stock, customers/[id]). Switch financial FKs from cascade -> restrict.
+  3. Add branchId to customer_ledger_transactions & vendor_ledger_transactions
+     (fixes triple-counted Cash Register & Balance Sheet!); fix Open session cash
+     in Balance Sheet; add bankAccountId + subtotal/discount to sale_returns.
+  4. Unify Order calculations (netBill in OrderTable/OrderStats, Credit/Khata reset
+     & COD option in edit UIs, standardRate in GET /api/orders, remove fabricated
+     freeQuantity on GET, fix COD/Cancelled balance & Fixed-rate discount ratio in
+     InvoiceSheet/bill-pdf/CounterView, parseFloat instead of parseInt).
+  5. Make Vendor/Purchase/SaleReturn/BranchSettlement bank payouts atomic and
+     reversible; throw in recordBankTransaction when bankAccountId missing.
+  6. Standardize PKT (+05:00) date helpers across ALL SQL/API/UI filters and
+     migrate DB timestamps to timestamptz.
+  7. Complete query-keys.ts, fix stats.tsx key mismatch, lower default staleTime
+     (15-30s), centralize invalidation helpers, migrate Vendors/StockTransfers/
+     CustomerSearchSelect/BankAccounts/Couriers to TanStack Query.
+  8. Fix Aging day-28 boundary, TopSelling freeQuantity/highlights/CSV export,
+     DashboardAnalytics off-by-one window, Attendance daily date filter & fake
+     "Mark All Present", and ?customerId= / ?fromReorder=true links.
+
+PHASE 3 — SECURITY HARDENING, SESSIONS & DEPENDENCIES
+  1. Add sessionVersion revocation on staff_accounts + fix Better Auth fallback.
+  2. Fix rider device-token creation/rotation/fragment passing & rate-limit GPS pings.
+  3. Move login rate-limiter & idempotency keys to Redis/PostgreSQL.
+  4. Replace xlsx@0.18.5; make financial blob uploads private/authenticated;
+     enforce Content-Length, zip/sheet/row limits, PDF destroy(), and CSV hygiene.
+  5. Enforce strict CSP + HSTS + exact Blob hostname in next.config.ts.
+  6. Sanitize all API error responses (zero leaked DB errors); add Zod validation
+     everywhere; fix NaN query params and parseBackDateInput 400 mapping.
+  7. Resolve deployment target mismatch (wrangler.jsonc vs Vercel Node.js).
+
+PHASE 4 — PERFORMANCE, CLEANUP & ENGINEERING EXCELLENCE
+  1. Add missing DB indexes (esp. order_items.product_id, orders.created_at,
+     trade_schemes.status); fix non-sargable SQL to_char & bank-ledger O(N) rebuild.
+  2. Remove 1s CounterView setInterval; debounce searches; reduce 5s rider polling;
+     paginate Vendors, Purchases, Notifications, Cash Receiving, Bank Ledger.
+  3. Replace hardcoded branches/phones/owners/telemetry (System Health,
+     support-activity.tsx, latest-change.tsx, AppHeader bell) with real DB queries.
+  4. Delete dead template leftovers (testimonials.tsx, USD formater.ts, unused
+     INITIAL_* mock arrays); remove duplicate toast library & runtime dev deps.
+  5. Split God-components and extract shared calculation/WhatsApp/print helpers;
+     resolve all 457 ESLint problems and eliminate `any` types; add automated
+     unit tests for all money/discount/scheme/ledger/aging/cash-register formulas.
+
+================================================================================
+END OF FULL PROJECT INSPECTION REPORT
+================================================================================

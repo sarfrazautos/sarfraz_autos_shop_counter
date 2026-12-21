@@ -23,6 +23,7 @@ import {
   isCustomerReceiptType,
   isOutflowType,
   modeFromReceiptType,
+  modeFromVendorPaymentMode,
   parseReceiptDescription,
   roundMoney,
   vendorPaymentModeFromMode,
@@ -79,11 +80,15 @@ export async function PATCH(
     const input = parsedBody.data;
     const newAmount = roundMoney(input.amount);
 
-    let effectiveDate: Date;
-    try {
-      effectiveDate = parseBackDateInput(input.transactionDate ?? undefined);
-    } catch {
-      return NextResponse.json({ success: false, error: 'Invalid receipt date' }, { status: 400 });
+    const hasExplicitDate =
+      typeof input.transactionDate === 'string' && input.transactionDate.trim().length > 0;
+    let parsedDate: Date | null = null;
+    if (hasExplicitDate) {
+      try {
+        parsedDate = parseBackDateInput(input.transactionDate!.trim());
+      } catch {
+        return NextResponse.json({ success: false, error: 'Invalid receipt date' }, { status: 400 });
+      }
     }
 
     const customerTx = await db.query.customerLedgerTransactions.findFirst({
@@ -96,7 +101,7 @@ export async function PATCH(
         customerTx,
         input,
         newAmount,
-        effectiveDate,
+        effectiveDate: parsedDate ?? customerTx.transactionDate,
         actorEmail: authCheck.user.email,
       });
     }
@@ -111,7 +116,7 @@ export async function PATCH(
         vendorTx,
         input,
         newAmount,
-        effectiveDate,
+        effectiveDate: parsedDate ?? vendorTx.transactionDate,
         actorEmail: authCheck.user.email,
       });
     }
@@ -153,6 +158,21 @@ async function updateCustomerReceipt(args: {
       {
         success: false,
         error: 'This receipt belongs to a sale order. Edit the order from the Orders screen instead.',
+      },
+      { status: 409 }
+    );
+  }
+  if (customerTx.customerId === 'walkin') {
+    return NextResponse.json(
+      { success: false, error: 'Walk-in transactions cannot be edited from Cash Receiving.' },
+      { status: 400 }
+    );
+  }
+  if (!isCustomerReceiptType(customerTx.transactionType)) {
+    return NextResponse.json(
+      {
+        success: false,
+        error: `Ledger entry "${customerTx.transactionType}" cannot be edited from Cash Receiving.`,
       },
       { status: 409 }
     );
@@ -324,7 +344,7 @@ async function updateVendorPayout(args: {
     return NextResponse.json({ success: false, error: 'Vendor not found' }, { status: 404 });
   }
 
-  const mode: PaymentMode = input.paymentMode ?? 'Cash';
+  const mode: PaymentMode = input.paymentMode ?? modeFromVendorPaymentMode(vendorTx.paymentMode);
   const wantsBank = mode === 'Online / Bank';
   const wantsCheque = mode === 'Cheque';
   const meta = parseReceiptDescription(vendorTx.description);
@@ -524,6 +544,18 @@ export async function DELETE(
           { status: 400 }
         );
       }
+      if (customerTx.customerId === 'walkin') {
+        return NextResponse.json(
+          { success: false, error: 'Walk-in transactions cannot be deleted from Cash Receiving.' },
+          { status: 400 }
+        );
+      }
+      if (!isCustomerReceiptType(customerTx.transactionType)) {
+        return NextResponse.json(
+          { success: false, error: `Ledger entry "${customerTx.transactionType}" cannot be deleted here.` },
+          { status: 409 }
+        );
+      }
 
       const customer = await db.query.customers.findFirst({
         where: eq(customers.id, customerTx.customerId),
@@ -626,7 +658,7 @@ export async function DELETE(
   } catch (error: unknown) {
     console.error('DELETE /api/cash-receiving/[id] error:', error);
     return NextResponse.json(
-      { success: false, error: error instanceof Error ? error.message : 'Failed to delete receipt' },
+      { success: false, error: 'Failed to delete receipt' },
       { status: 500 }
     );
   }

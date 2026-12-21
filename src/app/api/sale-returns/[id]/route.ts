@@ -140,8 +140,30 @@ export async function PATCH(
 				: rawReason || null;
 
 		await getTxDb().transaction(async (tx) => {
-			// 1. Reverse old claimItems or Normal Return stock
+			// Preserve existing claim dispatch metadata when editing a Claim return
+			const existingClaimsByProd = new Map<
+				string,
+				{ status: string; sentAt: Date | null; companyNote: string | null }
+			>();
 			if (existing.returnType === 'Claim') {
+				const prevClaims = await tx
+					.select({
+						productId: claimItems.productId,
+						status: claimItems.status,
+						sentAt: claimItems.sentAt,
+						companyNote: claimItems.companyNote,
+					})
+					.from(claimItems)
+					.where(eq(claimItems.returnId, existing.id));
+				for (const pc of prevClaims) {
+					if (pc.productId && !existingClaimsByProd.has(pc.productId)) {
+						existingClaimsByProd.set(pc.productId, {
+							status: pc.status,
+							sentAt: pc.sentAt,
+							companyNote: pc.companyNote,
+						});
+					}
+				}
 				await tx.delete(claimItems).where(eq(claimItems.returnId, existing.id));
 			} else {
 				const oldQtyByProd = new Map<string, number>();
@@ -198,9 +220,9 @@ export async function PATCH(
 						unitRate: row.unitRate,
 						lineTotal: (Number(row.lineTotal) * discountScale).toFixed(2),
 						reason: rawReason || null,
-						status: 'Pending',
-						sentAt: null,
-						companyNote: null,
+						status: existingClaimsByProd.get(row.productId)?.status || 'Pending',
+						sentAt: existingClaimsByProd.get(row.productId)?.sentAt ?? null,
+						companyNote: existingClaimsByProd.get(row.productId)?.companyNote ?? null,
 						claimDate: effectiveReturnDate,
 						createdAt: new Date(),
 					}))
@@ -357,7 +379,13 @@ export async function DELETE(
 			return NextResponse.json({ success: false, error: 'Sale return not found' }, { status: 404 });
 		}
 
+		let alreadyDeleted = false;
 		await getTxDb().transaction(async (tx) => {
+			const lockRes = await tx.execute(sql`SELECT id FROM sale_returns WHERE id = ${existing.id} FOR UPDATE`);
+			if (!lockRes.rows || lockRes.rows.length === 0) {
+				alreadyDeleted = true;
+				return;
+			}
 			// 1. Reverse claimItems or Normal Return stock
 			if (existing.returnType === 'Claim') {
 				await tx.delete(claimItems).where(eq(claimItems.returnId, existing.id));
@@ -417,6 +445,10 @@ export async function DELETE(
 			// 4. Delete saleReturn (cascade deletes saleReturnItems)
 			await tx.delete(saleReturns).where(eq(saleReturns.id, existing.id));
 		});
+
+		if (alreadyDeleted) {
+			return NextResponse.json({ success: false, error: 'Sale return already deleted' }, { status: 404 });
+		}
 
 		return NextResponse.json({
 			success: true,

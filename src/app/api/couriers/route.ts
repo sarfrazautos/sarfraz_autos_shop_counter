@@ -1,4 +1,4 @@
-import { requireAdmin } from '@/lib/session';
+import { requireAdmin, requirePermission } from '@/lib/session';
 import { NextRequest, NextResponse } from 'next/server';
 import { db } from '@/db';
 import { couriers, courierLedgerTransactions } from '@/schema';
@@ -6,47 +6,61 @@ import { eq, desc } from 'drizzle-orm';
 
 export async function GET(req: NextRequest) {
   try {
-    const authCheck = await requireAdmin(req);
+    const authCheck = await requirePermission(req, ['counter', 'orders']);
     if (authCheck.errorResponse) return authCheck.errorResponse;
 
+    const isAdmin = authCheck.user.userType === 'admin';
     const { searchParams } = new URL(req.url);
     const activeOnly = searchParams.get('active') === 'true';
 
     const rows = await db.query.couriers.findMany({
       where: activeOnly ? eq(couriers.isActive, true) : undefined,
       orderBy: [desc(couriers.createdAt)],
-      with: {
-        transactions: {
-          orderBy: [desc(courierLedgerTransactions.transactionDate)],
-        },
-      },
+      with: isAdmin
+        ? {
+            transactions: {
+              orderBy: [desc(courierLedgerTransactions.transactionDate)],
+            },
+          }
+        : undefined,
     });
 
-    const formatted = rows.map((c) => ({
-      id: c.id,
-      name: c.name,
-      contactPhone: c.contactPhone || '',
-      defaultDeductionPercent: Number(c.defaultDeductionPercent || 0),
-      currentBalance: Number(c.currentBalance || 0),
-      isActive: c.isActive,
-      notes: c.notes || '',
-      createdAt: c.createdAt,
-      transactions: (c.transactions || []).map((tx) => ({
-        id: tx.id,
-        courierId: tx.courierId,
-        orderId: tx.orderId,
-        invoiceNumber: tx.invoiceNumber,
-        transactionType: tx.transactionType,
-        grossAmount: Number(tx.grossAmount || 0),
-        deductionPercent: Number(tx.deductionPercent || 0),
-        deductionAmount: Number(tx.deductionAmount || 0),
-        netAmount: Number(tx.netAmount || 0),
-        runningBalance: Number(tx.runningBalance || 0),
-        bankAccountName: tx.bankAccountName || '',
-        description: tx.description,
-        transactionDate: tx.transactionDate,
-      })),
-    }));
+    const formatted = rows.map((c) => {
+      if (!isAdmin) {
+        return {
+          id: c.id,
+          name: c.name,
+          defaultDeductionPercent: Number(c.defaultDeductionPercent || 0),
+          isActive: c.isActive,
+        };
+      }
+      const cWithTx = c as typeof c & { transactions?: (typeof courierLedgerTransactions.$inferSelect)[] };
+      return {
+        id: c.id,
+        name: c.name,
+        contactPhone: c.contactPhone || '',
+        defaultDeductionPercent: Number(c.defaultDeductionPercent || 0),
+        currentBalance: Number(c.currentBalance || 0),
+        isActive: c.isActive,
+        notes: c.notes || '',
+        createdAt: c.createdAt,
+        transactions: (cWithTx.transactions || []).map((tx) => ({
+          id: tx.id,
+          courierId: tx.courierId,
+          orderId: tx.orderId,
+          invoiceNumber: tx.invoiceNumber,
+          transactionType: tx.transactionType,
+          grossAmount: Number(tx.grossAmount || 0),
+          deductionPercent: Number(tx.deductionPercent || 0),
+          deductionAmount: Number(tx.deductionAmount || 0),
+          netAmount: Number(tx.netAmount || 0),
+          runningBalance: Number(tx.runningBalance || 0),
+          bankAccountName: tx.bankAccountName || '',
+          description: tx.description,
+          transactionDate: tx.transactionDate,
+        })),
+      };
+    });
 
     return NextResponse.json({
       success: true,
@@ -55,7 +69,7 @@ export async function GET(req: NextRequest) {
   } catch (error: any) {
     console.error('GET /api/couriers error:', error);
     return NextResponse.json(
-      { success: false, error: error.message || 'Failed to fetch couriers' },
+      { success: false, error: 'Failed to fetch couriers' },
       { status: 500 }
     );
   }
@@ -109,7 +123,7 @@ export async function POST(req: NextRequest) {
   } catch (error: any) {
     console.error('POST /api/couriers error:', error);
     return NextResponse.json(
-      { success: false, error: error.message || 'Failed to create courier' },
+      { success: false, error: 'Failed to create courier' },
       { status: 500 }
     );
   }
@@ -143,11 +157,15 @@ export async function PUT(req: NextRequest) {
       .where(eq(couriers.id, id))
       .returning();
 
+    if (!updated) {
+      return NextResponse.json({ success: false, error: 'Courier not found' }, { status: 404 });
+    }
+
     return NextResponse.json({ success: true, data: updated });
   } catch (error: any) {
     console.error('PUT /api/couriers error:', error);
     return NextResponse.json(
-      { success: false, error: error.message || 'Failed to update courier' },
+      { success: false, error: 'Failed to update courier' },
       { status: 500 }
     );
   }
@@ -164,12 +182,15 @@ export async function DELETE(req: NextRequest) {
       return NextResponse.json({ success: false, error: 'Courier ID is required' }, { status: 400 });
     }
 
-    await db.delete(couriers).where(eq(couriers.id, id));
+    const deleted = await db.delete(couriers).where(eq(couriers.id, id)).returning({ id: couriers.id });
+    if (deleted.length === 0) {
+      return NextResponse.json({ success: false, error: 'Courier not found' }, { status: 404 });
+    }
     return NextResponse.json({ success: true });
   } catch (error: any) {
     console.error('DELETE /api/couriers error:', error);
     return NextResponse.json(
-      { success: false, error: error.message || 'Failed to delete courier' },
+      { success: false, error: 'Failed to delete courier' },
       { status: 500 }
     );
   }

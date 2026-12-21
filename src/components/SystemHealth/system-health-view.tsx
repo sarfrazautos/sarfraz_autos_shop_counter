@@ -50,19 +50,25 @@ export function SystemHealthView() {
 			limitFormatted: media?.limitFormatted || "1.0 GB",
 			percentUsed: media?.percentUsed ?? 0.0,
 			tier: "Hobby Free Tier",
-			status: (media?.percentUsed ?? 0) > 85 ? "warning" : "healthy",
-			details: `${media?.availableFormatted || "1.0 GB remaining"} • ${media?.filesCount ?? 0} files (Store: ${media?.storeId ? media.storeId.slice(0, 10) + '...' : 'Connected'})`,
+			status:
+				media?.status === "degraded" || media?.status === "unconfigured"
+					? "warning"
+					: (media?.percentUsed ?? 0) > 85
+					? "warning"
+					: "healthy",
+			details: `${media?.availableFormatted || "1.0 GB remaining"} • ${media?.filesCount ?? 0} files (Store: ${media?.storeId || "Unknown"})`,
 		};
 
+		const counts = healthData?.data?.counts;
 		const edgeQuota: StorageQuota = {
 			service: "Vercel Edge Bandwidth (Fast Data Transfer)",
-			purpose: "Image CDN delivery, API response streaming & asset caching",
-			usedFormatted: "18.4 GB",
-			limitFormatted: "100 GB",
-			percentUsed: 18.4,
-			tier: "Free Tier (Hobby)",
+			purpose: "Live catalog, orders & customers stored in Postgres",
+			usedFormatted: `${(counts?.orders ?? 0).toLocaleString()} orders`,
+			limitFormatted: `${(counts?.products ?? 0).toLocaleString()} parts`,
+			percentUsed: 0,
+			tier: "Bandwidth not exposed via Hobby API",
 			status: "healthy",
-			details: "81.6 GB left of 100 GB monthly fast data transfer",
+			details: `${(counts?.customers ?? 0).toLocaleString()} customers • ${db?.tablesCount ?? 0} DB tables`,
 		};
 
 		return [dbQuota, mediaQuota, edgeQuota];
@@ -90,8 +96,8 @@ export function SystemHealthView() {
 					pingLatency: n.pingLatency,
 					status: n.status as any,
 					lastSyncTime: "Just now",
-					todayTransactions: 142,
-					activeStaffCount: 3,
+					todayTransactions: n.todayTransactions ?? 0,
+					activeStaffCount: 0,
 					syncHealth: n.syncHealth,
 				}))
 			);

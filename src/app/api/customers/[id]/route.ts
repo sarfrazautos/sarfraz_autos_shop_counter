@@ -1,8 +1,9 @@
 import { requireAdmin } from '@/lib/session';
 import { NextRequest, NextResponse } from 'next/server';
-import { db } from '@/db';
+import { db, getTxDb } from '@/db';
 import { customers, customerLedgerTransactions, orders } from '@/schema';
-import { eq, desc, and, asc } from 'drizzle-orm';
+import { eq, desc, and, asc, sql } from 'drizzle-orm';
+import { rebuildCustomerLedgerBalances } from '@/lib/customers/recalculate-customer-ledger';
 
 export async function GET(
   _req: NextRequest,
@@ -120,67 +121,51 @@ export async function PUT(
 
     if (openingBalance !== undefined) {
       const newOpeningBal = Math.max(0, parseFloat(openingBalance) || 0);
-      const oldOpeningBal = Number(existing.openingBalance) || 0;
-      const diff = newOpeningBal - oldOpeningBal;
-      const newCurrentBal = Math.max(0, (Number(existing.currentBalance) || 0) + diff);
-
       updatePayload.openingBalance = newOpeningBal.toFixed(2);
-      updatePayload.currentBalance = newCurrentBal.toFixed(2);
 
-      // Check if an Opening Balance transaction exists
-      const obTx = await db.query.customerLedgerTransactions.findFirst({
-        where: and(
-          eq(customerLedgerTransactions.customerId, id),
-          eq(customerLedgerTransactions.transactionType, 'Opening Balance')
-        ),
-      });
+      await getTxDb().transaction(async (tx) => {
+        await tx.execute(sql`SELECT id FROM customers WHERE id = ${id} FOR UPDATE`);
 
-      if (obTx) {
-        if (newOpeningBal > 0) {
-          await db
-            .update(customerLedgerTransactions)
-            .set({
-              debitAmount: newOpeningBal.toFixed(2),
-            })
-            .where(eq(customerLedgerTransactions.id, obTx.id));
-        } else {
-          // If new opening balance is 0, delete the OB transaction
-          await db
-            .delete(customerLedgerTransactions)
-            .where(eq(customerLedgerTransactions.id, obTx.id));
-        }
-      } else if (newOpeningBal > 0) {
-        await db.insert(customerLedgerTransactions).values({
-          id: `VCH-OB-${id}-${Date.now()}`,
-          customerId: id,
-          voucherNumber: `OB-${id}-${Math.floor(100 + Math.random() * 900)}`,
-          transactionType: 'Opening Balance',
-          description: 'Initial opening balance brought forward',
-          debitAmount: newOpeningBal.toFixed(2),
-          creditAmount: '0.00',
-          runningBalance: newOpeningBal.toFixed(2),
-          collectorName: existing.salesman || 'Counter Cashier',
-          transactionDate: existing.createdAt || new Date(),
+        const obTx = await tx.query.customerLedgerTransactions.findFirst({
+          where: and(
+            eq(customerLedgerTransactions.customerId, id),
+            eq(customerLedgerTransactions.transactionType, 'Opening Balance')
+          ),
         });
-      }
 
-      // Recalculate running balances across all transactions for this customer
-      const allTx = await db.query.customerLedgerTransactions.findMany({
-        where: eq(customerLedgerTransactions.customerId, id),
-        orderBy: [asc(customerLedgerTransactions.transactionDate), asc(customerLedgerTransactions.id)],
+        if (obTx) {
+          if (newOpeningBal > 0) {
+            await tx
+              .update(customerLedgerTransactions)
+              .set({ debitAmount: newOpeningBal.toFixed(2) })
+              .where(eq(customerLedgerTransactions.id, obTx.id));
+          } else {
+            await tx
+              .delete(customerLedgerTransactions)
+              .where(eq(customerLedgerTransactions.id, obTx.id));
+          }
+        } else if (newOpeningBal > 0) {
+          await tx.insert(customerLedgerTransactions).values({
+            id: `VCH-OB-${id}-${Date.now()}`,
+            customerId: id,
+            voucherNumber: `OB-${id}-${Math.floor(100 + Math.random() * 900)}`,
+            transactionType: 'Opening Balance',
+            description: 'Initial opening balance brought forward',
+            debitAmount: newOpeningBal.toFixed(2),
+            creditAmount: '0.00',
+            runningBalance: newOpeningBal.toFixed(2),
+            collectorName: existing.salesman || 'Counter Cashier',
+            transactionDate: existing.createdAt || new Date(),
+          });
+        }
+
+        const syncedBalance = await rebuildCustomerLedgerBalances(tx, id);
+        updatePayload.currentBalance = syncedBalance.toFixed(2);
+        await tx.update(customers).set(updatePayload).where(eq(customers.id, id));
       });
-
-      let running = 0;
-      for (const tx of allTx) {
-        running += Number(tx.debitAmount) - Number(tx.creditAmount);
-        await db
-          .update(customerLedgerTransactions)
-          .set({ runningBalance: running.toFixed(2) })
-          .where(eq(customerLedgerTransactions.id, tx.id));
-      }
+    } else if (Object.keys(updatePayload).length > 0) {
+      await db.update(customers).set(updatePayload).where(eq(customers.id, id));
     }
-
-    await db.update(customers).set(updatePayload).where(eq(customers.id, id));
 
     return NextResponse.json({
       success: true,

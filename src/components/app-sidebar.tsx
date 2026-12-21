@@ -69,6 +69,8 @@ export function AppSidebar({
 									className="size-8 group-data-[collapsible=icon]:opacity-0"
 									size="icon"
 									variant="outline"
+									render={<Link href="/dashboard/products" />}
+									nativeButton={false}
 								>
 									<SearchIcon />
 									<span className="sr-only">Search items</span>

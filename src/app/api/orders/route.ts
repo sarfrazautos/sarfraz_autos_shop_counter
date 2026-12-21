@@ -29,7 +29,7 @@ export async function GET(req: NextRequest) {
     if (authCheck.errorResponse) return authCheck.errorResponse;
 
     const { searchParams } = new URL(req.url);
-    const page = Math.max(1, parseInt(searchParams.get('page') || '1', 10));
+    const page = Math.max(1, parseInt(searchParams.get('page') || '1', 10) || 1);
     const pageSize = 12; // STRICT REQUIREMENT: 12 ITEMS PER PAGE
     const offset = (page - 1) * pageSize;
 
@@ -83,10 +83,19 @@ export async function GET(req: NextRequest) {
       },
     });
 
-    // Fetch active trade schemes to reconstruct any free bonus units delivered
-    const activeSchemes = await db.query.tradeSchemes.findMany({
-      where: eq(tradeSchemes.status, 'Active'),
-    });
+    // Fetch active trade schemes only for products present on this page
+    const orderProductIds = Array.from(
+      new Set(orderRows.flatMap((o) => o.items.map((i) => i.productId)).filter(Boolean))
+    );
+    const activeSchemes =
+      orderProductIds.length > 0
+        ? await db.query.tradeSchemes.findMany({
+            where: and(
+              eq(tradeSchemes.status, 'Active'),
+              inArray(tradeSchemes.productId, orderProductIds)
+            ),
+          })
+        : [];
     const schemeByProdId = new Map(activeSchemes.map((s) => [s.productId, s]));
 
     // Fetch ledger transactions for these orders and customer balances so Opening Balance is accurate on re-print
@@ -120,20 +129,9 @@ export async function GET(req: NextRequest) {
 
     const formatted = orderRows.map((o) => {
       const itemsList = o.items.map((i) => {
-        let freeQuantity = Number((i as { freeQuantity?: number }).freeQuantity) || 0;
-        if (freeQuantity === 0 && i.pricingTier !== 'Net Scheme') {
-          const sch = schemeByProdId.get(i.productId);
-          if (
-            sch &&
-            sch.schemeType === 'buy_x_get_y' &&
-            sch.buyQuantity > 0 &&
-            i.isSchemeApplied
-          ) {
-            freeQuantity = Math.floor(i.quantity / sch.buyQuantity) * sch.freeQuantity;
-          }
-        }
-
+        const freeQuantity = Number((i as { freeQuantity?: number }).freeQuantity) || 0;
         const sch = schemeByProdId.get(i.productId);
+        const standardRate = sch?.netSchemeRate ? Number(i.unitRate) : Number(i.unitRate);
         return {
           id: i.id,
           productId: i.productId,
@@ -141,6 +139,7 @@ export async function GET(req: NextRequest) {
           subLabel: `${i.sku} | ${i.bikeModel}`,
           quantity: i.quantity,
           rate: Number(i.unitRate),
+          standardRate,
           pricingTier: i.pricingTier,
           total: Number(i.lineTotal),
           freeQuantity: freeQuantity > 0 ? freeQuantity : undefined,
@@ -228,13 +227,12 @@ export async function GET(req: NextRequest) {
         openingBalance: (() => {
           const tx = txByOrderId.get(o.id);
           if (tx) {
-            return Math.max(
-              0,
-              Number(tx.runningBalance || 0) - Number(tx.debitAmount || 0) + Number(tx.creditAmount || 0)
+            return Number(
+              (Number(tx.runningBalance || 0) - Number(tx.debitAmount || 0) + Number(tx.creditAmount || 0)).toFixed(2)
             );
           }
           const cust = o.customerId ? custById.get(o.customerId) : undefined;
-          return cust ? Math.max(0, Number(cust.currentBalance || 0) - Number(o.netBalanceAdded || 0)) : 0;
+          return cust ? Number((Number(cust.currentBalance || 0) - Number(o.netBalanceAdded || 0)).toFixed(2)) : 0;
         })(),
         finalBalance: Number(o.netBalanceAdded || 0),
         status: o.orderStatus as 'Completed' | 'Pending' | 'In-Progress' | 'Cancelled',
@@ -396,12 +394,13 @@ export async function POST(req: NextRequest) {
 
       const wantsScheme = Boolean(it.isSchemeApplied || it.isSchemeActive) && Boolean(scheme);
       let effectiveUnitRate = baseRate;
-      let freeQty = Math.max(0, Math.round(Number(it.freeQuantity) || 0));
+      const isAdminUser = authCheck.user.userType === 'admin';
+      let freeQty = isAdminUser ? Math.max(0, Math.round(Number(it.freeQuantity) || 0)) : 0;
       let schemeRateStr: string | null = null;
       let pricingTierLabel = useRetail ? 'Retail' : 'Wholesale';
 
       const isAdminOverride =
-        authCheck.user.userType === 'admin' &&
+        isAdminUser &&
         typeof it.unitRate === 'number' &&
         Number.isFinite(it.unitRate) &&
         it.unitRate > 0;
@@ -419,7 +418,7 @@ export async function POST(req: NextRequest) {
           schemeRateStr = effectiveUnitRate.toFixed(2);
         }
       } else if (wantsScheme && scheme) {
-        if (scheme.schemeType === 'net_rate' && scheme.netSchemeRate) {
+        if (scheme.schemeType === 'net_rate' && scheme.netSchemeRate && it.quantity >= Math.max(1, Number(scheme.buyQuantity) || 1)) {
           effectiveUnitRate = Number(scheme.netSchemeRate);
           schemeRateStr = effectiveUnitRate.toFixed(2);
           pricingTierLabel = 'Net Scheme';
@@ -479,13 +478,36 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    if (authCheck.user.userType === 'staff' && cleanDiscount > 0) {
+      const allowedPct = existingCust
+        ? Math.min(100, Math.max(0, Number(existingCust.defaultDiscountPercent || 0)))
+        : 0;
+      const discountableSubtotal = itemRecords.reduce(
+        (sum, r) => (r.isFixedRate ? sum : sum + Number(r.lineTotal)),
+        0
+      );
+      const maxAllowedDiscount = Number(((discountableSubtotal * allowedPct) / 100).toFixed(2));
+      if (cleanDiscount > maxAllowedDiscount + 0.01) {
+        return NextResponse.json(
+          {
+            success: false,
+            error: `Staff discount cannot exceed customer default discount (${allowedPct}% = Rs. ${maxAllowedDiscount.toLocaleString()}).`,
+          },
+          { status: 403 }
+        );
+      }
+    }
+
     const cleanShipping = Number(shippingCharges.toFixed(2));
     const computedTotal = Math.max(0, Number((computedSubtotal - cleanDiscount + cleanShipping).toFixed(2)));
-    const cleanCash = Number(cashReceived.toFixed(2));
-    const cleanOnline = Number(onlineReceived.toFixed(2));
+    const isCodCourier = paymentMethod === 'COD / Courier' && Boolean(courierId);
+    const isCreditOrCod = paymentMethod === 'Credit / Khata' || paymentMethod === 'On Credit / COD' || isCodCourier;
+    const isCashOnly = paymentMethod === 'Cash on Counter' || paymentMethod === 'Cash';
+    const isOnlineOnly = paymentMethod === 'Online Transfer';
+    const cleanCash = isCreditOrCod || isOnlineOnly ? 0 : Number(cashReceived.toFixed(2));
+    const cleanOnline = isCreditOrCod || isCashOnly ? 0 : Number(onlineReceived.toFixed(2));
     const totalPaid = Number((cleanCash + cleanOnline).toFixed(2));
 
-    const isCodCourier = paymentMethod === 'COD / Courier' && Boolean(courierId);
     const computedChange = totalPaid > computedTotal ? Number((totalPaid - computedTotal).toFixed(2)) : 0;
     let computedNetBalanceAdded =
       isCodCourier

@@ -203,16 +203,31 @@ export function SaleReturnsView() {
 				: invSubtotal;
 			const discBase = invDiscountable > 0 ? invDiscountable : invSubtotal;
 			if (invDiscount > 0 && discBase > 0) {
-				const pct = Number(((invDiscount / discBase) * 100).toFixed(2));
-				setDiscountType("percent");
-				setDiscountInput(String(pct));
+				const rawPct = (invDiscount / discBase) * 100;
+				const roundedPct = Number(rawPct.toFixed(2));
+				const recomputedFromPct = Number(((discBase * roundedPct) / 100).toFixed(2));
+				if (Math.abs(recomputedFromPct - invDiscount) <= 0.05) {
+					setDiscountType("percent");
+					setDiscountInput(String(roundedPct));
+				} else {
+					setDiscountType("amount");
+					setDiscountInput(String(Number(invDiscount.toFixed(2))));
+				}
 			} else {
 				setDiscountInput("");
 			}
 			if (Array.isArray(ord.items)) {
+				let freeBonusLinesCount = 0;
 				setCart(
 					ord.items
-						.filter((it: { productId?: string }) => Boolean(it.productId))
+						.filter((it: { productId?: string; isFreeBonus?: boolean }) => {
+							if (!it.productId) return false;
+							if (it.isFreeBonus) {
+								freeBonusLinesCount += 1;
+								return false;
+							}
+							return true;
+						})
 						.map(
 							(it: {
 								productId: string;
@@ -223,22 +238,30 @@ export function SaleReturnsView() {
 								rate?: number;
 								unitRate?: number;
 								quantity?: number;
+								freeQuantity?: number;
 								isFixedRate?: boolean;
 							}) => {
 								const catalogProd = productByIdRef.current.get(it.productId);
 								const itemRate = Number(it.rate ?? it.unitRate ?? 0);
+								const paidQty = Number(it.quantity ?? 1);
+								const freeQty = Number(it.freeQuantity ?? 0);
+								if (freeQty > 0) freeBonusLinesCount += 1;
+								const effectiveRate =
+									freeQty > 0 && paidQty > 0
+										? Number(((itemRate * paidQty) / (paidQty + freeQty)).toFixed(2))
+										: itemRate;
 								const stdRate = Number(catalogProd?.price || itemRate);
 								const scheme = catalogProd?.tradeScheme || null;
 								const netRate = scheme ? calculateNetRate(stdRate, scheme) : stdRate;
-								const isNet = Boolean(scheme && Math.abs(itemRate - netRate) < 0.05);
+								const isNet = Boolean(scheme && Math.abs(itemRate - netRate) < 0.05) || freeQty > 0;
 								return {
 									productId: it.productId,
 									productName: it.name || it.productName || "Spare Part",
 									sku: it.sku || "SKU",
 									bikeModel: it.bikeModel || "Universal",
-									unitRate: itemRate,
+									unitRate: effectiveRate,
 									standardRate: stdRate,
-									quantity: Number(it.quantity ?? 1),
+									quantity: paidQty,
 									tradeScheme: scheme,
 									isNetScheme: isNet,
 									isFixedRate: Boolean(it.isFixedRate ?? catalogProd?.isFixedRate),
@@ -246,6 +269,11 @@ export function SaleReturnsView() {
 							}
 						)
 				);
+				if (freeBonusLinesCount > 0) {
+					toast.info(
+						`Invoice includes ${freeBonusLinesCount} free/bonus item(s); unit rates were adjusted to effective net rate.`
+					);
+				}
 			}
 			toast.success(`Loaded Invoice #${ord.invoiceNumber} items into Sale Return`);
 		} catch {
@@ -707,7 +735,7 @@ export function SaleReturnsView() {
 			`• Qty Returned: ${ret.totalQuantity} pcs\n` +
 			`• Return Credit/Refund: Rs. ${ret.totalAmount.toLocaleString()} (${ret.refundMode})\n\n` +
 			`JazakAllah!`;
-		window.open(`https://wa.me/${waPhone}?text=${encodeURIComponent(msg)}`, "_blank");
+		window.open(`https://wa.me/${waPhone}?text=${encodeURIComponent(msg)}`, "_blank", "noopener,noreferrer");
 	};
 
 	return (

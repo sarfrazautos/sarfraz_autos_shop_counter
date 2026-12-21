@@ -10,7 +10,7 @@ export function OrderStatsCards({ orders }: OrderStatsProps) {
 	const totalOrders = orders.length;
 	const totalRevenue = orders
 		.filter((o) => o.status !== "Cancelled")
-		.reduce((sum, o) => sum + o.totalAmount, 0);
+		.reduce((sum, o) => sum + (o.netBill ?? o.totalAmount), 0);
 	const pendingCount = orders.filter((o) => o.status === "Pending" || o.status === "In-Progress").length;
 
 	return (

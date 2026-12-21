@@ -341,7 +341,11 @@ export function StockTransfersView() {
 	const openEditModal = (trf: StockTransferRecord) => {
 		setEditingTransfer(trf);
 		setEditRemarks(trf.remarks || "");
-		setEditDate(new Date(trf.transferDate).toISOString().split("T")[0]);
+		setEditDate(
+			new Date(new Date(trf.transferDate).getTime() + 5 * 60 * 60 * 1000)
+				.toISOString()
+				.split("T")[0]
+		);
 		setEditItems(
 			trf.items.map((it) => {
 				const cost = Number(it.unitCost || 0);
@@ -685,7 +689,7 @@ export function StockTransfersView() {
 						<tbody className="divide-y">
 							{cart.length === 0 ? (
 								<tr>
-									<td colSpan={9} className="py-8 text-center text-muted-foreground">
+									<td colSpan={10} className="py-8 text-center text-muted-foreground">
 										<Package className="size-6 mx-auto mb-1 opacity-40" />
 										Search and add items above to transfer stock between branches.
 									</td>
@@ -796,8 +800,11 @@ export function StockTransfersView() {
 														prev.map((c) => {
 															if (c.productId !== item.productId) return c;
 															const nextNet = !c.isNetScheme;
+															if (nextNet && (!c.freeQuantity || c.freeQuantity <= 0)) {
+																return c;
+															}
 															const buyQty = c.quantity || 10;
-															const freeQty = c.freeQuantity || 1;
+															const freeQty = c.freeQuantity || 0;
 															const nextCost = nextNet
 																? Number(((c.unitCost * buyQty) / (buyQty + freeQty)).toFixed(2))
 																: c.unitCost;

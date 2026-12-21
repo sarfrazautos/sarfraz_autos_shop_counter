@@ -59,7 +59,9 @@ export const usePosStore = create<PosState>()(
       setQuantity: (id, qty) =>
         set((state) => ({
           cart: state.cart.map((item) =>
-            item.id === id ? { ...item, quantity: Math.max(1, qty) } : item
+            item.id === id
+              ? { ...item, quantity: Number.isFinite(qty) && qty > 0 ? Math.floor(qty) : 1 }
+              : item
           ),
         })),
 
@@ -75,7 +77,11 @@ export const usePosStore = create<PosState>()(
           cart: state.cart.map((item) => {
             if (item.id !== id) return item;
             const newActive = !item.isSchemeActive;
-            const newRate = newActive ? item.schemeRate || item.wholesaleRate : item.wholesaleRate;
+            const fallbackRate =
+              item.pricingTier === "Retail" && item.retailRate > 0
+                ? item.retailRate
+                : item.wholesaleRate;
+            const newRate = newActive && item.schemeRate ? item.schemeRate : fallbackRate;
             return {
               ...item,
               isSchemeActive: newActive,

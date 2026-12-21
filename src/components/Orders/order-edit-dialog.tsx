@@ -801,6 +801,7 @@ export function OrderEditDialog({
 													<Input
 														type="number"
 														min={0}
+														step="any"
 														value={it.rate}
 														onChange={(e) =>
 															handleItemChange(idx, "rate", parseFloat(e.target.value) || 0)

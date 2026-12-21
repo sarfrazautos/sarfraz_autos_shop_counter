@@ -92,7 +92,7 @@ export function StorageMetricsCards({ quotas }: StorageMetricsProps) {
 				</CardContent>
 			</Card>
 
-			{/* 3. Edge Bandwidth */}
+			{/* 3. Live Records Summary (Bandwidth is not exposed by Vercel Hobby API) */}
 			<Card className="rounded-xl border bg-card p-4 shadow-2xs hover:shadow-xs transition-shadow">
 				<CardContent className="p-0 flex flex-col justify-between h-full gap-3">
 					<div className="flex items-start justify-between gap-2">
@@ -101,12 +101,12 @@ export function StorageMetricsCards({ quotas }: StorageMetricsProps) {
 								<Zap className="size-4" />
 							</div>
 							<div>
-								<h3 className="font-semibold text-xs text-foreground">Vercel Fast Edge CDN</h3>
-								<p className="text-[11px] text-muted-foreground">100 GB Fast Data Delivery</p>
+								<h3 className="font-semibold text-xs text-foreground">Live Database Records</h3>
+								<p className="text-[11px] text-muted-foreground">Real-time row counts from Neon</p>
 							</div>
 						</div>
 						<Badge variant="outline" className="text-[10px] bg-emerald-500/10 text-emerald-600 border-0 font-medium">
-							Fast CDN
+							Live Count
 						</Badge>
 					</div>
 
@@ -115,15 +115,8 @@ export function StorageMetricsCards({ quotas }: StorageMetricsProps) {
 							<span className="font-heading font-bold text-lg text-foreground">{bandwidthQuota.usedFormatted}</span>
 							<span className="text-muted-foreground font-mono text-[11px]">/ {bandwidthQuota.limitFormatted}</span>
 						</div>
-						<div className="h-2 w-full overflow-hidden rounded-full bg-muted">
-							<div
-								className="h-full rounded-full bg-amber-500 transition-all duration-300"
-								style={{ width: `${bandwidthQuota.percentUsed}%` }}
-							/>
-						</div>
-						<div className="flex items-center justify-between text-[11px] text-muted-foreground pt-0.5">
-							<span>{bandwidthQuota.percentUsed}% consumed</span>
-							<span className="font-medium text-foreground/80">{bandwidthQuota.details}</span>
+						<div className="flex items-center justify-between text-[11px] text-muted-foreground pt-2 border-t">
+							<span>{bandwidthQuota.details}</span>
 						</div>
 					</div>
 				</CardContent>

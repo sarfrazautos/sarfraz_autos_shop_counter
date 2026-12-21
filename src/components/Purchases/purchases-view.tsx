@@ -26,12 +26,14 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { PurchaseTable } from "./purchase-table";
 import type { PurchaseRecord } from "./types";
 import { BRANCHES } from "@/components/Counter/types";
 import { downloadPurchaseBillPdf } from "@/lib/bill-pdf";
 
 export function PurchasesView() {
+	const router = useRouter();
 	const [purchases, setPurchases] = useState<PurchaseRecord[]>([]);
 	const [isLoading, setIsLoading] = useState(true);
 	const [searchQuery, setSearchQuery] = useState("");
@@ -39,11 +41,17 @@ export function PurchasesView() {
 	const [selectedStatus, setSelectedStatus] = useState("all");
 	const [fromDate, setFromDate] = useState("");
 	const [toDate, setToDate] = useState("");
+	const [page, setPage] = useState(1);
+	const [totalPages, setTotalPages] = useState(1);
+	const [totalCount, setTotalCount] = useState(0);
 	const [todayLabel, setTodayLabel] = useState("");
 
 	useEffect(() => {
 		setTodayLabel(new Date().toLocaleDateString("en-GB"));
-	}, []);
+		if (typeof window !== "undefined" && new URLSearchParams(window.location.search).get("fromReorder") === "true") {
+			router.replace("/dashboard/purchases/new?fromReorder=true");
+		}
+	}, [router]);
 
 	// Detail Modal & Delete State
 	const [activePurchase, setActivePurchase] = useState<PurchaseRecord | null>(null);
@@ -76,6 +84,7 @@ export function PurchasesView() {
 		setIsLoading(true);
 		try {
 			const params = new URLSearchParams();
+			params.set("page", String(page));
 			if (searchQuery) params.set("search", searchQuery);
 			if (selectedBranch !== "all") params.set("branchId", selectedBranch);
 			if (selectedStatus !== "all") params.set("status", selectedStatus);
@@ -86,6 +95,10 @@ export function PurchasesView() {
 			const data = await res.json();
 			if (data.purchases) {
 				setPurchases(data.purchases);
+			}
+			if (data.pagination) {
+				setTotalPages(Math.max(1, Number(data.pagination.totalPages || 1)));
+				setTotalCount(Number(data.pagination.totalCount || 0));
 			}
 		} catch (err) {
 			console.error("Failed to fetch purchases:", err);
@@ -99,6 +112,10 @@ export function PurchasesView() {
 			fetchPurchases();
 		}, 300);
 		return () => clearTimeout(timer);
+	}, [page, searchQuery, selectedBranch, selectedStatus, fromDate, toDate]);
+
+	useEffect(() => {
+		setPage(1);
 	}, [searchQuery, selectedBranch, selectedStatus, fromDate, toDate]);
 
 	const handleDownloadPurchasePdf = async () => {
@@ -334,6 +351,36 @@ export function PurchasesView() {
 					onViewDetails={(p) => setActivePurchase(p)}
 					onDeletePurchase={(p) => setDeleteTarget(p)}
 				/>
+				{totalPages > 1 && (
+					<div className="flex items-center justify-between pt-3 px-1 text-xs text-muted-foreground">
+						<span>
+							Page <strong className="text-foreground">{page}</strong> of{" "}
+							<strong className="text-foreground">{totalPages}</strong> ({totalCount} total bills)
+						</span>
+						<div className="flex items-center gap-2">
+							<Button
+								type="button"
+								variant="outline"
+								size="sm"
+								disabled={page <= 1 || isLoading}
+								onClick={() => setPage((p) => Math.max(1, p - 1))}
+								className="h-7 text-xs cursor-pointer"
+							>
+								Previous
+							</Button>
+							<Button
+								type="button"
+								variant="outline"
+								size="sm"
+								disabled={page >= totalPages || isLoading}
+								onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+								className="h-7 text-xs cursor-pointer"
+							>
+								Next
+							</Button>
+						</div>
+					</div>
+				)}
 			</div>
 
 			{/* Purchase Bill Details Modal */}

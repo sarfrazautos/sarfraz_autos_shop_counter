@@ -2,6 +2,8 @@
 
 import { useState } from "react";
 import Link from "next/link";
+import { useQuery } from "@tanstack/react-query";
+import { queryKeys } from "@/lib/query-keys";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Separator } from "@/components/ui/separator";
@@ -15,15 +17,27 @@ export function AppHeader({ pathname }: { pathname?: string }) {
 	const activeItem = navLinks.find((item) => item.path === pathname);
 	const [copied, setCopied] = useState(false);
 
-	const handleCopyUrl = () => {
+	const { data: unreadData } = useQuery({
+		queryKey: queryKeys.notifications.unread(),
+		queryFn: async () => {
+			const res = await fetch("/api/notifications?page=1");
+			if (!res.ok) return { unreadCount: 0 };
+			return res.json();
+		},
+		staleTime: 60 * 1000,
+		retry: false,
+	});
+	const unreadCount = Number(unreadData?.unreadCount || 0);
+
+	const handleCopyUrl = async () => {
 		try {
-			if (typeof window !== "undefined") {
-				navigator.clipboard.writeText(window.location.href);
+			if (typeof window !== "undefined" && navigator.clipboard) {
+				await navigator.clipboard.writeText(window.location.href);
 				setCopied(true);
 				setTimeout(() => setCopied(false), 2000);
 			}
 		} catch {
-			// fallback
+			setCopied(false);
 		}
 	};
 
@@ -68,10 +82,12 @@ export function AppHeader({ pathname }: { pathname?: string }) {
 					nativeButton={false}
 				>
 					<BellIcon className="size-4" />
-					<span className="absolute -top-1 -right-1 flex size-2">
-						<span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-rose-400 opacity-75" />
-						<span className="relative inline-flex size-2 rounded-full bg-rose-500" />
-					</span>
+					{unreadCount > 0 && (
+						<span className="absolute -top-1 -right-1 flex size-2" title={`${unreadCount} unread notifications`}>
+							<span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-rose-400 opacity-75" />
+							<span className="relative inline-flex size-2 rounded-full bg-rose-500" />
+						</span>
+					)}
 				</Button>
 				<Separator
 					className="h-4 data-[orientation=vertical]:self-center"

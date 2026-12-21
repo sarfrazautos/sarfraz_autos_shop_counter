@@ -105,6 +105,7 @@ export async function GET(
         id: prod.id,
         sku: prod.sku,
         name: prod.name,
+        brand: prod.brand,
         category: prod.category,
         type: prod.listingType,
         bikeModel: prod.bikeModel,
@@ -186,8 +187,10 @@ export async function PUT(
 
     const {
       name,
+      brand,
       category,
       listingType,
+      type,
       bikeModel,
       costPrice,
       retailPrice,
@@ -201,6 +204,8 @@ export async function PUT(
       gulshanStock,
       dhaStock,
     } = body;
+
+    const resolvedListingType = listingType !== undefined ? listingType : type;
 
     // Check if price changed to record history
     if (
@@ -225,8 +230,9 @@ export async function PUT(
       .update(products)
       .set({
         name: name !== undefined ? name : existing.name,
+        brand: typeof brand === 'string' && brand.trim() ? brand.trim() : existing.brand,
         category: category !== undefined ? category : existing.category,
-        listingType: listingType !== undefined ? listingType : existing.listingType,
+        listingType: resolvedListingType !== undefined ? resolvedListingType : existing.listingType,
         bikeModel: bikeModel !== undefined ? bikeModel : existing.bikeModel,
         costPrice: costPrice !== undefined ? String(costPrice) : existing.costPrice,
         retailPrice: retailPrice !== undefined ? String(retailPrice) : existing.retailPrice,

@@ -1,11 +1,11 @@
 "use server";
 
 import crypto from "node:crypto";
-import { cookies } from "next/headers";
+import { cookies, headers } from "next/headers";
 import { eq } from "drizzle-orm";
 import { db } from "@/db";
 import { staffAccounts, teamMembers } from "@/schema";
-import { verifyPassword } from "@/lib/password";
+import { verifyPasswordAsync } from "@/lib/password";
 import {
 	ADMIN_COOKIE_NAME,
 	getDefaultLandingPath,
@@ -31,7 +31,18 @@ export async function loginAdminAction(data: {
 	const passwordInput = data.password || "";
 
 	const now = Date.now();
-	const tracker = failedLoginAttempts.get(emailInput || "__empty__");
+	if (failedLoginAttempts.size > 500) {
+		for (const [k, v] of failedLoginAttempts.entries()) {
+			if (now >= v.resetAt) failedLoginAttempts.delete(k);
+		}
+	}
+	const hdrs = await headers();
+	const ip =
+		hdrs.get("x-forwarded-for")?.split(",")[0]?.trim() ||
+		hdrs.get("x-real-ip")?.trim() ||
+		"unknown";
+	const rateKey = `${ip}::${emailInput || "__empty__"}`;
+	const tracker = failedLoginAttempts.get(rateKey);
 	if (tracker && now < tracker.resetAt && tracker.count >= MAX_FAILED_ATTEMPTS) {
 		return {
 			success: false,
@@ -86,7 +97,7 @@ export async function loginAdminAction(data: {
 			.where(eq(staffAccounts.email, emailInput))
 			.limit(1);
 
-		if (staffRow && staffRow.isActive && verifyPassword(passwordInput, staffRow.passwordHash)) {
+		if (staffRow && staffRow.isActive && (await verifyPasswordAsync(passwordInput, staffRow.passwordHash))) {
 			const pages = Array.isArray(staffRow.allowedPages) && staffRow.allowedPages.length > 0
 				? staffRow.allowedPages
 				: ["counter"];
@@ -109,12 +120,11 @@ export async function loginAdminAction(data: {
 	}
 
 	if (!authenticatedUser) {
-		const key = emailInput || "__empty__";
-		const prev = failedLoginAttempts.get(key);
+		const prev = failedLoginAttempts.get(rateKey);
 		if (!prev || now >= prev.resetAt) {
-			failedLoginAttempts.set(key, { count: 1, resetAt: now + LOGIN_WINDOW_MS });
+			failedLoginAttempts.set(rateKey, { count: 1, resetAt: now + LOGIN_WINDOW_MS });
 		} else {
-			failedLoginAttempts.set(key, { count: prev.count + 1, resetAt: prev.resetAt });
+			failedLoginAttempts.set(rateKey, { count: prev.count + 1, resetAt: prev.resetAt });
 		}
 		return {
 			success: false,
@@ -122,7 +132,7 @@ export async function loginAdminAction(data: {
 		};
 	}
 
-	failedLoginAttempts.delete(emailInput);
+	failedLoginAttempts.delete(rateKey);
 
 	const sessionToken = await signAdminSessionToken(authenticatedUser);
 
@@ -145,5 +155,7 @@ export async function loginAdminAction(data: {
 export async function logoutAdminAction() {
 	const cookieStore = await cookies();
 	cookieStore.delete(ADMIN_COOKIE_NAME);
+	cookieStore.delete("better-auth.session_token");
+	cookieStore.delete("__Secure-better-auth.session_token");
 	return { success: true };
 }

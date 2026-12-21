@@ -10,22 +10,22 @@ export async function GET(req: NextRequest) {
     if (authCheck.errorResponse) return authCheck.errorResponse;
 
     const { searchParams } = new URL(req.url);
-    const page = Math.max(1, parseInt(searchParams.get('page') || '1', 10));
-    const pageSize = Math.min(100, Math.max(1, parseInt(searchParams.get('pageSize') || '50', 10)));
+    const page = Math.max(1, parseInt(searchParams.get('page') || '1', 10) || 1);
+    const pageSize = Math.min(100, Math.max(1, parseInt(searchParams.get('pageSize') || '50', 10) || 50));
     const offset = (page - 1) * pageSize;
 
     const dateParam = searchParams.get('date');
+    const allDates = searchParams.get('allDates') === 'true';
     const branchId = searchParams.get('branchId');
     const status = searchParams.get('status');
 
     const today = new Date(Date.now() + 5 * 60 * 60 * 1000).toISOString().split('T')[0];
     const targetDate = dateParam || today;
-    void targetDate;
 
     const conditions = [];
 
-    if (dateParam) {
-      conditions.push(eq(attendanceRecords.attendanceDate, dateParam));
+    if (!allDates) {
+      conditions.push(eq(attendanceRecords.attendanceDate, targetDate));
     }
 
     if (branchId && branchId !== 'all') {

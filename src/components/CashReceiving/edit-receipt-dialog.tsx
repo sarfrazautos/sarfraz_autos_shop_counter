@@ -103,14 +103,16 @@ export function EditReceiptDialog({
 	const [error, setError] = useState<string | null>(null);
 
 	const amountNumber = Number(amount) || 0;
-	const difference = Number((amountNumber - receipt.amount).toFixed(2));
+	const rawDiff = Number((amountNumber - receipt.amount).toFixed(2));
+	const isCustomerPayout = !isVendor && receipt.direction === "OUT";
+	const difference = isCustomerPayout ? rawDiff : Number((-rawDiff).toFixed(2));
 
 	const handleUpload = async (file: File) => {
 		setIsUploading(true);
 		try {
 			const formData = new FormData();
 			formData.append("file", file);
-			formData.append("folder", "payment-slips");
+			formData.append("folder", "slips");
 			const res = await fetch("/api/upload", { method: "POST", body: formData });
 			const json = await res.json();
 			if (!res.ok || !json.success) throw new Error(json.error || "Upload failed");

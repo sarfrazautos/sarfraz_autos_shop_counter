@@ -45,7 +45,7 @@ export async function GET(
 
     const { id: customerId } = await params;
     const { searchParams } = new URL(req.url);
-    const page = Math.max(1, parseInt(searchParams.get('page') || '1', 10));
+    const page = Math.max(1, parseInt(searchParams.get('page') || '1', 10) || 1);
     const pageSize = 12; // STRICT REQUIREMENT: 12 ITEMS PER PAGE
     const offset = (page - 1) * pageSize;
 
@@ -72,11 +72,17 @@ export async function GET(
     }
 
     if (startDate) {
-      conditions.push(sql`${customerLedgerTransactions.transactionDate} >= ${new Date(startDate)}`);
+      const startDt = new Date(`${startDate}T00:00:00.000+05:00`);
+      if (!Number.isNaN(startDt.getTime())) {
+        conditions.push(sql`${customerLedgerTransactions.transactionDate} >= ${startDt}`);
+      }
     }
 
     if (endDate) {
-      conditions.push(sql`${customerLedgerTransactions.transactionDate} <= ${new Date(endDate)}`);
+      const endDt = new Date(`${endDate}T23:59:59.999+05:00`);
+      if (!Number.isNaN(endDt.getTime())) {
+        conditions.push(sql`${customerLedgerTransactions.transactionDate} <= ${endDt}`);
+      }
     }
 
     const whereClause = and(...conditions);
@@ -179,6 +185,13 @@ export async function POST(
     } = parsed.data;
 
     const parsedAmount = Number(amount.toFixed(2));
+
+    if (customerId === 'walkin') {
+      return NextResponse.json(
+        { success: false, error: 'Manual ledger entries cannot be posted to the walk-in customer.' },
+        { status: 400 }
+      );
+    }
 
     const customer = await db.query.customers.findFirst({
       where: eq(customers.id, customerId),
@@ -340,9 +353,17 @@ export async function DELETE(
       return NextResponse.json({ success: false, error: 'Ledger entry not found' }, { status: 404 });
     }
 
-    if (existing.transactionType === 'Opening Balance') {
+    if (
+      existing.transactionType === 'Opening Balance' ||
+      existing.transactionType === 'Sale Invoice' ||
+      existing.transactionType === 'Return Adjustment' ||
+      existing.orderId
+    ) {
       return NextResponse.json(
-        { success: false, error: 'Opening Balance cannot be deleted directly.' },
+        {
+          success: false,
+          error: `${existing.transactionType} entries cannot be deleted directly from the ledger. Edit or delete the source document instead.`,
+        },
         { status: 400 }
       );
     }

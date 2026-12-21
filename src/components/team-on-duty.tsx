@@ -87,9 +87,17 @@ export function TeamOnDuty({
 
 								<Badge
 									variant="outline"
-									className="text-[10px] shrink-0 font-medium bg-emerald-50 text-emerald-700 border-emerald-300 dark:bg-emerald-950/40 dark:text-emerald-400 dark:border-emerald-800"
+									className={
+										member.status === "on-leave"
+											? "text-[10px] shrink-0 font-medium bg-amber-50 text-amber-700 border-amber-300 dark:bg-amber-950/40 dark:text-amber-400 dark:border-amber-800"
+											: "text-[10px] shrink-0 font-medium bg-emerald-50 text-emerald-700 border-emerald-300 dark:bg-emerald-950/40 dark:text-emerald-400 dark:border-emerald-800"
+									}
 								>
-									{member.status === "on-duty" ? "On Duty" : "Active"}
+									{member.status === "on-duty"
+										? "On Duty"
+										: member.status === "on-leave"
+										? "On Leave"
+										: "Active"}
 								</Badge>
 							</div>
 						))}

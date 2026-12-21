@@ -27,7 +27,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
     });
   } catch (error: any) {
     console.error('Error fetching vendor:', error);
-    return NextResponse.json({ error: error.message || 'Failed to fetch vendor' }, { status: 500 });
+    return NextResponse.json({ error: 'Failed to fetch vendor' }, { status: 500 });
   }
 }
 
@@ -68,7 +68,7 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: 
     });
   } catch (error: any) {
     console.error('Error updating vendor:', error);
-    return NextResponse.json({ error: error.message || 'Failed to update vendor' }, { status: 500 });
+    return NextResponse.json({ error: 'Failed to update vendor' }, { status: 500 });
   }
 }
 
@@ -95,6 +95,6 @@ export async function DELETE(req: NextRequest, { params }: { params: Promise<{ i
     });
   } catch (error: any) {
     console.error('Error deleting vendor:', error);
-    return NextResponse.json({ error: error.message || 'Failed to delete vendor' }, { status: 500 });
+    return NextResponse.json({ error: 'Failed to delete vendor' }, { status: 500 });
   }
 }

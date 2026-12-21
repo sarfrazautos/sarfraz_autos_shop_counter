@@ -9,18 +9,47 @@ function isStaffPageAllowed(pathname: string, allowedPages: string[]): boolean {
   return false;
 }
 
-function isStaffApiAllowed(pathname: string, method: string): boolean {
-  if (pathname === '/api/orders') return method === 'GET' || method === 'POST';
-  if (pathname.startsWith('/api/orders/')) return method === 'GET';
-  if (pathname === '/api/sale-returns') return method === 'GET' || method === 'POST';
-  if (pathname === '/api/claims') return method === 'GET' || method === 'PATCH';
-  if (pathname === '/api/products') return method === 'GET';
-  if (pathname === '/api/customers') return method === 'GET' || method === 'POST';
-  if (pathname === '/api/branches') return method === 'GET';
-  if (pathname === '/api/couriers') return method === 'GET';
-  if (pathname === '/api/bank-accounts') return method === 'GET';
-  if (pathname === '/api/reorder-list') return method === 'POST';
-  if (pathname === '/api/upload') return method === 'POST';
+function isStaffApiAllowed(pathname: string, method: string, allowedPages: string[]): boolean {
+  const hasCounter = allowedPages.includes('counter');
+  const hasOrders = allowedPages.includes('orders');
+  const hasReturns = allowedPages.includes('sale-returns');
+
+  if (pathname === '/api/orders') {
+    if (method === 'POST') return hasCounter;
+    if (method === 'GET') return hasCounter || hasOrders || hasReturns;
+    return false;
+  }
+  if (pathname.startsWith('/api/orders/')) {
+    return method === 'GET' && (hasOrders || hasReturns);
+  }
+  if (pathname === '/api/sale-returns') {
+    return (method === 'GET' || method === 'POST') && hasReturns;
+  }
+  if (pathname === '/api/claims') {
+    return (method === 'GET' || method === 'PATCH') && hasReturns;
+  }
+  if (pathname === '/api/products') {
+    return method === 'GET' && (hasCounter || hasOrders || hasReturns);
+  }
+  if (pathname === '/api/customers') {
+    if (method === 'POST') return hasCounter;
+    return method === 'GET' && (hasCounter || hasOrders || hasReturns);
+  }
+  if (pathname === '/api/branches') {
+    return method === 'GET' && (hasCounter || hasOrders || hasReturns);
+  }
+  if (pathname === '/api/couriers') {
+    return method === 'GET' && (hasCounter || hasOrders);
+  }
+  if (pathname === '/api/bank-accounts') {
+    return method === 'GET' && (hasCounter || hasOrders);
+  }
+  if (pathname === '/api/reorder-list') {
+    return method === 'POST' && (hasCounter || hasOrders);
+  }
+  if (pathname === '/api/upload') {
+    return method === 'POST' && (hasCounter || hasOrders || hasReturns);
+  }
   return false;
 }
 
@@ -52,6 +81,9 @@ export default async function proxy(request: NextRequest) {
       const loginUrl = new URL('/auth', request.url);
       loginUrl.searchParams.set('redirect', pathname);
       return NextResponse.redirect(loginUrl);
+    }
+    if (adminUser.userType === 'staff' && adminUser.allowedPages.length === 0) {
+      return NextResponse.redirect(new URL('/auth?error=no_permissions', request.url));
     }
     if (adminUser.userType === 'staff' && !isStaffPageAllowed(pathname, adminUser.allowedPages)) {
       return NextResponse.redirect(new URL(getDefaultLandingPath(adminUser), request.url));
@@ -93,7 +125,7 @@ export default async function proxy(request: NextRequest) {
       );
     }
 
-    if (adminUser.userType === 'staff' && !isStaffApiAllowed(pathname, request.method)) {
+    if (adminUser.userType === 'staff' && !isStaffApiAllowed(pathname, request.method, adminUser.allowedPages)) {
       return NextResponse.json(
         {
           success: false,
@@ -116,6 +148,6 @@ export const config = {
      * - favicon.ico, logo.png, icon.png, apple-icon.png (public branding assets)
      * - static image formats (.svg, .png, .jpg, .jpeg, .gif, .webp)
      */
-    '/((?!_next/static|_next/image|favicon.ico|logo.png|icon.png|apple-icon.png|.*\\.(?:svg|png|jpg|jpeg|gif|webp)$).*)',
+    '/((?!_next/static|_next/image|(?:favicon\\.ico|logo\\.png|icon\\.png|icon-32\\.png|apple-icon\\.png)$|images/).*)',
   ],
 };

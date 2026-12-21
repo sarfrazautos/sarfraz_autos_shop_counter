@@ -48,6 +48,8 @@ interface CashRegisterData {
 		cashRecoveries: number;
 		manualCashIn: number;
 		vendorCashPaid: number;
+		customerCashPayouts?: number;
+		saleReturnCashRefunds?: number;
 		manualExpensesOut: number;
 		expectedClosingCash: number;
 	};
@@ -152,7 +154,7 @@ export function CashRegisterView() {
 		loadRegister();
 	}, [branchId, registerDate]);
 
-	const postAction = async (payload: Record<string, any>) => {
+	const postAction = async (payload: Record<string, any>): Promise<boolean> => {
 		setIsSaving(true);
 		setNotice(null);
 		try {
@@ -172,8 +174,10 @@ export function CashRegisterView() {
 			}
 			setNotice({ type: "success", text: json.message || "Updated successfully" });
 			await loadRegister();
+			return true;
 		} catch (err: any) {
 			setNotice({ type: "error", text: err.message || "Operation failed" });
+			return false;
 		} finally {
 			setIsSaving(false);
 		}
@@ -220,6 +224,8 @@ export function CashRegisterView() {
 			[`(+) Customer Cash Recoveries (${reg.cashRecoveries.length} receipts)`, `Rs. ${reg.summary.cashRecoveries.toLocaleString()}`],
 			["(+) Manual Cash Deposit", `Rs. ${reg.summary.manualCashIn.toLocaleString()}`],
 			["(-) Vendor Cash Paid", `Rs. ${reg.summary.vendorCashPaid.toLocaleString()}`],
+			["(-) Customer Cash Payouts", `Rs. ${(reg.summary.customerCashPayouts || 0).toLocaleString()}`],
+			["(-) Sale Return Cash Refunds", `Rs. ${(reg.summary.saleReturnCashRefunds || 0).toLocaleString()}`],
 			["(-) Shop Expenses & Withdrawals", `Rs. ${reg.summary.manualExpensesOut.toLocaleString()}`],
 			["Expected Drawer Cash", `Rs. ${reg.summary.expectedClosingCash.toLocaleString()}`],
 			[
@@ -354,6 +360,8 @@ export function CashRegisterView() {
 		cashRecoveries: 0,
 		manualCashIn: 0,
 		vendorCashPaid: 0,
+		customerCashPayouts: 0,
+		saleReturnCashRefunds: 0,
 		manualExpensesOut: 0,
 		expectedClosingCash: 0,
 	};
@@ -551,10 +559,10 @@ export function CashRegisterView() {
 						<div className="rounded-xl border bg-card p-3.5 space-y-1">
 							<span className="text-[10.5px] font-bold uppercase text-rose-600">- Cash Out / Paid</span>
 							<div className="text-lg font-mono font-black text-rose-600">
-								Rs. {(summary.vendorCashPaid + summary.manualExpensesOut).toLocaleString()}
+								Rs. {(summary.vendorCashPaid + (summary.customerCashPayouts || 0) + (summary.saleReturnCashRefunds || 0) + summary.manualExpensesOut).toLocaleString()}
 							</div>
 							<span className="text-[10px] text-muted-foreground">
-								Vendors: {summary.vendorCashPaid.toLocaleString()} | Exp: {summary.manualExpensesOut.toLocaleString()}
+								Vendors: {summary.vendorCashPaid.toLocaleString()} | Payouts: {(summary.customerCashPayouts || 0).toLocaleString()} | Refunds: {(summary.saleReturnCashRefunds || 0).toLocaleString()} | Exp: {summary.manualExpensesOut.toLocaleString()}
 							</span>
 						</div>
 
@@ -620,14 +628,16 @@ export function CashRegisterView() {
 								type="button"
 								disabled={isSaving || isClosed}
 								onClick={async () => {
-									await postAction({
+									const ok = await postAction({
 										action: "add_entry",
 										entryType,
 										amount: parseFloat(entryAmount) || 0,
 										description: entryDesc,
 									});
-									setEntryAmount("");
-									setEntryDesc("");
+									if (ok) {
+										setEntryAmount("");
+										setEntryDesc("");
+									}
 								}}
 								className="w-full h-9 text-xs font-bold cursor-pointer"
 							>

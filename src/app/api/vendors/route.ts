@@ -11,9 +11,9 @@ export async function GET(req: NextRequest) {
     if (authCheck.errorResponse) return authCheck.errorResponse;
 
     const { searchParams } = new URL(req.url);
-    const page = Math.max(1, parseInt(searchParams.get('page') || '1', 10));
+    const page = Math.max(1, parseInt(searchParams.get('page') || '1', 10) || 1);
     const allParam = searchParams.get('all') === 'true';
-    const limitParam = parseInt(searchParams.get('limit') || '0', 10);
+    const limitParam = parseInt(searchParams.get('limit') || '0', 10) || 0;
     const pageSize = allParam
       ? 1000
       : limitParam > 0
@@ -84,7 +84,7 @@ export async function GET(req: NextRequest) {
     });
   } catch (error: any) {
     console.error('Error fetching vendors:', error);
-    return NextResponse.json({ error: error.message || 'Failed to fetch vendors' }, { status: 500 });
+    return NextResponse.json({ error: 'Failed to fetch vendors' }, { status: 500 });
   }
 }
 
@@ -129,6 +129,6 @@ export async function POST(req: NextRequest) {
     });
   } catch (error: any) {
     console.error('Error creating vendor:', error);
-    return NextResponse.json({ error: error.message || 'Failed to create vendor' }, { status: 500 });
+    return NextResponse.json({ error: 'Failed to create vendor' }, { status: 500 });
   }
 }

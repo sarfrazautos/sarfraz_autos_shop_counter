@@ -15,7 +15,7 @@ export interface SystemHealthData {
     availableFormatted: string;
   };
   media: {
-    status: 'healthy' | 'unhealthy';
+    status: 'healthy' | 'unhealthy' | 'degraded' | 'unconfigured';
     provider: string;
     storeId: string;
     bytes: number;
@@ -41,6 +41,7 @@ export interface SystemHealthData {
     pingLatency: string;
     status: string;
     lastSync: string;
+    todayTransactions?: number;
     syncHealth: string;
   }>;
   timestamp: string;

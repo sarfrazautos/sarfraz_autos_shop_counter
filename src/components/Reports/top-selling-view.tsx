@@ -232,7 +232,7 @@ export function TopSellingView() {
 
 					<div className="flex items-center gap-2">
 						<span className="text-xs text-muted-foreground">Rows:</span>
-						<Select value={String(limit)} onValueChange={(val) => setLimit(Number(val))}>
+						<Select value={String(limit)} onValueChange={(val) => { if (val) setLimit(Number(val)); }}>
 							<SelectTrigger className="w-20 h-8 text-xs font-semibold bg-background">
 								<SelectValue />
 							</SelectTrigger>

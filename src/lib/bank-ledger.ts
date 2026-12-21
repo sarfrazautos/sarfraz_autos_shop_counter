@@ -41,7 +41,7 @@ export async function recordBankTransaction(tx: TxClient, params: RecordBankTxPa
 		.returning({ currentBalance: bankAccounts.currentBalance });
 
 	if (updated.length === 0) {
-		return null;
+		throw new Error(`Bank account not found: ${params.bankAccountId}`);
 	}
 
 	const postBalance = Number(updated[0].currentBalance ?? 0);

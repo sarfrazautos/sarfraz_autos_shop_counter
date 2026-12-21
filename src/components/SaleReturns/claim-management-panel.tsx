@@ -165,6 +165,15 @@ export function ClaimManagementPanel({ onPendingCountChange }: ClaimManagementPa
 			return;
 		}
 
+		if (
+			selectedIds.size === 0 &&
+			!window.confirm(
+				`No rows are checked. Mark ALL ${targetIds.length} visible Pending claim item(s) as Sent to Company?`
+			)
+		) {
+			return;
+		}
+
 		setIsUpdating(true);
 		try {
 			const res = await fetch("/api/claims", {

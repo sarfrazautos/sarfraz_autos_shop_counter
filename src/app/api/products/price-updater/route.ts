@@ -41,7 +41,7 @@ export async function POST(req: NextRequest) {
       const field = update.field || 'wholesale';
       const newPriceStr = update.newPrice.toFixed(2);
 
-      let updatePayload: Record<string, any> = {
+      const updatePayload: Record<string, unknown> = {
         updatedAt: new Date(),
       };
 

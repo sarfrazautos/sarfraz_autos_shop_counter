@@ -2,8 +2,9 @@ import { requireAdmin } from '@/lib/session';
 import { NextRequest, NextResponse } from 'next/server';
 import { db } from '@/db';
 import { branchNodes, products, orders, customers } from '@/schema';
-import { sql } from 'drizzle-orm';
+import { sql, and, gte, lte, ne } from 'drizzle-orm';
 import { list } from '@vercel/blob';
+import { getTodayPktDateString, pktStartOfDay, pktEndOfDay } from '@/lib/date-utils';
 
 export async function GET(req: NextRequest) {
   try {
@@ -24,17 +25,26 @@ export async function GET(req: NextRequest) {
     const dbAvailableMb = Number(Math.max(0, dbLimitMb - dbUsedMb).toFixed(2));
     const dbPercentUsed = Number(((dbUsedMb / dbLimitMb) * 100).toFixed(1));
 
-    // 2. Query real Vercel Blob media storage
+    // 2. Query real Vercel Blob media storage (with cursor pagination)
     let blobFilesCount = 0;
     let blobBytes = 0;
+    let mediaStatus: 'healthy' | 'degraded' | 'unconfigured' = 'unconfigured';
     const blobToken = process.env.BLOB_READ_WRITE_TOKEN;
     if (blobToken) {
       try {
-        const { blobs } = await list({ token: blobToken });
-        blobFilesCount = blobs.length;
-        blobBytes = blobs.reduce((sum, b) => sum + b.size, 0);
+        let cursor: string | undefined;
+        let pages = 0;
+        do {
+          const page = await list({ token: blobToken, cursor, limit: 1000 });
+          blobFilesCount += page.blobs.length;
+          blobBytes += page.blobs.reduce((sum, b) => sum + b.size, 0);
+          cursor = page.hasMore ? page.cursor : undefined;
+          pages += 1;
+        } while (cursor && pages < 10);
+        mediaStatus = 'healthy';
       } catch (err) {
         console.warn('Vercel Blob list query warning:', err);
+        mediaStatus = 'degraded';
       }
     }
     const blobLimitMb = 1024; // Vercel Blob Free Tier Limit: 1.0 GB
@@ -42,13 +52,39 @@ export async function GET(req: NextRequest) {
     const blobAvailableMb = Number(Math.max(0, blobLimitMb - blobUsedMb).toFixed(2));
     const blobPercentUsed = Number(((blobUsedMb / blobLimitMb) * 100).toFixed(1));
 
-    // 3. Fetch branch nodes
-    const nodes = await db.query.branchNodes.findMany();
+    // 3. Fetch branch nodes & real table count
+    const [nodes, tableCountRes] = await Promise.all([
+      db.query.branchNodes.findMany(),
+      db.execute(
+        sql`SELECT count(*)::int AS cnt FROM information_schema.tables WHERE table_schema = 'public' AND table_type = 'BASE TABLE'`
+      ),
+    ]);
+    const realTablesCount = Number(
+      (tableCountRes.rows?.[0] as { cnt?: number } | undefined)?.cnt || 38
+    );
 
-    // 4. Fetch counts
-    const [prodCount] = await db.select({ count: sql<number>`count(*)` }).from(products);
-    const [ordCount] = await db.select({ count: sql<number>`count(*)` }).from(orders);
-    const [custCount] = await db.select({ count: sql<number>`count(*)` }).from(customers);
+    // 4. Fetch counts + real today's transactions per branch (PKT)
+    const todayPkt = getTodayPktDateString();
+    const [prodCount, ordCount, custCount, todayByBranch] = await Promise.all([
+      db.select({ count: sql<number>`count(*)` }).from(products),
+      db.select({ count: sql<number>`count(*)` }).from(orders),
+      db.select({ count: sql<number>`count(*)` }).from(customers),
+      db
+        .select({
+          branchId: orders.branchId,
+          count: sql<number>`count(*)`,
+        })
+        .from(orders)
+        .where(
+          and(
+            gte(orders.createdAt, pktStartOfDay(todayPkt)),
+            lte(orders.createdAt, pktEndOfDay(todayPkt)),
+            ne(orders.orderStatus, 'Cancelled')
+          )
+        )
+        .groupBy(orders.branchId),
+    ]);
+    const todayTxMap = new Map(todayByBranch.map((r) => [r.branchId, Number(r.count || 0)]));
 
     return NextResponse.json({
       success: true,
@@ -57,7 +93,7 @@ export async function GET(req: NextRequest) {
         provider: 'Neon Serverless PostgreSQL',
         latencyMs: dbLatencyMs,
         branch: 'production',
-        tablesCount: 20,
+        tablesCount: realTablesCount,
         bytes: dbBytes,
         usedMb: dbUsedMb,
         limitMb: dbLimitMb,
@@ -68,9 +104,9 @@ export async function GET(req: NextRequest) {
         availableFormatted: `${dbAvailableMb} MB remaining`,
       },
       media: {
-        status: 'healthy',
+        status: mediaStatus,
         provider: 'Vercel Blob Storage',
-        storeId: process.env.BLOB_STORE_ID ? 'Configured' : 'Not Configured',
+        storeId: blobToken ? 'Configured' : 'Not Configured',
         bytes: blobBytes,
         usedMb: blobUsedMb,
         limitMb: blobLimitMb,
@@ -85,9 +121,9 @@ export async function GET(req: NextRequest) {
         filesCount: blobFilesCount,
       },
       counts: {
-        products: Number(prodCount?.count || 0),
-        orders: Number(ordCount?.count || 0),
-        customers: Number(custCount?.count || 0),
+        products: Number(prodCount[0]?.count || 0),
+        orders: Number(ordCount[0]?.count || 0),
+        customers: Number(custCount[0]?.count || 0),
       },
       branchNodes: nodes.map((n) => ({
         id: n.id,
@@ -97,6 +133,7 @@ export async function GET(req: NextRequest) {
         pingLatency: `${n.pingLatencyMs}ms`,
         status: n.status,
         lastSync: n.lastSyncTime.toISOString(),
+        todayTransactions: todayTxMap.get(n.branchId) ?? 0,
         syncHealth: n.syncHealth,
       })),
       timestamp: new Date().toISOString(),
@@ -107,7 +144,7 @@ export async function GET(req: NextRequest) {
       {
         success: false,
         error: 'System health check failed',
-        database: { status: 'unhealthy', error: String(error) },
+        database: { status: 'unhealthy', error: 'Database connectivity check failed' },
       },
       { status: 500 }
     );

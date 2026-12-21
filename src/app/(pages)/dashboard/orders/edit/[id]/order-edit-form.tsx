@@ -384,6 +384,11 @@ export function OrderEditForm({ orderId }: { orderId: string }) {
 			queryClient.invalidateQueries({ queryKey: queryKeys.ledger.all });
 			queryClient.invalidateQueries({ queryKey: queryKeys.products.all });
 			queryClient.invalidateQueries({ queryKey: queryKeys.notifications.all });
+			queryClient.invalidateQueries({ queryKey: queryKeys.reports.all });
+			queryClient.invalidateQueries({ queryKey: queryKeys.bankAccounts.all });
+			queryClient.invalidateQueries({ queryKey: queryKeys.couriers.all });
+			queryClient.invalidateQueries({ queryKey: queryKeys.cashRegister.all });
+			queryClient.invalidateQueries({ queryKey: queryKeys.dashboard.analytics(30) });
 			setFeedbackMsg({ type: "success", text: "Order updated successfully! Redirecting to orders..." });
 
 			setTimeout(() => {
@@ -616,7 +621,16 @@ export function OrderEditForm({ orderId }: { orderId: string }) {
 							<Select
 								value={paymentMethod}
 								onValueChange={(val) => {
-									if (val) setPaymentMethod(val);
+									if (!val) return;
+									setPaymentMethod(val);
+									if (val === "Credit / Khata" || val === "COD / Courier") {
+										setCashReceived(0);
+										setOnlineReceived(0);
+									} else if (val === "Cash on Counter") {
+										setOnlineReceived(0);
+									} else if (val === "Online Transfer") {
+										setCashReceived(0);
+									}
 								}}
 							>
 								<SelectTrigger className="w-full h-9 text-xs bg-background font-semibold">
@@ -631,6 +645,9 @@ export function OrderEditForm({ orderId }: { orderId: string }) {
 									</SelectItem>
 									<SelectItem value="Credit / Khata" className="text-xs">
 										Credit / Khata Ledger
+									</SelectItem>
+									<SelectItem value="COD / Courier" className="text-xs">
+										COD / Courier
 									</SelectItem>
 									<SelectItem value="Split (Cash + Online)" className="text-xs">
 										Split (Cash + Online)

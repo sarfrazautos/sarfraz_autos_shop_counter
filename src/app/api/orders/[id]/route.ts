@@ -115,28 +115,15 @@ export async function GET(
     const schemeByProdId = new Map(activeSchemes.map((s) => [s.productId, s]));
     const prodRateById = new Map(orderProducts.map((p) => [p.id, p]));
     const openingBalance = ledgerTx
-      ? Math.max(
-          0,
-          Number(ledgerTx.runningBalance || 0) - Number(ledgerTx.debitAmount || 0) + Number(ledgerTx.creditAmount || 0)
+      ? Number(
+          (Number(ledgerTx.runningBalance || 0) - Number(ledgerTx.debitAmount || 0) + Number(ledgerTx.creditAmount || 0)).toFixed(2)
         )
       : custRec
-      ? Math.max(0, Number(custRec.currentBalance || 0) - Number(o.netBalanceAdded || 0))
+      ? Number((Number(custRec.currentBalance || 0) - Number(o.netBalanceAdded || 0)).toFixed(2))
       : 0;
 
     const itemsList = o.items.map((i) => {
-      let freeQuantity = Number((i as any).freeQuantity) || 0;
-      if (freeQuantity === 0 && i.pricingTier !== 'Net Scheme') {
-        const sch = schemeByProdId.get(i.productId);
-        if (
-          sch &&
-          sch.schemeType === 'buy_x_get_y' &&
-          sch.buyQuantity > 0 &&
-          i.isSchemeApplied
-        ) {
-          freeQuantity = Math.floor(i.quantity / sch.buyQuantity) * sch.freeQuantity;
-        }
-      }
-
+      const freeQuantity = Number((i as any).freeQuantity) || 0;
       const sch = schemeByProdId.get(i.productId);
       const catProd = prodRateById.get(i.productId);
       const standardRate = catProd
@@ -274,6 +261,10 @@ export async function PATCH(
     const isCodCourier = nextPaymentMethod === 'COD / Courier' && Boolean(existing.courierId);
 
     await getTxDb().transaction(async (tx) => {
+      const lockCheck = await tx.execute(sql`SELECT id FROM orders WHERE id = ${existing.id} FOR UPDATE`);
+      if (!lockCheck.rows || lockCheck.rows.length === 0) {
+        throw new Error('BAD_INPUT:Order was already deleted.');
+      }
       // 1. Recompute items & reconcile branch stock deltas
       let computedSubtotal = Number(existing.subtotalAmount || 0);
       let itemsCount = existing.items.length;
@@ -442,12 +433,20 @@ export async function PATCH(
           ? Number(patch.shippingCharges.toFixed(2))
           : Number(existing.shippingCharges || 0);
       const computedTotal = Math.max(0, Number((computedSubtotal - cleanDiscount + cleanShipping).toFixed(2)));
-      const cleanCash =
+      const isCreditOrCod =
+        nextPaymentMethod === 'Credit / Khata' ||
+        nextPaymentMethod === 'On Credit / COD' ||
+        isCodCourier;
+      const isCashOnly = nextPaymentMethod === 'Cash on Counter' || nextPaymentMethod === 'Cash';
+      const isOnlineOnly = nextPaymentMethod === 'Online Transfer';
+      const rawCash =
         patch.cashReceived !== undefined ? Number(patch.cashReceived.toFixed(2)) : Number(existing.cashReceived || 0);
-      const cleanOnline =
+      const rawOnline =
         patch.onlineReceived !== undefined
           ? Number(patch.onlineReceived.toFixed(2))
           : Number(existing.onlineReceived || 0);
+      const cleanCash = isCreditOrCod || isOnlineOnly ? 0 : rawCash;
+      const cleanOnline = isCreditOrCod || isCashOnly ? 0 : rawOnline;
       const totalPaid = Number((cleanCash + cleanOnline).toFixed(2));
       const computedChange = totalPaid > computedTotal ? Number((totalPaid - computedTotal).toFixed(2)) : 0;
       let newNetBalance =
@@ -698,8 +697,13 @@ export async function DELETE(
     }
 
     await getTxDb().transaction(async (tx) => {
+      const lockCheck = await tx.execute(sql`SELECT id, order_status FROM orders WHERE id = ${order.id} FOR UPDATE`);
+      if (!lockCheck.rows || lockCheck.rows.length === 0) {
+        throw new Error('ORDER_ALREADY_DELETED');
+      }
+      const lockedOrderStatus = String((lockCheck.rows[0] as { order_status?: string }).order_status || order.orderStatus);
       // 1. Restore branch stock & totalStock if order was not already Cancelled
-      if (order.orderStatus !== 'Cancelled' && order.items.length > 0) {
+      if (lockedOrderStatus !== 'Cancelled' && order.items.length > 0) {
         const targetBranchId = order.branchId || 'main';
         for (const item of order.items) {
           if (!item.productId || item.productId === 'PRD-CUSTOM') continue;
@@ -812,6 +816,9 @@ export async function DELETE(
       message: `Order #${order.invoiceNumber} successfully deleted`,
     });
   } catch (error) {
+    if (error instanceof Error && error.message === 'ORDER_ALREADY_DELETED') {
+      return NextResponse.json({ success: false, error: 'Order already deleted' }, { status: 404 });
+    }
     console.error('DELETE /api/orders/[id] error:', error);
     return NextResponse.json(
       { success: false, error: 'Failed to delete order' },

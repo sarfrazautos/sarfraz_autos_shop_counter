@@ -47,9 +47,15 @@ export function TopSellingTable({
 	// Maximum units sold for the relative volume progress bar
 	const maxUnits = products.length > 0 ? Math.max(...products.map((p) => p.unitsSold), 1) : 1;
 
-	// Export table as CSV
+	// Export filtered table safely as CSV (prevents formula injection and # truncation)
+	const csvCell = (val: string | number | null | undefined): string => {
+		const raw = String(val ?? "");
+		const neutralized = /^[=+\-@\t\r]/.test(raw) ? `'${raw}` : raw;
+		return `"${neutralized.replace(/"/g, '""')}"`;
+	};
+
 	const handleExportCSV = () => {
-		if (products.length === 0) return;
+		if (filtered.length === 0) return;
 		const headers = [
 			"Rank",
 			"Product Name",
@@ -63,30 +69,30 @@ export function TopSellingTable({
 			"Current Stock",
 			"Stock Status",
 		];
-		const rows = products.map((p) => [
+		const rows = filtered.map((p) => [
 			p.rank,
-			`"${p.name.replace(/"/g, '""')}"`,
-			`"${p.sku}"`,
-			`"${p.category}"`,
-			`"${p.bikeModel}"`,
+			csvCell(p.name),
+			csvCell(p.sku),
+			csvCell(p.category),
+			csvCell(p.bikeModel),
 			p.unitsSold,
 			p.totalRevenue,
 			p.averageRate,
 			p.ordersCount,
 			p.currentStock,
-			p.isLowStock ? "Low Stock" : "In Stock",
+			csvCell(p.isLowStock ? "Low Stock" : "In Stock"),
 		]);
 
-		const csvContent =
-			"data:text/csv;charset=utf-8," +
-			[headers.join(","), ...rows.map((e) => e.join(","))].join("\n");
-		const encodedUri = encodeURI(csvContent);
+		const csvContent = "\uFEFF" + [headers.join(","), ...rows.map((e) => e.join(","))].join("\n");
+		const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
+		const url = URL.createObjectURL(blob);
 		const link = document.createElement("a");
-		link.setAttribute("href", encodedUri);
+		link.setAttribute("href", url);
 		link.setAttribute("download", `Top_Selling_Products_${periodLabel.replace(/\s+/g, "_")}.csv`);
 		document.body.appendChild(link);
 		link.click();
 		document.body.removeChild(link);
+		URL.revokeObjectURL(url);
 	};
 
 	return (

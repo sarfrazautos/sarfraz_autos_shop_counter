@@ -230,11 +230,6 @@ export const footerNavLinks: SidebarNavItem[] = [
 		path: "/dashboard/help",
 		icon: <HelpCircle className="size-4" />,
 	},
-	{
-		title: "System health",
-		path: "/dashboard/system-health",
-		icon: <Activity className="size-4" />,
-	},
 ];
 
 export const navLinks: SidebarNavItem[] = [

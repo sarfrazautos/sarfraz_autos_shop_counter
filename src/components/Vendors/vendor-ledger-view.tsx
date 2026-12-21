@@ -22,6 +22,7 @@ import { toast } from "sonner";
 import type { VendorProfile, VendorTransaction } from "./types";
 import type { PurchaseRecord } from "@/components/Purchases/types";
 import { PurchaseBillSheet } from "@/components/Purchases/purchase-bill-sheet";
+import { fetchBankAccounts, type BankAccountItem } from "@/lib/api/bank-accounts/bank-accounts-api";
 
 function formatWaPhone(phone?: string | null): string {
 	const raw = (phone || "").replace(/[^0-9]/g, "");
@@ -49,6 +50,8 @@ export function VendorLedgerView() {
 		setTodayLabel(new Date().toLocaleDateString("en-GB"));
 	}, []);
 	const [paymentMode, setPaymentMode] = useState<string>("Cash");
+	const [bankAccounts, setBankAccounts] = useState<BankAccountItem[]>([]);
+	const [bankAccountId, setBankAccountId] = useState<string>("");
 	const [refNumber, setRefNumber] = useState<string>("");
 	const [description, setDescription] = useState<string>("");
 	const [isSubmittingPay, setIsSubmittingPay] = useState(false);
@@ -84,6 +87,15 @@ export function VendorLedgerView() {
 			})
 			.catch((err) => console.error("Failed to load vendors:", err))
 			.finally(() => setIsLoadingVendors(false));
+
+		fetchBankAccounts(true)
+			.then((res) => {
+				if (res.success && Array.isArray(res.data)) {
+					setBankAccounts(res.data);
+					if (res.data.length > 0) setBankAccountId(res.data[0].id);
+				}
+			})
+			.catch(() => {});
 	}, []);
 
 	const selectedVendor = useMemo(
@@ -156,6 +168,11 @@ export function VendorLedgerView() {
 			toast.error("Please enter a valid payment amount.");
 			return;
 		}
+		const needsBank = paymentMode === "Bank Transfer" || paymentMode === "Cheque";
+		if (needsBank && !bankAccountId) {
+			toast.error("Please select a bank account for bank/cheque payments.");
+			return;
+		}
 
 		setIsSubmittingPay(true);
 		try {
@@ -169,6 +186,7 @@ export function VendorLedgerView() {
 					amount: payAmount,
 					transactionType: "PAYMENT",
 					paymentMode,
+					bankAccountId: needsBank ? bankAccountId || null : null,
 					referenceNumber: refNumber,
 					description: description || `Payment to ${selectedVendor.name} via ${paymentMode}`,
 					transactionDate: paymentDate || undefined,
@@ -222,7 +240,9 @@ export function VendorLedgerView() {
 
 	const filteredVendorTransactions = useMemo(() => {
 		return transactions.filter((tx) => {
-			const txDate = new Date(tx.transactionDate).toISOString().slice(0, 10);
+			const txDate = new Date(new Date(tx.transactionDate).getTime() + 5 * 60 * 60 * 1000)
+				.toISOString()
+				.slice(0, 10);
 			const matchesFrom = !fromDate || txDate >= fromDate;
 			const matchesTo = !toDate || txDate <= toDate;
 			return matchesFrom && matchesTo;
@@ -271,7 +291,17 @@ export function VendorLedgerView() {
 				});
 				return [
 					dateStr,
-					isOpening ? "OPENING BAL" : isBill ? "PURCHASE BILL" : "PAYMENT",
+					isOpening
+						? "OPENING BAL"
+						: isBill
+						? "PURCHASE BILL"
+						: tx.transactionType === "DEBIT_NOTE"
+						? "DEBIT NOTE"
+						: tx.transactionType === "CREDIT_NOTE"
+						? "CREDIT NOTE"
+						: tx.transactionType === "PAYMENT"
+						? "PAYMENT"
+						: tx.transactionType,
 					tx.referenceNumber ? `${tx.description} (Ref: ${tx.referenceNumber})` : tx.description,
 					isDebit ? `Rs. ${tx.amount.toLocaleString()}` : "-",
 					!isDebit ? `Rs. ${tx.amount.toLocaleString()}` : "-",
@@ -296,7 +326,7 @@ export function VendorLedgerView() {
 			`• Total Paid: Rs. ${totalPaid.toLocaleString()}\n` +
 			`• Current Payable Balance: Rs. ${(selectedVendor.currentBalance || 0).toLocaleString()}\n\n` +
 			`JazakAllah — Sarfraz Autos`;
-		window.open(`https://wa.me/${waPhone}?text=${encodeURIComponent(msg)}`, "_blank");
+		window.open(`https://wa.me/${waPhone}?text=${encodeURIComponent(msg)}`, "_blank", "noopener,noreferrer");
 	};
 
 	const sendWhatsAppPayment = (p: {
@@ -317,7 +347,7 @@ export function VendorLedgerView() {
 			`• Mode: ${p.mode}${p.refNumber ? ` (Ref: ${p.refNumber})` : ""}\n` +
 			`• Remaining Payable Balance: Rs. ${p.balanceAfter.toLocaleString()}\n\n` +
 			`Please confirm receipt. JazakAllah!`;
-		window.open(`https://wa.me/${waPhone}?text=${encodeURIComponent(msg)}`, "_blank");
+		window.open(`https://wa.me/${waPhone}?text=${encodeURIComponent(msg)}`, "_blank", "noopener,noreferrer");
 	};
 
 	return (
@@ -460,6 +490,25 @@ export function VendorLedgerView() {
 								<option value="Cheque">Cheque</option>
 							</select>
 						</div>
+						{(paymentMode === "Bank Transfer" || paymentMode === "Cheque") && (
+							<div>
+								<label className="text-[11px] font-semibold text-muted-foreground block mb-1">
+									Bank Account *
+								</label>
+								<select
+									value={bankAccountId}
+									onChange={(e) => setBankAccountId(e.target.value)}
+									className="w-full h-8 px-2 rounded-md border text-xs bg-background focus:outline-none"
+								>
+									<option value="">Select bank account...</option>
+									{bankAccounts.map((b) => (
+										<option key={b.id} value={b.id}>
+											{b.bankName} — {b.accountNumber}
+										</option>
+									))}
+								</select>
+							</div>
+						)}
 						<div>
 							<label className="text-[11px] font-semibold text-muted-foreground block mb-1">
 								Ref / Cheque #
@@ -674,7 +723,7 @@ export function VendorLedgerView() {
 														)}
 														View Bill
 													</Button>
-												) : !isBill && selectedVendor ? (
+												) : !isBill && !isOpening && selectedVendor ? (
 													<Button
 														type="button"
 														size="xs"

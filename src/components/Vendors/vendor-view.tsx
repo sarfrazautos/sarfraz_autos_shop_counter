@@ -38,7 +38,7 @@ export function VendorView() {
 	const fetchVendors = async () => {
 		setIsLoading(true);
 		try {
-			const res = await fetch(`/api/vendors?search=${encodeURIComponent(searchQuery)}`);
+			const res = await fetch(`/api/vendors?all=true&search=${encodeURIComponent(searchQuery)}`);
 			const data = await res.json();
 			if (data.vendors) {
 				setVendors(data.vendors);

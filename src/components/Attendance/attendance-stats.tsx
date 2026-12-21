@@ -13,7 +13,7 @@ export function AttendanceStats({ records }: AttendanceStatsProps) {
 	const halfDay = records.filter((r) => r.status === "half-day").length;
 	const absent = records.filter((r) => r.status === "absent" || r.status === "on-leave").length;
 
-	const attendanceRate = total > 0 ? Math.round(((present + late + halfDay) / total) * 100) : 0;
+	const attendanceRate = total > 0 ? Math.round(((present + late + halfDay * 0.5) / total) * 100) : 0;
 
 	return (
 		<div className="grid grid-cols-2 md:grid-cols-4 gap-3">

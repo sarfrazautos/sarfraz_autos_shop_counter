@@ -1,6 +1,8 @@
 "use client";
 
 import { useState, useEffect, useRef } from "react";
+import { useQueryClient } from "@tanstack/react-query";
+import { queryKeys } from "@/lib/query-keys";
 import Link from "next/link";
 import Image from "next/image";
 import { toast } from "@/components/ui/toast";
@@ -97,6 +99,7 @@ const CATEGORIES: ProductCategory[] = [
 ];
 
 export function AddProductForm() {
+	const queryClient = useQueryClient();
 	// Core form fields
 	const [productName, setProductName] = useState("");
 	const [listingType, setListingType] = useState<ProductType>("Wholesale");
@@ -241,7 +244,7 @@ export function AddProductForm() {
 				sku,
 				brand: brandName,
 				category,
-				type: listingType,
+				listingType,
 				bikeModel: selectedModels.join(", ") || "Universal",
 				costPrice,
 				retailPrice,
@@ -258,6 +261,11 @@ export function AddProductForm() {
 				dhaStock,
 			} as any);
 
+			queryClient.invalidateQueries({ queryKey: queryKeys.products.all });
+			queryClient.invalidateQueries({ queryKey: queryKeys.tradeSchemes.all });
+			queryClient.invalidateQueries({ queryKey: queryKeys.notifications.all });
+			queryClient.invalidateQueries({ queryKey: queryKeys.reports.all });
+			queryClient.invalidateQueries({ queryKey: queryKeys.dashboard.analytics(30) });
 			setIsSubmitting(false);
 			setShowSuccessBanner(true);
 		} catch (err: any) {
@@ -1198,22 +1206,6 @@ export function AddProductForm() {
 						</Button>
 
 						<div className="flex items-center gap-2.5 w-full sm:w-auto">
-							<Button
-								type="button"
-								variant="outline"
-								onClick={() => {
-									setIsSubmitting(true);
-									setTimeout(() => {
-										setIsSubmitting(false);
-										setShowSuccessBanner(true);
-									}, 800);
-								}}
-								disabled={isSubmitting}
-								className="w-full sm:w-auto text-xs cursor-pointer"
-							>
-								Save as Draft
-							</Button>
-
 							<Button
 								type="submit"
 								disabled={isSubmitting || !productName.trim()}

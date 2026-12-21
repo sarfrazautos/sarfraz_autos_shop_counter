@@ -111,7 +111,7 @@ export async function GET(
 	} catch (error: unknown) {
 		console.error("Error fetching purchase bill:", error);
 		return NextResponse.json(
-			{ success: false, error: error instanceof Error ? error.message : "Failed to fetch purchase bill" },
+			{ success: false, error: "Failed to fetch purchase bill" },
 			{ status: 500 }
 		);
 	}
@@ -199,7 +199,12 @@ export async function DELETE(
 
 			await tx
 				.delete(vendorLedgerTransactions)
-				.where(eq(vendorLedgerTransactions.purchaseId, purchase.id));
+				.where(
+					and(
+						eq(vendorLedgerTransactions.purchaseId, purchase.id),
+						sql`(${vendorLedgerTransactions.referenceNumber} = ${purchase.invoiceNumber} OR ${vendorLedgerTransactions.referenceNumber} = ${`PAY-${purchase.invoiceNumber}`})`
+					)
+				);
 
 			await rebuildVendorLedgerBalances(tx, purchase.vendorId);
 
@@ -238,7 +243,7 @@ export async function DELETE(
 	} catch (error: unknown) {
 		console.error("Error deleting purchase bill:", error);
 		return NextResponse.json(
-			{ success: false, error: error instanceof Error ? error.message : "Failed to delete purchase bill" },
+			{ success: false, error: "Failed to delete purchase bill" },
 			{ status: 500 }
 		);
 	}
@@ -343,15 +348,37 @@ export async function PATCH(
 			};
 		});
 
-		const computedDiscount =
+		if (discountMode === "percent" && discountInput > 100) {
+			return NextResponse.json(
+				{ success: false, error: "Discount percentage cannot exceed 100%." },
+				{ status: 400 }
+			);
+		}
+		const rawComputedDiscount =
 			discountMode === "percent"
-				? Math.min(discountableSubtotal, Number(((discountableSubtotal * Math.max(0, discountInput)) / 100).toFixed(2)))
+				? Number(((discountableSubtotal * Math.max(0, discountInput)) / 100).toFixed(2))
 				: discountAmount !== undefined
-				? Math.min(subtotal, Math.max(0, Number(discountAmount.toFixed(2))))
-				: Math.min(subtotal, Math.max(0, Number(discountInput.toFixed(2))));
+				? Math.max(0, Number(discountAmount.toFixed(2)))
+				: Math.max(0, Number(discountInput.toFixed(2)));
+		if (rawComputedDiscount > subtotal) {
+			return NextResponse.json(
+				{ success: false, error: "Discount amount cannot exceed bill subtotal." },
+				{ status: 400 }
+			);
+		}
+		const computedDiscount = rawComputedDiscount;
 
 		const netTotal = Math.max(0, Number((subtotal - computedDiscount).toFixed(2)));
-		const cleanPaid = Math.min(netTotal, Math.max(0, Number(paidAmount.toFixed(2))));
+		const cleanPaid = Math.max(0, Number(paidAmount.toFixed(2)));
+		if (cleanPaid > netTotal + 0.01) {
+			return NextResponse.json(
+				{
+					success: false,
+					error: `Paid amount (Rs. ${cleanPaid.toLocaleString()}) cannot exceed the edited bill net total (Rs. ${netTotal.toLocaleString()}).`,
+				},
+				{ status: 400 }
+			);
+		}
 		const balanceDue = Math.max(0, Number((netTotal - cleanPaid).toFixed(2)));
 		const paymentStatus = cleanPaid >= netTotal ? "Paid" : cleanPaid > 0 ? "Partial" : "Unpaid";
 		const effectiveDate = parseBackDateInput(purchaseDate);
@@ -473,7 +500,14 @@ export async function PATCH(
 			);
 			const newNetImpact = Number((netTotal - cleanPaid).toFixed(2));
 
-			await tx.delete(vendorLedgerTransactions).where(eq(vendorLedgerTransactions.purchaseId, existing.id));
+			await tx
+				.delete(vendorLedgerTransactions)
+				.where(
+					and(
+						eq(vendorLedgerTransactions.purchaseId, existing.id),
+						sql`(${vendorLedgerTransactions.referenceNumber} = ${existing.invoiceNumber} OR ${vendorLedgerTransactions.referenceNumber} = ${`PAY-${existing.invoiceNumber}`})`
+					)
+				);
 
 			if (existing.vendorId === vendorId) {
 				await tx.execute(sql`SELECT id FROM vendors WHERE id = ${vendorId} FOR UPDATE`);
@@ -517,8 +551,10 @@ export async function PATCH(
 					});
 				}
 			} else {
-				await tx.execute(sql`SELECT id FROM vendors WHERE id = ${existing.vendorId} FOR UPDATE`);
-				await tx.execute(sql`SELECT id FROM vendors WHERE id = ${vendorId} FOR UPDATE`);
+				const lockOrder = [existing.vendorId, vendorId].sort();
+				for (const vid of lockOrder) {
+					await tx.execute(sql`SELECT id FROM vendors WHERE id = ${vid} FOR UPDATE`);
+				}
 
 				if (oldNetImpact !== 0) {
 					await tx
@@ -637,7 +673,7 @@ export async function PATCH(
 	} catch (error: unknown) {
 		console.error("Error updating purchase bill:", error);
 		return NextResponse.json(
-			{ success: false, error: error instanceof Error ? error.message : "Failed to update purchase bill" },
+			{ success: false, error: "Failed to update purchase bill" },
 			{ status: 500 }
 		);
 	}

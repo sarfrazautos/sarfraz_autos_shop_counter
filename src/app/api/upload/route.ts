@@ -1,11 +1,12 @@
 import crypto from 'node:crypto';
-import { requireAdmin } from '@/lib/session';
+import { requirePermission } from '@/lib/session';
 import { NextRequest, NextResponse } from 'next/server';
 import { put } from '@vercel/blob';
 import { checkRateLimit, isImageMagic, isPdfMagic } from '@/lib/security/upload-guards';
 
 const MAX_UPLOAD_BYTES = 8 * 1024 * 1024; // 8 MB
 const ALLOWED_FOLDERS = new Set(['products', 'slips', 'bills', 'vendors', 'orders', 'general']);
+const STAFF_ALLOWED_FOLDERS = new Set(['slips', 'orders']);
 const MIME_TO_EXT: Record<string, string> = {
   'image/jpeg': '.jpg',
   'image/jpg': '.jpg',
@@ -16,7 +17,7 @@ const MIME_TO_EXT: Record<string, string> = {
 
 export async function POST(req: NextRequest) {
   try {
-    const authCheck = await requireAdmin(req);
+    const authCheck = await requirePermission(req, ['counter', 'orders', 'sale-returns']);
     if (authCheck.errorResponse) return authCheck.errorResponse;
 
     if (!checkRateLimit(`upload:${authCheck.user.email}`, 30, 10 * 60 * 1000)) {
@@ -24,6 +25,17 @@ export async function POST(req: NextRequest) {
         { success: false, error: 'Too many upload requests. Please wait a few minutes.' },
         { status: 429 }
       );
+    }
+
+    const contentLengthHeader = req.headers.get('content-length');
+    if (contentLengthHeader) {
+      const contentLength = Number(contentLengthHeader);
+      if (Number.isFinite(contentLength) && contentLength > MAX_UPLOAD_BYTES + 1024 * 1024) {
+        return NextResponse.json(
+          { success: false, error: 'Upload payload exceeds the 8 MB limit.' },
+          { status: 413 }
+        );
+      }
     }
 
     const formData = await req.formData();
@@ -57,6 +69,12 @@ export async function POST(req: NextRequest) {
       return NextResponse.json(
         { success: false, error: 'Invalid upload folder.' },
         { status: 400 }
+      );
+    }
+    if (authCheck.user.userType === 'staff' && !STAFF_ALLOWED_FOLDERS.has(rawFolder)) {
+      return NextResponse.json(
+        { success: false, error: 'Forbidden: Staff accounts can only upload order slips.' },
+        { status: 403 }
       );
     }
 

@@ -88,12 +88,26 @@ const PAGE_OPTIONS = [
 ] as const;
 
 function generateStrongPassword(): string {
-	const chars = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789@#";
-	let pwd = "";
-	for (let i = 0; i < 10; i++) {
-		pwd += chars.charAt(Math.floor(Math.random() * chars.length));
+	const upper = "ABCDEFGHJKLMNPQRSTUVWXYZ";
+	const lower = "abcdefghjkmnpqrstuvwxyz";
+	const digits = "23456789";
+	const symbols = "@#$%!";
+	const all = upper + lower + digits + symbols;
+	const rand = new Uint32Array(12);
+	crypto.getRandomValues(rand);
+	const required = [
+		upper[rand[0] % upper.length],
+		lower[rand[1] % lower.length],
+		digits[rand[2] % digits.length],
+		symbols[rand[3] % symbols.length],
+	];
+	const rest = Array.from({ length: 8 }, (_, i) => all[rand[i + 4] % all.length]);
+	const chars = [...required, ...rest];
+	for (let i = chars.length - 1; i > 0; i--) {
+		const j = rand[i] % (i + 1);
+		[chars[i], chars[j]] = [chars[j], chars[i]];
 	}
-	return pwd;
+	return chars.join("");
 }
 
 export function StaffAccessView() {
@@ -606,8 +620,8 @@ export function StaffAccessView() {
 						<div className="space-y-1.5">
 							<label className="text-xs font-semibold">New Password (leave blank to keep current)</label>
 							<Input
-								type="text"
-								placeholder="Enter new password (min 6 chars)"
+								type="password"
+								placeholder="Enter new password (min 8 chars)"
 								value={editPassword}
 								onChange={(e) => setEditPassword(e.target.value)}
 							/>

@@ -124,7 +124,7 @@ export function AgingReportView() {
 			`Kindly arrange payment with our collector ${row.salesman} or transfer online to avoid credit hold.\n` +
 			`_Sarfraz Autos Saddar, Karachi — 0333-1285556_`;
 
-		window.open(`https://wa.me/${rawPhone}?text=${encodeURIComponent(msg)}`, "_blank");
+		window.open(`https://wa.me/${rawPhone}?text=${encodeURIComponent(msg)}`, "_blank", "noopener,noreferrer");
 	};
 
 	return (
@@ -389,7 +389,7 @@ export function AgingReportView() {
 														size="xs"
 														variant="ghost"
 														className="h-7 px-2 text-[11px] cursor-pointer text-muted-foreground hover:text-foreground"
-														render={<Link href={`/dashboard/ledger?customer=${encodeURIComponent(row.customerName)}`} />}
+														render={<Link href={`/dashboard/ledger?customerId=${encodeURIComponent(row.id)}`} />}
 													>
 														Ledger
 													</Button>
@@ -406,7 +406,8 @@ export function AgingReportView() {
 				{/* Report Summary Footer */}
 				<div className="p-4 border-t bg-muted/15 flex flex-col sm:flex-row sm:items-center justify-between text-xs font-semibold gap-2">
 					<span className="text-muted-foreground font-sans">
-						Total Active Accounts: <strong>{filteredRows.length}</strong>
+						Total Active Accounts: <strong>{totalCount}</strong>
+						{totalCount > filteredRows.length ? ` (showing ${filteredRows.length})` : ""}
 					</span>
 					<div className="flex flex-wrap items-center gap-4 font-mono">
 						<span>0-7d: <strong className="text-emerald-600">Rs. {total0To7.toLocaleString()}</strong></span>

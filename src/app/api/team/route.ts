@@ -3,7 +3,7 @@ import { requireAdmin } from '@/lib/session';
 import { NextRequest, NextResponse } from 'next/server';
 import { db } from '@/db';
 import { teamMembers, branches, attendanceRecords } from '@/schema';
-import { eq, desc } from 'drizzle-orm';
+import { and, eq, desc } from 'drizzle-orm';
 
 export async function GET(req: NextRequest) {
   try {
@@ -33,6 +33,7 @@ export async function GET(req: NextRequest) {
       })
       .from(teamMembers)
       .leftJoin(branches, eq(teamMembers.branchId, branches.id))
+      .where(conditions.length > 0 ? and(...conditions) : undefined)
       .orderBy(desc(teamMembers.joinedDate));
 
     return NextResponse.json({

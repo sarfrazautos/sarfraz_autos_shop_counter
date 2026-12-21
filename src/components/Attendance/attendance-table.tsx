@@ -419,12 +419,12 @@ export function AttendanceTable({
 								<TooltipContent className="text-xs font-medium">View Details</TooltipContent>
 							</Tooltip>
 
-							{/* 7. Delete Staff Member */}
+							{/* 7. Delete Attendance Entry */}
 							<Tooltip>
 								<TooltipTrigger
 									render={
 										<Button
-											aria-label="Delete Staff Member"
+											aria-label="Delete Attendance Entry"
 											className="h-8 w-8 text-muted-foreground hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-950/30 cursor-pointer"
 											disabled={busy}
 											onClick={() => setStaffToDelete(record)}
@@ -435,7 +435,7 @@ export function AttendanceTable({
 								>
 									<Trash2 className="size-3.5" />
 								</TooltipTrigger>
-								<TooltipContent className="text-xs font-medium">Delete Staff Member</TooltipContent>
+								<TooltipContent className="text-xs font-medium">Delete Attendance Entry</TooltipContent>
 							</Tooltip>
 						</div>
 					</TooltipProvider>
@@ -567,16 +567,16 @@ export function AttendanceTable({
 				</DialogContent>
 			</Dialog>
 
-			{/* Delete Staff Member Confirmation Alert Dialog */}
+			{/* Delete Attendance Entry Confirmation Alert Dialog */}
 			<AlertDialog open={!!staffToDelete} onOpenChange={(open) => !open && setStaffToDelete(null)}>
 				<AlertDialogContent>
 					<AlertDialogHeader>
 						<div className="flex size-10 items-center justify-center rounded-full bg-red-100 text-red-600 dark:bg-red-950/40 dark:text-red-400 mb-2">
 							<AlertTriangle className="size-5" />
 						</div>
-						<AlertDialogTitle>Delete Staff Member</AlertDialogTitle>
+						<AlertDialogTitle>Delete Attendance Entry</AlertDialogTitle>
 						<AlertDialogDescription>
-							Are you sure you want to delete <span className="font-semibold text-foreground">{staffToDelete?.employeeName}</span> ({staffToDelete?.employeeRole})? This will permanently remove them from your staff team directory and daily attendance roster.
+							Are you sure you want to delete this attendance log for <span className="font-semibold text-foreground">{staffToDelete?.employeeName}</span>? The employee profile and their other historical attendance records will NOT be deleted.
 						</AlertDialogDescription>
 					</AlertDialogHeader>
 					<AlertDialogFooter>
@@ -592,7 +592,7 @@ export function AttendanceTable({
 							}}
 							className="bg-red-600 hover:bg-red-700 text-white font-medium cursor-pointer"
 						>
-							Yes, Delete Staff Member
+							Yes, Delete Attendance Entry
 						</AlertDialogAction>
 					</AlertDialogFooter>
 				</AlertDialogContent>

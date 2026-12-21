@@ -90,6 +90,7 @@ export function AttendanceHistoryView() {
 				branchId: selectedBranch,
 				status: selectedStatus,
 				date: selectedDate !== "all" ? selectedDate : undefined,
+				allDates: selectedDate === "all",
 			}),
 		staleTime: 1000 * 60 * 3,
 	});

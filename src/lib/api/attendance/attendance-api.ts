@@ -31,6 +31,7 @@ export interface AttendanceResponse {
 export interface FetchAttendanceParams {
   page?: number;
   date?: string;
+  allDates?: boolean;
   branchId?: string;
   status?: string;
 }
@@ -39,6 +40,7 @@ export async function fetchAttendanceRecords(params: FetchAttendanceParams = {})
   const query = new URLSearchParams();
   if (params.page) query.set('page', params.page.toString());
   if (params.date) query.set('date', params.date);
+  if (params.allDates) query.set('allDates', 'true');
   if (params.branchId && params.branchId !== 'all') query.set('branchId', params.branchId);
   if (params.status && params.status !== 'all') query.set('status', params.status);
 

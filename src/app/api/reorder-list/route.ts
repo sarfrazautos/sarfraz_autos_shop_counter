@@ -1,7 +1,7 @@
 import crypto from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
-import { and, desc, eq } from "drizzle-orm";
+import { and, desc, eq, inArray } from "drizzle-orm";
 import { db } from "@/db";
 import { branches, productBranchStock, products, reorderQueue } from "@/schema";
 import { requireMasterAdmin, requirePermission } from "@/lib/session";
@@ -50,13 +50,18 @@ export async function GET(req: NextRequest) {
 			.where(eq(reorderQueue.status, "pending"))
 			.orderBy(desc(reorderQueue.createdAt));
 
-		const branchStocks = await db
-			.select({
-				productId: productBranchStock.productId,
-				branchId: productBranchStock.branchId,
-				stockQuantity: productBranchStock.stockQuantity,
-			})
-			.from(productBranchStock);
+		const pendingProdIds = Array.from(new Set(rows.map((r) => r.productId)));
+		const branchStocks =
+			pendingProdIds.length > 0
+				? await db
+						.select({
+							productId: productBranchStock.productId,
+							branchId: productBranchStock.branchId,
+							stockQuantity: productBranchStock.stockQuantity,
+						})
+						.from(productBranchStock)
+						.where(inArray(productBranchStock.productId, pendingProdIds))
+				: [];
 
 		const stockMap = new Map(
 			branchStocks.map((s) => [`${s.productId}:${s.branchId}`, s.stockQuantity])

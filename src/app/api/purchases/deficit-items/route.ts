@@ -77,7 +77,10 @@ export async function GET(req: NextRequest) {
       }
 
       if (deficitQty > 0) {
-        const cost = prod.costPrice ? Number(prod.costPrice) : Number((Number(prod.wholesalePrice || 0) * 0.85).toFixed(2));
+        const cost =
+          Number(prod.costPrice || 0) > 0
+            ? Number(prod.costPrice)
+            : Number((Number(prod.wholesalePrice || 0) * 0.85).toFixed(2));
         deficitItems.push({
           productId: prod.id,
           productName: prod.name,
@@ -108,7 +111,7 @@ export async function GET(req: NextRequest) {
   } catch (error: any) {
     console.error('Error loading deficit stock items:', error);
     return NextResponse.json(
-      { success: false, error: error.message || 'Failed to load sold/minus stock items' },
+      { success: false, error: 'Failed to load sold/minus stock items' },
       { status: 500 }
     );
   }

@@ -4,7 +4,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { db, getTxDb } from '@/db';
 import { products, productBranchStock, branches } from '@/schema';
-import { eq, and } from 'drizzle-orm';
+import { eq, and, sql } from 'drizzle-orm';
 
 const stockAdjustSchema = z
   .object({
@@ -52,6 +52,7 @@ export async function POST(req: NextRequest) {
     let newStatus = 'In Stock';
 
     await getTxDb().transaction(async (tx) => {
+      await tx.execute(sql`SELECT id FROM products WHERE id = ${productId} FOR UPDATE`);
       const existingBranchStock = await tx.query.productBranchStock.findFirst({
         where: and(eq(productBranchStock.productId, productId), eq(productBranchStock.branchId, branchId)),
       });

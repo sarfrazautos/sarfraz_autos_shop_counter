@@ -16,7 +16,7 @@ export async function GET(req: NextRequest) {
     const bikeModel = searchParams.get('bikeModel');
     const branchId = searchParams.get('branchId');
     const search = searchParams.get('search')?.trim();
-    const limit = Math.min(100, Math.max(10, parseInt(searchParams.get('limit') || '50', 10)));
+    const limit = Math.min(100, Math.max(10, parseInt(searchParams.get('limit') || '50', 10) || 50));
     const startDateParam = searchParams.get('startDate');
     const endDateParam = searchParams.get('endDate');
 
@@ -121,7 +121,7 @@ export async function GET(req: NextRequest) {
         ? desc(sql`SUM(${orderItems.lineTotal}::numeric)`)
         : sortBy === 'orders'
         ? desc(sql`COUNT(DISTINCT ${orderItems.orderId})`)
-        : desc(sql`SUM(${orderItems.quantity})`);
+        : desc(sql`SUM(${orderItems.quantity} + ${orderItems.freeQuantity})`);
 
     const productSalesRows = await db
       .select({
@@ -132,7 +132,7 @@ export async function GET(req: NextRequest) {
         category: sql<string>`MAX(${orderItems.category})`,
         unitsSold: sql<number>`COALESCE(SUM(${orderItems.quantity} + ${orderItems.freeQuantity}), 0)::integer`,
         totalRevenue: sql<number>`COALESCE(SUM(${orderItems.lineTotal}::numeric), 0)::numeric`,
-        averageRate: sql<number>`COALESCE(AVG(${orderItems.unitRate}::numeric), 0)::numeric`,
+        averageRate: sql<number>`COALESCE(SUM(${orderItems.lineTotal}::numeric) / NULLIF(SUM(${orderItems.quantity}), 0), 0)::numeric`,
         ordersCount: sql<number>`COUNT(DISTINCT ${orderItems.orderId})::integer`,
         currentStock: sql<number>`COALESCE(MAX(${products.totalStock}), 0)::integer`,
         lowStockThreshold: sql<number>`COALESCE(MAX(${products.lowStockThreshold}), 15)::integer`,
@@ -215,14 +215,14 @@ export async function GET(req: NextRequest) {
     const categoryRows = await db
       .select({
         category: orderItems.category,
-        totalUnits: sql<number>`COALESCE(SUM(${orderItems.quantity}), 0)::integer`,
+        totalUnits: sql<number>`COALESCE(SUM(${orderItems.quantity} + ${orderItems.freeQuantity}), 0)::integer`,
         totalRevenue: sql<number>`COALESCE(SUM(${orderItems.lineTotal}::numeric), 0)::numeric`,
       })
       .from(orderItems)
       .innerJoin(orders, eq(orderItems.orderId, orders.id))
       .where(whereClause)
       .groupBy(orderItems.category)
-      .orderBy(desc(sql`SUM(${orderItems.quantity})`))
+      .orderBy(desc(sql`SUM(${orderItems.quantity} + ${orderItems.freeQuantity})`))
       .limit(6);
 
     const categoryBreakdown = categoryRows.map((c) => ({
@@ -235,14 +235,14 @@ export async function GET(req: NextRequest) {
     const bikeModelRows = await db
       .select({
         bikeModel: orderItems.bikeModel,
-        totalUnits: sql<number>`COALESCE(SUM(${orderItems.quantity}), 0)::integer`,
+        totalUnits: sql<number>`COALESCE(SUM(${orderItems.quantity} + ${orderItems.freeQuantity}), 0)::integer`,
         totalRevenue: sql<number>`COALESCE(SUM(${orderItems.lineTotal}::numeric), 0)::numeric`,
       })
       .from(orderItems)
       .innerJoin(orders, eq(orderItems.orderId, orders.id))
       .where(whereClause)
       .groupBy(orderItems.bikeModel)
-      .orderBy(desc(sql`SUM(${orderItems.quantity})`))
+      .orderBy(desc(sql`SUM(${orderItems.quantity} + ${orderItems.freeQuantity})`))
       .limit(6);
 
     const bikeModelBreakdown = bikeModelRows.map((b) => ({
@@ -277,7 +277,7 @@ export async function GET(req: NextRequest) {
   } catch (error: any) {
     console.error('GET /api/reports/top-selling error:', error);
     return NextResponse.json(
-      { success: false, error: error.message || 'Failed to fetch top-selling reports' },
+      { success: false, error: 'Failed to fetch top-selling reports' },
       { status: 500 }
     );
   }

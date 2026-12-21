@@ -25,7 +25,7 @@ export async function GET(req: NextRequest) {
     if (authCheck.errorResponse) return authCheck.errorResponse;
 
     const { searchParams } = new URL(req.url);
-    const page = Math.max(1, parseInt(searchParams.get('page') || '1', 10));
+    const page = Math.max(1, parseInt(searchParams.get('page') || '1', 10) || 1);
     const pageSize = 12;
     const offset = (page - 1) * pageSize;
 
@@ -57,14 +57,14 @@ export async function GET(req: NextRequest) {
     }
 
     if (startDate) {
-      const fromDt = new Date(`${startDate}T00:00:00`);
+      const fromDt = new Date(`${startDate}T00:00:00.000+05:00`);
       if (!Number.isNaN(fromDt.getTime())) {
         conditions.push(gte(purchases.purchaseDate, fromDt));
       }
     }
 
     if (endDate) {
-      const toDt = new Date(`${endDate}T23:59:59.999`);
+      const toDt = new Date(`${endDate}T23:59:59.999+05:00`);
       if (!Number.isNaN(toDt.getTime())) {
         conditions.push(lte(purchases.purchaseDate, toDt));
       }
@@ -137,7 +137,7 @@ export async function GET(req: NextRequest) {
     });
   } catch (error: any) {
     console.error('Error fetching purchases:', error);
-    return NextResponse.json({ error: error.message || 'Failed to fetch purchases' }, { status: 500 });
+    return NextResponse.json({ error: 'Failed to fetch purchases' }, { status: 500 });
   }
 }
 
@@ -254,10 +254,7 @@ export async function POST(req: NextRequest) {
         const nameLower = (it.productName || it.name || '').trim().toLowerCase();
         matched =
           catalogRows.find((p) => skuLower && p.sku.toLowerCase() === skuLower) ||
-          catalogRows.find((p) => nameLower && p.name.toLowerCase() === nameLower) ||
-          catalogRows.find(
-            (p) => nameLower && (p.name.toLowerCase().includes(nameLower) || nameLower.includes(p.name.toLowerCase()))
-          );
+          catalogRows.find((p) => nameLower && p.name.toLowerCase() === nameLower);
       }
 
       if (!matched) {
@@ -328,6 +325,13 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    if (paid > 0 && paymentMode === 'Online / Bank' && !bankAccountId) {
+      return NextResponse.json(
+        { error: 'Please select a bank account for Online / Bank payment.' },
+        { status: 400 }
+      );
+    }
+
     const balanceDue = Math.max(0, Number((netTotal - paid).toFixed(2)));
     const paymentStatus = balanceDue <= 0 ? 'Paid' : paid > 0 ? 'Partial' : 'Unpaid';
 
@@ -349,24 +353,47 @@ export async function POST(req: NextRequest) {
     }
 
     const productIdsToUpdate = Array.from(stockAgg.keys());
-    const existingBranchStocks = await db
-      .select({ productId: productBranchStock.productId })
-      .from(productBranchStock)
-      .where(and(inArray(productBranchStock.productId, productIdsToUpdate), eq(productBranchStock.branchId, branchId)));
-    const existingBranchSet = new Set(existingBranchStocks.map((s) => s.productId));
-
-    const currentBal = parseFloat(vendorRecord.currentBalance || '0');
-    const newBalAfterBill = Number((currentBal + netTotal).toFixed(2));
-    const finalBal = Number((newBalAfterBill - paid).toFixed(2));
     const netBalanceDelta = Number((netTotal - paid).toFixed(2));
     const discNote =
       computedDiscount > 0
         ? ` | Disc: -Rs. ${computedDiscount.toLocaleString()} (${discountMode === 'percent' ? `${rawDiscLabel}%` : 'Flat'})`
         : '';
 
-    // 4. Execute all writes atomically in a single db.batch transaction
-    const batchStatements: any[] = [
-      db.insert(purchases).values({
+    const immediateVtxId = paid > 0 ? `VTX-${crypto.randomUUID().slice(0, 12)}` : null;
+    const effectivePayMode =
+      paymentMode === 'Online / Bank' || bankAccountId ? 'Online / Bank' : 'Cash';
+
+    // 4. Execute all writes atomically in a single DB transaction with vendor row lock
+    let duplicateError = false;
+    await getTxDb().transaction(async (tx) => {
+      await tx.execute(sql`SELECT id FROM vendors WHERE id = ${vendorId} FOR UPDATE`);
+
+      const [existingDup] = await tx
+        .select({ id: purchases.id })
+        .from(purchases)
+        .where(and(eq(purchases.vendorId, vendorId), eq(purchases.invoiceNumber, billNumber)))
+        .limit(1);
+      if (existingDup) {
+        duplicateError = true;
+        throw new Error('DUPLICATE_PURCHASE_BILL');
+      }
+
+      const [lockedVendor] = await tx
+        .select({ currentBalance: vendors.currentBalance })
+        .from(vendors)
+        .where(eq(vendors.id, vendorId))
+        .limit(1);
+      const currentBal = parseFloat(lockedVendor?.currentBalance || vendorRecord.currentBalance || '0');
+      const newBalAfterBill = Number((currentBal + netTotal).toFixed(2));
+      const finalBal = Number((newBalAfterBill - paid).toFixed(2));
+
+      const existingBranchStocks = await tx
+        .select({ productId: productBranchStock.productId })
+        .from(productBranchStock)
+        .where(and(inArray(productBranchStock.productId, productIdsToUpdate), eq(productBranchStock.branchId, branchId)));
+      const existingBranchSet = new Set(existingBranchStocks.map((s) => s.productId));
+
+      await tx.insert(purchases).values({
         id: purchaseId,
         invoiceNumber: billNumber,
         vendorId,
@@ -382,68 +409,59 @@ export async function POST(req: NextRequest) {
         billAttachmentUrl: billAttachmentUrl || null,
         remarks: remarks?.trim() || null,
         purchaseDate: effectivePurchaseDate,
-      }),
-      db.insert(purchaseItems).values(cleanItems.map(({ totalReceivedQty, ...rest }) => rest)),
-    ];
+      });
 
-    for (const [prodId, agg] of stockAgg.entries()) {
-      if (existingBranchSet.has(prodId)) {
-        batchStatements.push(
-          db
+      await tx.insert(purchaseItems).values(cleanItems.map(({ totalReceivedQty, ...rest }) => rest));
+
+      for (const [prodId, agg] of stockAgg.entries()) {
+        if (existingBranchSet.has(prodId)) {
+          await tx
             .update(productBranchStock)
             .set({
               stockQuantity: sql`${productBranchStock.stockQuantity} + ${agg.totalQty}`,
               updatedAt: new Date(),
             })
-            .where(and(eq(productBranchStock.productId, prodId), eq(productBranchStock.branchId, branchId)))
-        );
-      } else {
-        batchStatements.push(
-          db.insert(productBranchStock).values({
+            .where(and(eq(productBranchStock.productId, prodId), eq(productBranchStock.branchId, branchId)));
+        } else {
+          await tx.insert(productBranchStock).values({
             id: `stk-${crypto.randomUUID().slice(0, 12)}`,
             productId: prodId,
             branchId,
             stockQuantity: agg.totalQty,
-          })
-        );
-      }
+          });
+        }
 
-      // Landed cost per piece = money actually paid for this product (after the bill
-      // discount) spread over every piece received, including the free/bonus units.
-      // The bill discount is applied once here only.
-      const billDiscountRatio =
-        discountMode === 'percent'
-          ? discountableSubtotal > 0
-            ? computedDiscount / discountableSubtotal
-            : 0
-          : subtotal > 0
-          ? computedDiscount / subtotal
-          : 0;
-      const paidForProduct = agg.billAmount;
-      const totalPieces = agg.totalQty;
-      const productDiscount =
-        discountMode === 'percent'
-          ? agg.discountableBillAmount * billDiscountRatio
-          : agg.billAmount * billDiscountRatio;
-      const netPaidForProduct = Math.max(0, paidForProduct - productDiscount);
-      const effectiveLandedCost = Number(
-        (totalPieces > 0 && paidForProduct > 0 ? netPaidForProduct / totalPieces : Number(agg.latestRate)).toFixed(2)
-      ).toFixed(2);
+        const billDiscountRatio =
+          discountMode === 'percent'
+            ? discountableSubtotal > 0
+              ? computedDiscount / discountableSubtotal
+              : 0
+            : subtotal > 0
+            ? computedDiscount / subtotal
+            : 0;
+        const paidForProduct = agg.billAmount;
+        const totalPieces = agg.totalQty;
+        const productDiscount =
+          discountMode === 'percent'
+            ? agg.discountableBillAmount * billDiscountRatio
+            : agg.billAmount * billDiscountRatio;
+        const netPaidForProduct = Math.max(0, paidForProduct - productDiscount);
+        const effectiveLandedCost = Number(
+          (totalPieces > 0 && paidForProduct > 0 ? netPaidForProduct / totalPieces : Number(agg.latestRate)).toFixed(2)
+        ).toFixed(2);
 
-      batchStatements.push(
-        db
+        await tx
           .update(products)
           .set({
             totalStock: sql`${products.totalStock} + ${agg.totalQty}`,
+            status: sql`CASE WHEN ${products.totalStock} + ${agg.totalQty} <= 0 THEN 'Out of Stock' WHEN ${products.totalStock} + ${agg.totalQty} <= ${products.lowStockThreshold} THEN 'Low Stock' ELSE 'In Stock' END`,
             costPrice: effectiveLandedCost,
             updatedAt: new Date(),
           })
-          .where(eq(products.id, prodId))
-      );
-    }
+          .where(eq(products.id, prodId));
+      }
 
-    batchStatements.push(
-      db.insert(vendorLedgerTransactions).values({
+      await tx.insert(vendorLedgerTransactions).values({
         id: `VTX-${crypto.randomUUID().slice(0, 12)}`,
         vendorId,
         purchaseId,
@@ -455,15 +473,10 @@ export async function POST(req: NextRequest) {
         proofAttachmentUrl: billAttachmentUrl || null,
         description: `Purchase Bill #${billNumber} (${cleanItems.length} items received in ${branchId})${discNote} [by ${authCheck.user.email}]`,
         transactionDate: effectivePurchaseDate,
-      })
-    );
+      });
 
-    const immediateVtxId = paid > 0 ? `VTX-${crypto.randomUUID().slice(0, 12)}` : null;
-    const effectivePayMode =
-      paymentMode === 'Online / Bank' || bankAccountId ? 'Online / Bank' : 'Cash';
-    if (paid > 0 && immediateVtxId) {
-      batchStatements.push(
-        db.insert(vendorLedgerTransactions).values({
+      if (paid > 0 && immediateVtxId) {
+        await tx.insert(vendorLedgerTransactions).values({
           id: immediateVtxId,
           vendorId,
           purchaseId,
@@ -475,24 +488,19 @@ export async function POST(req: NextRequest) {
           proofAttachmentUrl: null,
           description: `Immediate Payment against Bill #${billNumber} [by ${authCheck.user.email}]`,
           transactionDate: effectivePurchaseDate,
-        })
-      );
-    }
+        });
+      }
 
-    batchStatements.push(
-      db
+      await tx
         .update(vendors)
         .set({
           currentBalance: sql`${vendors.currentBalance} + ${netBalanceDelta.toFixed(2)}::numeric`,
         })
-        .where(eq(vendors.id, vendorId))
-    );
+        .where(eq(vendors.id, vendorId));
 
-    await db.batch(batchStatements as [any, ...any[]]);
-    const finalSyncedBalance = await rebuildVendorLedgerBalances(db, vendorId);
+      await rebuildVendorLedgerBalances(tx, vendorId);
 
-    if (paid > 0 && bankAccountId && immediateVtxId) {
-      await getTxDb().transaction(async (tx) => {
+      if (paid > 0 && bankAccountId && immediateVtxId) {
         await recordBankTransaction(tx, {
           bankAccountId,
           sourceType: 'Vendor Payout',
@@ -505,7 +513,19 @@ export async function POST(req: NextRequest) {
           createdByUserId: authCheck.user.email,
           transactionDate: effectivePurchaseDate,
         });
-      });
+      }
+    }).catch((err) => {
+      if (err instanceof Error && err.message === 'DUPLICATE_PURCHASE_BILL') {
+        return;
+      }
+      throw err;
+    });
+
+    if (duplicateError) {
+      return NextResponse.json(
+        { error: `Purchase bill #${billNumber} already exists for vendor ${vendorRecord.name}.` },
+        { status: 409 }
+      );
     }
 
     const responsePayload = {
@@ -537,6 +557,6 @@ export async function POST(req: NextRequest) {
     return NextResponse.json(responsePayload);
   } catch (error: any) {
     console.error('Error creating purchase:', error);
-    return NextResponse.json({ error: error.message || 'Failed to record purchase' }, { status: 500 });
+    return NextResponse.json({ error: 'Failed to record purchase' }, { status: 500 });
   }
 }

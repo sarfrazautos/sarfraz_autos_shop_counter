@@ -19,6 +19,7 @@ import { toast } from "sonner";
 import type { VendorProfile, VendorTransaction } from "./types";
 import type { PurchaseRecord } from "@/components/Purchases/types";
 import { PurchaseBillSheet } from "@/components/Purchases/purchase-bill-sheet";
+import { fetchBankAccounts, type BankAccountItem } from "@/lib/api/bank-accounts/bank-accounts-api";
 
 interface VendorLedgerModalProps {
 	vendor: VendorProfile | null;
@@ -37,6 +38,8 @@ export function VendorLedgerModal({ vendor, isOpen, onClose, onPaymentRecorded }
 	const [payAmount, setPayAmount] = useState<number>(0);
 	const [paymentDate, setPaymentDate] = useState<string>("");
 	const [paymentMode, setPaymentMode] = useState<string>("Cash");
+	const [bankAccounts, setBankAccounts] = useState<BankAccountItem[]>([]);
+	const [bankAccountId, setBankAccountId] = useState<string>("");
 	const [refNumber, setRefNumber] = useState<string>("");
 	const [description, setDescription] = useState<string>("");
 	const [currentBalance, setCurrentBalance] = useState<number>(vendor?.currentBalance || 0);
@@ -89,7 +92,17 @@ export function VendorLedgerModal({ vendor, isOpen, onClose, onPaymentRecorded }
 				});
 				return [
 					dateStr,
-					isOpening ? "OPENING BAL" : isBill ? "PURCHASE BILL" : "PAYMENT",
+					isOpening
+						? "OPENING BAL"
+						: isBill
+						? "PURCHASE BILL"
+						: tx.transactionType === "DEBIT_NOTE"
+						? "DEBIT NOTE"
+						: tx.transactionType === "CREDIT_NOTE"
+						? "CREDIT NOTE"
+						: tx.transactionType === "PAYMENT"
+						? "PAYMENT"
+						: tx.transactionType,
 					tx.description,
 					isDebit ? `Rs. ${tx.amount.toLocaleString()}` : "-",
 					!isDebit ? `Rs. ${tx.amount.toLocaleString()}` : "-",
@@ -114,7 +127,7 @@ export function VendorLedgerModal({ vendor, isOpen, onClose, onPaymentRecorded }
 			(ref ? `• Bill #: ${ref}\n` : "") +
 			`• Current Payable: Rs. ${balAfter.toLocaleString()}\n\n` +
 			`JazakAllah!`;
-		window.open(`https://wa.me/${waPhone}?text=${encodeURIComponent(msg)}`, "_blank");
+		window.open(`https://wa.me/${waPhone}?text=${encodeURIComponent(msg)}`, "_blank", "noopener,noreferrer");
 	};
 
 	const sendWhatsAppPay = (amount: number, dateStr: string, mode: string, balAfter: number, ref?: string | null) => {
@@ -129,7 +142,7 @@ export function VendorLedgerModal({ vendor, isOpen, onClose, onPaymentRecorded }
 			`• Mode: ${mode}${ref ? ` (Ref: ${ref})` : ""}\n` +
 			`• Remaining Payable: Rs. ${balAfter.toLocaleString()}\n\n` +
 			`JazakAllah!`;
-		window.open(`https://wa.me/${waPhone}?text=${encodeURIComponent(msg)}`, "_blank");
+		window.open(`https://wa.me/${waPhone}?text=${encodeURIComponent(msg)}`, "_blank", "noopener,noreferrer");
 	};
 
 	const fetchLedger = async () => {
@@ -157,8 +170,18 @@ export function VendorLedgerModal({ vendor, isOpen, onClose, onPaymentRecorded }
 		if (isOpen && vendor) {
 			setCurrentBalance(vendor.currentBalance || 0);
 			setShowPaymentForm(false);
+			setTransactions([]);
 			fetchLedger();
-			onPaymentRecorded?.();
+			if (bankAccounts.length === 0) {
+				fetchBankAccounts(true)
+					.then((res) => {
+						if (res.success && Array.isArray(res.data)) {
+							setBankAccounts(res.data);
+							if (res.data.length > 0) setBankAccountId(res.data[0].id);
+						}
+					})
+					.catch(() => {});
+			}
 		}
 	}, [isOpen, vendor]);
 
@@ -167,6 +190,11 @@ export function VendorLedgerModal({ vendor, isOpen, onClose, onPaymentRecorded }
 	const handleRecordPayment = async (e: React.FormEvent) => {
 		e.preventDefault();
 		if (!payAmount || payAmount <= 0) return;
+		const needsBank = paymentMode === "Bank Transfer" || paymentMode === "Cheque";
+		if (needsBank && !bankAccountId) {
+			toast.error("Please select a bank account for bank/cheque payments.");
+			return;
+		}
 
 		setIsSubmittingPayment(true);
 		try {
@@ -180,19 +208,24 @@ export function VendorLedgerModal({ vendor, isOpen, onClose, onPaymentRecorded }
 					amount: payAmount,
 					transactionType: "PAYMENT",
 					paymentMode,
+					bankAccountId: needsBank ? bankAccountId || null : null,
 					referenceNumber: refNumber,
 					description: description || `Payment to ${vendor.name} via ${paymentMode}`,
 					transactionDate: paymentDate || undefined,
 				}),
 			});
 
-			if (res.ok) {
-				setPayAmount(0);
-				setRefNumber("");
-				setDescription("");
-				setShowPaymentForm(false);
-				fetchLedger();
+			const json = await res.json().catch(() => ({}));
+			if (!res.ok) {
+				alert(json.error || "Failed to record vendor payment");
+				return;
 			}
+			setPayAmount(0);
+			setRefNumber("");
+			setDescription("");
+			setShowPaymentForm(false);
+			await fetchLedger();
+			onPaymentRecorded?.();
 		} catch (err) {
 			console.error("Failed to record payment:", err);
 		} finally {
@@ -328,6 +361,25 @@ export function VendorLedgerModal({ vendor, isOpen, onClose, onPaymentRecorded }
 									<option value="Cheque">Cheque</option>
 								</select>
 							</div>
+							{(paymentMode === "Bank Transfer" || paymentMode === "Cheque") && (
+								<div>
+									<label className="text-[11px] font-semibold text-muted-foreground block mb-1">
+										Bank Account *
+									</label>
+									<select
+										value={bankAccountId}
+										onChange={(e) => setBankAccountId(e.target.value)}
+										className="w-full h-8 px-2 rounded-md border text-xs bg-background focus:outline-none"
+									>
+										<option value="">Select bank account...</option>
+										{bankAccounts.map((b) => (
+											<option key={b.id} value={b.id}>
+												{b.bankName} — {b.accountNumber}
+											</option>
+										))}
+									</select>
+								</div>
+							)}
 							<div>
 								<label className="text-[11px] font-semibold text-muted-foreground block mb-1">
 									Ref / Cheque #
@@ -415,10 +467,20 @@ export function VendorLedgerModal({ vendor, isOpen, onClose, onPaymentRecorded }
 													>
 														{isOpening ? (
 															"Opening Balance (+)"
+														) : tx.transactionType === "DEBIT_NOTE" ? (
+															<>
+																<ArrowUpRight className="size-2.5" />
+																Debit Note (+)
+															</>
 														) : isDebit ? (
 															<>
 																<ArrowUpRight className="size-2.5" />
 																Bill (Payable +)
+															</>
+														) : tx.transactionType === "CREDIT_NOTE" ? (
+															<>
+																<ArrowDownLeft className="size-2.5" />
+																Credit Note (-)
 															</>
 														) : (
 															<>

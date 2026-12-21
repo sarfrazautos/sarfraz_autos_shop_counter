@@ -21,7 +21,11 @@ interface QuickStockDialogProps {
 	product: ProductItem | null;
 	isOpen: boolean;
 	onClose: () => void;
-	onAddStock: (productId: string, branchId: "main" | "branch-2" | "branch-3", addedQty: number) => void;
+	onAddStock: (
+		productId: string,
+		branchId: "main" | "branch-2" | "branch-3",
+		adjustment: { quantityChange?: number; newQuantity?: number }
+	) => void;
 }
 
 type StockAdjustMode = "add" | "deduct" | "set";
@@ -65,14 +69,12 @@ export function QuickStockDialog({ product, isOpen, onClose, onAddStock }: Quick
 		e.preventDefault();
 		if (!isValidQty) return;
 
-		const delta =
-			mode === "add"
-				? parsedQty
-				: mode === "deduct"
-				? -parsedQty
-				: parsedQty - currentBranchStock;
-
-		onAddStock(product.id, selectedBranch, delta);
+		if (mode === "set") {
+			onAddStock(product.id, selectedBranch, { newQuantity: parsedQty });
+		} else {
+			const delta = mode === "add" ? parsedQty : -parsedQty;
+			onAddStock(product.id, selectedBranch, { quantityChange: delta });
+		}
 		onClose();
 	};
 
