@@ -10,7 +10,6 @@ import { Input } from "@/components/ui/input";
 import {
 	CalendarCheck,
 	Search,
-	SlidersHorizontal,
 	Calendar as CalendarIcon,
 	CheckCheck,
 	Building2,
@@ -18,7 +17,6 @@ import {
 } from "lucide-react";
 
 import {
-	INITIAL_ATTENDANCE_RECORDS,
 	type AttendanceRecord,
 	type AttendanceStatus,
 	type BranchId,

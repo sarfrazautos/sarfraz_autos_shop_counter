@@ -16,8 +16,7 @@ import { parseBackDateInput } from '@/lib/date-utils';
 import { createPurchaseSchema } from '@/lib/purchases/purchase-validation';
 import { rebuildVendorLedgerBalances } from '@/lib/vendors/recalculate-vendor-ledger';
 import { recordBankTransaction } from '@/lib/bank-ledger';
-
-const purchaseIdempotencyCache = new Map<string, { payload: any; expiresAt: number }>();
+import { getIdempotencyResponse, saveIdempotencyResponse } from '@/lib/security/idempotency';
 
 export async function GET(req: NextRequest) {
   try {
@@ -148,9 +147,9 @@ export async function POST(req: NextRequest) {
 
     const idempotencyKey = req.headers.get('idempotency-key')?.trim();
     if (idempotencyKey) {
-      const cached = purchaseIdempotencyCache.get(idempotencyKey);
-      if (cached && cached.expiresAt > Date.now()) {
-        return NextResponse.json(cached.payload);
+      const cached = await getIdempotencyResponse('purchases:create', idempotencyKey);
+      if (cached) {
+        return NextResponse.json(cached);
       }
     }
 
@@ -548,10 +547,7 @@ export async function POST(req: NextRequest) {
     };
 
     if (idempotencyKey) {
-      purchaseIdempotencyCache.set(idempotencyKey, {
-        payload: responsePayload,
-        expiresAt: Date.now() + 10 * 60 * 1000,
-      });
+      await saveIdempotencyResponse('purchases:create', idempotencyKey, responsePayload);
     }
 
     return NextResponse.json(responsePayload);

@@ -443,7 +443,7 @@ export function TradeSchemesView() {
 							</Badge>
 						</div>
 						<p className="text-xs text-muted-foreground mt-0.5">
-							Configure "Buy 20 Get 1 Free", wholesale net scheme rates, and bonus carton allowances for counter POS.
+							Configure &ldquo;Buy 20 Get 1 Free&rdquo;, wholesale net scheme rates, and bonus carton allowances for counter POS.
 						</p>
 					</div>
 				</div>
@@ -908,7 +908,7 @@ export function TradeSchemesView() {
 						</DialogTitle>
 						{!editingScheme && (
 							<DialogDescription>
-								Set trade promotional rules, "Buy 20 Get 1 Free" bonus deals, or net scheme rates for motorcycle parts.
+								Set trade promotional rules, &ldquo;Buy 20 Get 1 Free&rdquo; bonus deals, or net scheme rates for motorcycle parts.
 							</DialogDescription>
 						)}
 					</DialogHeader>
@@ -958,7 +958,7 @@ export function TradeSchemesView() {
 												Scheme Already Active for This Product
 											</span>
 											<p className="text-[11px] text-amber-800 dark:text-amber-300 leading-snug">
-												"{activeSchemeForSelected.title}" ({activeSchemeForSelected.schemeType === "buy_x_get_y" ? `Buy ${activeSchemeForSelected.buyQuantity} Get ${activeSchemeForSelected.freeQuantity} Free` : `Net Rs. ${activeSchemeForSelected.netSchemeRate}`}) is currently running.
+												&ldquo;{activeSchemeForSelected.title}&rdquo; ({activeSchemeForSelected.schemeType === "buy_x_get_y" ? `Buy ${activeSchemeForSelected.buyQuantity} Get ${activeSchemeForSelected.freeQuantity} Free` : `Net Rs. ${activeSchemeForSelected.netSchemeRate}`}) is currently running.
 											</p>
 										</div>
 									</div>
@@ -1198,7 +1198,7 @@ export function TradeSchemesView() {
 						</div>
 						<AlertDialogTitle>Are you sure you want to delete this trade scheme?</AlertDialogTitle>
 						<AlertDialogDescription>
-							This will remove the scheme <span className="font-semibold text-foreground">"{schemeToDelete?.title}"</span> for <span className="font-semibold text-foreground">{schemeToDelete?.productName}</span> from active counter promotions.
+							This will remove the scheme <span className="font-semibold text-foreground">&ldquo;{schemeToDelete?.title}&rdquo;</span> for <span className="font-semibold text-foreground">{schemeToDelete?.productName}</span> from active counter promotions.
 						</AlertDialogDescription>
 					</AlertDialogHeader>
 					<AlertDialogFooter>

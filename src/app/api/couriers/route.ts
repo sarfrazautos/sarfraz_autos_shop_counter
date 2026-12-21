@@ -66,7 +66,7 @@ export async function GET(req: NextRequest) {
       success: true,
       data: formatted,
     });
-  } catch (error: any) {
+  } catch (error: unknown) {
     console.error('GET /api/couriers error:', error);
     return NextResponse.json(
       { success: false, error: 'Failed to fetch couriers' },
@@ -120,7 +120,7 @@ export async function POST(req: NextRequest) {
         transactions: [],
       },
     });
-  } catch (error: any) {
+  } catch (error: unknown) {
     console.error('POST /api/couriers error:', error);
     return NextResponse.json(
       { success: false, error: 'Failed to create courier' },
@@ -141,7 +141,7 @@ export async function PUT(req: NextRequest) {
       return NextResponse.json({ success: false, error: 'Courier ID is required' }, { status: 400 });
     }
 
-    const updateFields: Record<string, any> = { updatedAt: new Date() };
+    const updateFields: Record<string, unknown> = { updatedAt: new Date() };
     if (name !== undefined) updateFields.name = String(name).trim();
     if (contactPhone !== undefined) updateFields.contactPhone = String(contactPhone).trim();
     if (defaultDeductionPercent !== undefined) {
@@ -162,7 +162,7 @@ export async function PUT(req: NextRequest) {
     }
 
     return NextResponse.json({ success: true, data: updated });
-  } catch (error: any) {
+  } catch (error: unknown) {
     console.error('PUT /api/couriers error:', error);
     return NextResponse.json(
       { success: false, error: 'Failed to update courier' },
@@ -187,7 +187,7 @@ export async function DELETE(req: NextRequest) {
       return NextResponse.json({ success: false, error: 'Courier not found' }, { status: 404 });
     }
     return NextResponse.json({ success: true });
-  } catch (error: any) {
+  } catch (error: unknown) {
     console.error('DELETE /api/couriers error:', error);
     return NextResponse.json(
       { success: false, error: 'Failed to delete courier' },

@@ -5,6 +5,7 @@ import {
   timestamp,
   boolean,
   index,
+  uniqueIndex,
   numeric,
   integer,
   date,
@@ -88,6 +89,7 @@ export const productBranchStock = pgTable(
   },
   (table) => [
     index('pbs_product_branch_idx').on(table.productId, table.branchId),
+    uniqueIndex('uq_pbs_product_branch').on(table.productId, table.branchId),
   ]
 );
 
@@ -129,7 +131,10 @@ export const tradeSchemes = pgTable(
     remarks: text('remarks'),
     createdAt: timestamp('created_at').defaultNow().notNull(),
   },
-  (table) => [index('trade_schemes_product_idx').on(table.productId)]
+  (table) => [
+    index('trade_schemes_product_idx').on(table.productId),
+    index('trade_schemes_status_idx').on(table.status),
+  ]
 );
 
 // --------------------------------------------------------------------------
@@ -202,6 +207,7 @@ export const orders = pgTable(
     index('orders_customer_idx').on(table.customerId),
     index('orders_branch_idx').on(table.branchId),
     index('orders_status_idx').on(table.orderStatus),
+    index('orders_created_at_idx').on(table.createdAt),
   ]
 );
 
@@ -226,7 +232,10 @@ export const orderItems = pgTable(
     isFixedRate: boolean('is_fixed_rate').default(false).notNull(),
     lineTotal: numeric('line_total', { precision: 12, scale: 2 }).notNull(),
   },
-  (table) => [index('order_items_order_idx').on(table.orderId)]
+  (table) => [
+    index('order_items_order_idx').on(table.orderId),
+    index('order_items_product_idx').on(table.productId),
+  ]
 );
 
 // --------------------------------------------------------------------------
@@ -238,9 +247,11 @@ export const customerLedgerTransactions = pgTable(
     id: varchar('id', { length: 100 }).primaryKey(),
     customerId: varchar('customer_id', { length: 50 })
       .notNull()
-      .references(() => customers.id, { onDelete: 'cascade' }),
+      .references(() => customers.id, { onDelete: 'restrict' }),
     orderId: varchar('order_id', { length: 50 })
       .references(() => orders.id, { onDelete: 'set null' }),
+    branchId: varchar('branch_id', { length: 50 })
+      .references(() => branches.id, { onDelete: 'set null' }),
     voucherNumber: varchar('voucher_number', { length: 100 }).notNull().unique(),
     transactionType: varchar('transaction_type', { length: 50 }).notNull(), // 'Sale Invoice' | 'Cash Recovery' | 'Bank Transfer' | 'Return Adjustment' | 'Opening Balance'
     description: text('description').notNull(),
@@ -254,6 +265,7 @@ export const customerLedgerTransactions = pgTable(
   (table) => [
     index('clt_customer_idx').on(table.customerId),
     index('clt_voucher_idx').on(table.voucherNumber),
+    index('clt_date_idx').on(table.transactionDate),
   ]
 );
 
@@ -287,7 +299,7 @@ export const attendanceRecords = pgTable(
     id: varchar('id', { length: 100 }).primaryKey(),
     employeeId: varchar('employee_id', { length: 50 })
       .notNull()
-      .references(() => teamMembers.id, { onDelete: 'cascade' }),
+      .references(() => teamMembers.id, { onDelete: 'restrict' }),
     branchId: varchar('branch_id', { length: 50 })
       .notNull()
       .references(() => branches.id),
@@ -302,6 +314,7 @@ export const attendanceRecords = pgTable(
   },
   (table) => [
     index('att_employee_date_idx').on(table.employeeId, table.attendanceDate),
+    uniqueIndex('uq_attendance_emp_date').on(table.employeeId, table.attendanceDate),
     index('att_branch_idx').on(table.branchId),
   ]
 );
@@ -362,6 +375,7 @@ export const notifications = pgTable(
   (table) => [
     index('notif_type_idx').on(table.notificationType),
     index('notif_read_idx').on(table.isRead),
+    index('notif_created_at_idx').on(table.createdAt),
   ]
 );
 
@@ -408,7 +422,7 @@ export const bankTransactions = pgTable(
     id: varchar('id', { length: 100 }).primaryKey(),
     bankAccountId: varchar('bank_account_id', { length: 50 })
       .notNull()
-      .references(() => bankAccounts.id, { onDelete: 'cascade' }),
+      .references(() => bankAccounts.id, { onDelete: 'restrict' }),
     sourceType: varchar('source_type', { length: 40 }).notNull(), // 'POS Sale' | 'Cash Receiving' | 'Vendor Payout' | 'Customer Refund' | 'Manual Adjustment'
     referenceId: varchar('reference_id', { length: 100 }),
     voucherNumber: varchar('voucher_number', { length: 60 }),
@@ -570,7 +584,7 @@ export const purchases = pgTable(
     invoiceNumber: varchar('invoice_number', { length: 100 }).notNull(),
     vendorId: varchar('vendor_id', { length: 50 })
       .notNull()
-      .references(() => vendors.id, { onDelete: 'cascade' }),
+      .references(() => vendors.id, { onDelete: 'restrict' }),
     vendorName: varchar('vendor_name', { length: 255 }).notNull(),
     branchId: varchar('branch_id', { length: 50 })
       .notNull()
@@ -589,6 +603,7 @@ export const purchases = pgTable(
   },
   (table) => [
     index('purchases_vendor_idx').on(table.vendorId),
+    uniqueIndex('uq_purchases_vendor_invoice').on(table.vendorId, table.invoiceNumber),
     index('purchases_branch_idx').on(table.branchId),
     index('purchases_date_idx').on(table.purchaseDate),
   ]
@@ -627,8 +642,9 @@ export const vendorLedgerTransactions = pgTable(
     id: varchar('id', { length: 100 }).primaryKey(),
     vendorId: varchar('vendor_id', { length: 50 })
       .notNull()
-      .references(() => vendors.id, { onDelete: 'cascade' }),
+      .references(() => vendors.id, { onDelete: 'restrict' }),
     purchaseId: varchar('purchase_id', { length: 50 }).references(() => purchases.id, { onDelete: 'set null' }),
+    branchId: varchar('branch_id', { length: 50 }).references(() => branches.id, { onDelete: 'set null' }),
     transactionType: varchar('transaction_type', { length: 30 }).notNull(),
     amount: numeric('amount', { precision: 12, scale: 2 }).notNull(),
     balanceAfter: numeric('balance_after', { precision: 12, scale: 2 }).notNull(),
@@ -708,7 +724,7 @@ export const courierLedgerTransactions = pgTable(
     id: varchar('id', { length: 100 }).primaryKey(),
     courierId: varchar('courier_id', { length: 50 })
       .notNull()
-      .references(() => couriers.id, { onDelete: 'cascade' }),
+      .references(() => couriers.id, { onDelete: 'restrict' }),
     orderId: varchar('order_id', { length: 50 }),
     invoiceNumber: varchar('invoice_number', { length: 100 }).notNull(),
     transactionType: varchar('transaction_type', { length: 30 }).notNull(), // 'COD_DISPATCH' | 'SETTLEMENT'
@@ -779,6 +795,7 @@ export const stockTransferItems = pgTable(
     sku: varchar('sku', { length: 100 }).notNull(),
     bikeModel: varchar('bike_model', { length: 100 }).notNull(),
     quantity: integer('quantity').notNull(),
+    freeQuantity: integer('free_quantity').default(0).notNull(),
     unitCost: numeric('unit_cost', { precision: 10, scale: 2 }).default('0.00').notNull(),
     lineTotal: numeric('line_total', { precision: 12, scale: 2 }).default('0.00').notNull(),
   },
@@ -831,6 +848,7 @@ export const cashRegisterSessions = pgTable(
   },
   (table) => [
     index('cash_reg_branch_date_idx').on(table.branchId, table.registerDate),
+    uniqueIndex('uq_cash_reg_branch_date').on(table.branchId, table.registerDate),
   ]
 );
 
@@ -927,6 +945,9 @@ export const saleReturns = pgTable(
       .references(() => branches.id),
     returnType: varchar('return_type', { length: 20 }).default('Normal Return').notNull(),
     refundMode: varchar('refund_mode', { length: 40 }).default('Ledger Credit').notNull(),
+    bankAccountId: varchar('bank_account_id', { length: 50 }).references(() => bankAccounts.id, { onDelete: 'set null' }),
+    subtotalAmount: numeric('subtotal_amount', { precision: 12, scale: 2 }),
+    discountAmount: numeric('discount_amount', { precision: 12, scale: 2 }),
     totalItems: integer('total_items').default(0).notNull(),
     totalQuantity: integer('total_quantity').default(0).notNull(),
     totalAmount: numeric('total_amount', { precision: 12, scale: 2 }).default('0.00').notNull(),
@@ -937,6 +958,7 @@ export const saleReturns = pgTable(
   },
   (table) => [
     index('sale_returns_customer_idx').on(table.customerId),
+    index('sale_returns_order_idx').on(table.orderId),
     index('sale_returns_branch_idx').on(table.branchId),
     index('sale_returns_date_idx').on(table.returnDate),
   ]
@@ -1100,6 +1122,7 @@ export const reorderQueue = pgTable(
   },
   (table) => [
     index('reorder_queue_product_branch_idx').on(table.productId, table.branchId),
+    uniqueIndex('uq_reorder_queue_product_branch').on(table.productId, table.branchId),
     index('reorder_queue_status_idx').on(table.status),
   ]
 );
@@ -1114,3 +1137,33 @@ export const reorderQueueRelations = relations(reorderQueue, ({ one }) => ({
     references: [branches.id],
   }),
 }));
+
+// --------------------------------------------------------------------------
+// 20. PERSISTENT IDEMPOTENCY KEYS & RIDER DEVICE TOKENS
+// --------------------------------------------------------------------------
+export const idempotencyKeys = pgTable(
+  'idempotency_keys',
+  {
+    key: varchar('key', { length: 128 }).primaryKey(),
+    scope: varchar('scope', { length: 64 }).notNull(),
+    responseJson: jsonb('response_json').$type<Record<string, unknown>>().notNull(),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+    expiresAt: timestamp('expires_at').notNull(),
+  },
+  (table) => [index('idempotency_expires_idx').on(table.expiresAt)]
+);
+
+export const riderDeviceTokens = pgTable(
+  'rider_device_tokens',
+  {
+    id: varchar('id', { length: 64 }).primaryKey(),
+    riderId: varchar('rider_id', { length: 50 })
+      .notNull()
+      .references(() => deliveryRiders.id, { onDelete: 'cascade' }),
+    tokenHash: text('token_hash').notNull().unique(),
+    isRevoked: boolean('is_revoked').default(false).notNull(),
+    expiresAt: timestamp('expires_at').notNull(),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+  },
+  (table) => [index('rider_tokens_rider_idx').on(table.riderId)]
+);

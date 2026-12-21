@@ -18,24 +18,11 @@ import {
 	Printer,
 	Download,
 	MessageCircle,
-	AlertTriangle,
-	ShieldAlert,
-	Building,
-	UserCheck,
-	MapPin,
-	Calendar,
-	CheckCircle,
-	ArrowUpRight,
-	ExternalLink,
-	Filter,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
-import {
-	INITIAL_AGING_DATA,
-	type CustomerAgingRow,
-} from "./types";
+import { type CustomerAgingRow } from "./types";
 import Link from "next/link";
 
 export function AgingReportView() {

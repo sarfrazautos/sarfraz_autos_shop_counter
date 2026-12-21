@@ -2,12 +2,8 @@
 
 import { useState } from "react";
 import {
-	CheckCircle,
 	FileTextIcon,
 	Loader2,
-	PauseIcon,
-	PlayIcon,
-	Trash2Icon,
 	Trash2,
 	Clock,
 	AlertCircle,
@@ -16,7 +12,6 @@ import {
 	MapPin,
 	CalendarOff,
 	Hourglass,
-	Check,
 	UserX,
 } from "lucide-react";
 

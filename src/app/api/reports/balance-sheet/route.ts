@@ -2,12 +2,6 @@ import { requireAdmin } from '@/lib/session';
 import { NextRequest, NextResponse } from 'next/server';
 import { db } from '@/db';
 import {
-  products,
-  productBranchStock,
-  branches,
-  vendors,
-  customers,
-  couriers,
   cashRegisterSessions,
   cashRegisterEntries,
   bankAccounts,

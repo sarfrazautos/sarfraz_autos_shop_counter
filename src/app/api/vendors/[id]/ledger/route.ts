@@ -12,8 +12,7 @@ import {
   rebuildVendorLedgerBalances,
   sortVendorTransactionsChronologically,
 } from '@/lib/vendors/recalculate-vendor-ledger';
-
-const vendorLedgerIdempotencyCache = new Map<string, { payload: any; expiresAt: number }>();
+import { getIdempotencyResponse, saveIdempotencyResponse } from '@/lib/security/idempotency';
 
 export async function GET(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   try {
@@ -107,15 +106,15 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     const authCheck = await requireAdmin(req);
     if (authCheck.errorResponse) return authCheck.errorResponse;
 
+    const { id } = await params;
     const idempotencyKey = req.headers.get('idempotency-key')?.trim();
     if (idempotencyKey) {
-      const cached = vendorLedgerIdempotencyCache.get(idempotencyKey);
-      if (cached && cached.expiresAt > Date.now()) {
-        return NextResponse.json(cached.payload);
+      const cached = await getIdempotencyResponse(`vendors:ledger:${id}`, idempotencyKey);
+      if (cached) {
+        return NextResponse.json(cached);
       }
     }
 
-    const { id } = await params;
     const body = await req.json();
     const parsed = vendorLedgerPostSchema.safeParse(body);
     if (!parsed.success) {
@@ -262,10 +261,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     };
 
     if (idempotencyKey) {
-      vendorLedgerIdempotencyCache.set(idempotencyKey, {
-        payload: responsePayload,
-        expiresAt: Date.now() + 10 * 60 * 1000,
-      });
+      await saveIdempotencyResponse(`vendors:ledger:${id}`, idempotencyKey, responsePayload);
     }
 
     return NextResponse.json(responsePayload);

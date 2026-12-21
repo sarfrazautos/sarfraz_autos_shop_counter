@@ -14,17 +14,12 @@ import {
 	ArrowUpRight,
 	ArrowDownRight,
 	Percent,
-	Sparkles,
 	Check,
 	CheckCircle2,
 	Eye,
 	SlidersHorizontal,
-	TrendingUp,
-	TrendingDown,
-	Package,
 	Store,
 	ArrowLeft,
-	HelpCircle,
 	Boxes,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -57,7 +52,6 @@ import {
 	PaginationPrevious,
 } from "@/components/ui/pagination";
 import {
-	INITIAL_PRODUCTS,
 	type ProductItem,
 	type ProductCategory,
 	type ProductType,
@@ -826,7 +820,7 @@ export function PriceUpdaterView() {
 							Price Comparison Table Ready
 						</h3>
 						<p className="text-xs text-muted-foreground leading-relaxed">
-							Adjust your filter criteria and click <strong>"Preview Price Changes"</strong> to load matching products from the catalog and review the updated rates.
+							Adjust your filter criteria and click <strong>&ldquo;Preview Price Changes&rdquo;</strong> to load matching products from the catalog and review the updated rates.
 						</p>
 					</div>
 

@@ -464,7 +464,7 @@ export function BankAccountsView() {
 
 									{acc.notes && (
 										<p className="text-[11px] text-muted-foreground italic px-1">
-											"{acc.notes}"
+											&ldquo;{acc.notes}&rdquo;
 										</p>
 									)}
 								</div>

@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React from "react";
 import Link from "next/link";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -11,13 +11,6 @@ import {
 	FileText,
 	Eye,
 	Edit2,
-	Paperclip,
-	CheckCircle2,
-	Clock,
-	X,
-	ExternalLink,
-	Zap,
-	Gift,
 	Trash2,
 	FileDown,
 } from "lucide-react";

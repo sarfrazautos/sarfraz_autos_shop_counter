@@ -2,7 +2,7 @@
 
 import { useState, useMemo, useEffect } from "react";
 import Link from "next/link";
-import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { queryKeys } from "@/lib/query-keys";
 import {
 	fetchNotifications,
@@ -23,10 +23,8 @@ import {
 	Clock,
 	ArrowRight,
 	ExternalLink,
-	Filter,
-	Sparkles,
-	PackageCheck,
 	Plus,
+	PackageCheck,
 	ShoppingCart,
 	Copy,
 } from "lucide-react";

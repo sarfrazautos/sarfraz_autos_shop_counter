@@ -2,8 +2,7 @@ import crypto from 'node:crypto';
 import { requireAdmin, generateRiderDeviceToken } from '@/lib/session';
 import { NextRequest, NextResponse } from 'next/server';
 import { db } from '@/db';
-import { deliveryRiders, orders } from '@/schema';
-import { eq } from 'drizzle-orm';
+import { deliveryRiders, riderDeviceTokens } from '@/schema';
 
 export async function GET() {
   try {
@@ -71,6 +70,8 @@ export async function POST(req: NextRequest) {
 
     const riderId = `RDR-${crypto.randomUUID().slice(0, 8).toUpperCase()}`;
     const deviceToken = await generateRiderDeviceToken(riderId);
+    const tokenHash = crypto.createHash('sha256').update(deviceToken).digest('hex');
+    const expiresAt = new Date(Date.now() + 365 * 24 * 60 * 60 * 1000);
 
     await db.insert(deliveryRiders).values({
       id: riderId,
@@ -83,6 +84,17 @@ export async function POST(req: NextRequest) {
       lastPingAt: new Date(),
       createdAt: new Date(),
     });
+
+    await db
+      .insert(riderDeviceTokens)
+      .values({
+        id: `RDT-${crypto.randomUUID().slice(0, 12).toUpperCase()}`,
+        riderId,
+        tokenHash,
+        isRevoked: false,
+        expiresAt,
+      })
+      .onConflictDoNothing();
 
     return NextResponse.json({
       success: true,

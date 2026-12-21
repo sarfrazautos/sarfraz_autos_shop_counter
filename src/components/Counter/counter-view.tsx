@@ -1554,11 +1554,11 @@ export function CounterView() {
 									{isSearchLoading ? (
 										<div className="p-4 flex items-center justify-center gap-2 text-xs text-muted-foreground">
 											<Loader2 className="size-4 animate-spin text-primary" />
-											<span>Searching database catalog for "{searchQuery}"...</span>
+											<span>Searching database catalog for &ldquo;{searchQuery}&rdquo;...</span>
 										</div>
 									) : searchResults.length === 0 ? (
 										<div className="p-4 text-center text-xs text-muted-foreground">
-											No matching products found in database catalog for "{debouncedSearchQuery || searchQuery}".
+											No matching products found in database catalog for &ldquo;{debouncedSearchQuery || searchQuery}&rdquo;.
 										</div>
 									) : (
 										searchResults.map((prod) => {

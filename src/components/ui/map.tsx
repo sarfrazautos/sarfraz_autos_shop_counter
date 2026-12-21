@@ -259,7 +259,7 @@ export const MapView = (props: MapViewProps) => {
             data-slot="map-error"
             role="alert"
           >
-            The map couldn't load. It needs WebGL2 and a connection to its map
+            The map couldn&apos;t load. It needs WebGL2 and a connection to its map
             tiles.
           </div>
         ) : null}

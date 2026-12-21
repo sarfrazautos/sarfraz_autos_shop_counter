@@ -9,18 +9,13 @@ import {
 	Camera,
 	Video,
 	Sparkles,
-	AlertCircle,
 	Copy,
 	Check,
-	Printer,
 	ArrowRight,
 	ExternalLink,
 	ShieldCheck,
 	Boxes,
-	BadgeDollarSign,
-	Clock,
 	Terminal,
-	Layers,
 	ChevronDown,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";

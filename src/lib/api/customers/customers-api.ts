@@ -58,7 +58,7 @@ export async function fetchCustomers(params: FetchCustomersParams = {}): Promise
   return res.json();
 }
 
-export async function fetchCustomerById(id: string): Promise<{ success: boolean; data: CustomerItem & { recentTransactions: any[] } }> {
+export async function fetchCustomerById(id: string): Promise<{ success: boolean; data: CustomerItem & { recentTransactions: Record<string, unknown>[] } }> {
   const res = await fetch(`/api/customers/${encodeURIComponent(id)}`, {
     method: 'GET',
     headers: { 'Content-Type': 'application/json' },
@@ -72,7 +72,7 @@ export async function fetchCustomerById(id: string): Promise<{ success: boolean;
   return res.json();
 }
 
-export async function createCustomer(payload: any): Promise<{ success: boolean; data: any; message?: string }> {
+export async function createCustomer(payload: Record<string, unknown>): Promise<{ success: boolean; data: Record<string, unknown>; message?: string }> {
   const res = await fetch('/api/customers', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -87,7 +87,7 @@ export async function createCustomer(payload: any): Promise<{ success: boolean; 
   return res.json();
 }
 
-export async function updateCustomer(id: string, payload: any): Promise<{ success: boolean; message?: string }> {
+export async function updateCustomer(id: string, payload: Record<string, unknown>): Promise<{ success: boolean; message?: string }> {
   const res = await fetch(`/api/customers/${encodeURIComponent(id)}`, {
     method: 'PUT',
     headers: { 'Content-Type': 'application/json' },

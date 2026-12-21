@@ -9,11 +9,8 @@ import { Button } from "@/components/ui/button";
 import {
 	Activity,
 	RefreshCw,
-	Database,
-	Image as ImageIcon,
-	Sparkles,
 } from "lucide-react";
-import { STORAGE_QUOTAS, BRANCH_NODES, type StorageQuota } from "./types";
+import { BRANCH_NODES, type StorageQuota } from "./types";
 import { StorageMetricsCards } from "./storage-metrics";
 import { BranchConnectivitySection } from "./branch-connectivity";
 

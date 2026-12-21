@@ -1,8 +1,7 @@
 "use client";
 
-import { Card, CardHeader, CardTitle, CardDescription, CardContent } from "@/components/ui/card";
+import { Card, CardHeader, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
 import {
 	Store,
 	Building2,
@@ -10,10 +9,8 @@ import {
 	Activity,
 	Radio,
 	Wifi,
-	RefreshCw,
 	CheckCircle2,
 	Clock,
-	Layers,
 	Receipt,
 	Users,
 } from "lucide-react";

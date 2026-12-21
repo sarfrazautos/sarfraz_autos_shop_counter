@@ -25,7 +25,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
         currentBalance: parseFloat(vendor.currentBalance || '0'),
       },
     });
-  } catch (error: any) {
+  } catch (error: unknown) {
     console.error('Error fetching vendor:', error);
     return NextResponse.json({ error: 'Failed to fetch vendor' }, { status: 500 });
   }
@@ -66,7 +66,7 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: 
       },
       message: 'Vendor updated successfully',
     });
-  } catch (error: any) {
+  } catch (error: unknown) {
     console.error('Error updating vendor:', error);
     return NextResponse.json({ error: 'Failed to update vendor' }, { status: 500 });
   }
@@ -93,7 +93,7 @@ export async function DELETE(req: NextRequest, { params }: { params: Promise<{ i
       success: true,
       message: `Vendor "${existing.name}" deleted successfully`,
     });
-  } catch (error: any) {
+  } catch (error: unknown) {
     console.error('Error deleting vendor:', error);
     return NextResponse.json({ error: 'Failed to delete vendor' }, { status: 500 });
   }
