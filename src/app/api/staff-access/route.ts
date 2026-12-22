@@ -7,7 +7,7 @@ import { branches, staffAccounts, teamMembers } from "@/schema";
 import { invalidateStaffSessionCache, requireMasterAdmin } from "@/lib/session";
 import { hashPasswordAsync } from "@/lib/password";
 
-const ALLOWED_PAGE_KEYS = ["counter", "orders", "sale-returns"] as const;
+const ALLOWED_PAGE_KEYS = ["counter", "orders", "sale-returns", "trade-schemes"] as const;
 
 const createStaffSchema = z.object({
 	teamMemberId: z.string().min(1, "Employee selection is required"),

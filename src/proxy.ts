@@ -6,6 +6,7 @@ function isStaffPageAllowed(pathname: string, allowedPages: string[]): boolean {
   if (pathname === '/dashboard/counter') return allowedPages.includes('counter');
   if (pathname === '/dashboard/orders') return allowedPages.includes('orders');
   if (pathname === '/dashboard/sale-returns') return allowedPages.includes('sale-returns');
+  if (pathname === '/dashboard/trade-schemes') return allowedPages.includes('trade-schemes');
   return false;
 }
 
@@ -13,6 +14,7 @@ function isStaffApiAllowed(pathname: string, method: string, allowedPages: strin
   const hasCounter = allowedPages.includes('counter');
   const hasOrders = allowedPages.includes('orders');
   const hasReturns = allowedPages.includes('sale-returns');
+  const hasSchemes = allowedPages.includes('trade-schemes');
 
   if (pathname === '/api/orders') {
     if (method === 'POST') return hasCounter;
@@ -28,8 +30,14 @@ function isStaffApiAllowed(pathname: string, method: string, allowedPages: strin
   if (pathname === '/api/claims') {
     return (method === 'GET' || method === 'PATCH') && hasReturns;
   }
+  if (pathname === '/api/trade-schemes') {
+    return (method === 'GET' || method === 'POST') && hasSchemes;
+  }
+  if (pathname.startsWith('/api/trade-schemes/')) {
+    return (method === 'GET' || method === 'PUT') && hasSchemes;
+  }
   if (pathname === '/api/products') {
-    return method === 'GET' && (hasCounter || hasOrders || hasReturns);
+    return method === 'GET' && (hasCounter || hasOrders || hasReturns || hasSchemes);
   }
   if (pathname === '/api/customers') {
     if (method === 'POST') return hasCounter;

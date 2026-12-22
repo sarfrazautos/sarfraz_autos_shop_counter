@@ -1,4 +1,4 @@
-import { requireAdmin } from '@/lib/session';
+import { requirePermission } from '@/lib/session';
 import { NextRequest, NextResponse } from 'next/server';
 import { db } from '@/db';
 import { tradeSchemes, products } from '@/schema';
@@ -6,7 +6,7 @@ import { sql, and, eq, ilike, desc } from 'drizzle-orm';
 
 export async function GET(req: NextRequest) {
   try {
-    const authCheck = await requireAdmin(req);
+    const authCheck = await requirePermission(req, 'trade-schemes');
     if (authCheck.errorResponse) return authCheck.errorResponse;
 
     const { searchParams } = new URL(req.url);
@@ -118,7 +118,7 @@ export async function GET(req: NextRequest) {
 
 export async function POST(req: NextRequest) {
   try {
-    const authCheck = await requireAdmin(req);
+    const authCheck = await requirePermission(req, 'trade-schemes');
     if (authCheck.errorResponse) return authCheck.errorResponse;
 
     const body = await req.json();

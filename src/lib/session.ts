@@ -322,6 +322,7 @@ export function getDefaultLandingPath(user: AdminSessionUser): string {
 	if (firstPage === "counter") return "/dashboard/counter";
 	if (firstPage === "orders") return "/dashboard/orders";
 	if (firstPage === "sale-returns") return "/dashboard/sale-returns";
+	if (firstPage === "trade-schemes") return "/dashboard/trade-schemes";
 	return "/dashboard/counter";
 }
 

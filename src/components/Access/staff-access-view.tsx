@@ -85,6 +85,11 @@ const PAGE_OPTIONS = [
 		label: "Sale Returns",
 		description: "Process customer returns & stock credit",
 	},
+	{
+		key: "trade-schemes",
+		label: "Trade Schemes",
+		description: "View, create & edit promotional trade schemes",
+	},
 ] as const;
 
 function generateStrongPassword(): string {
@@ -455,7 +460,7 @@ export function StaffAccessView() {
 
 						<div className="space-y-2">
 							<label className="text-xs font-semibold text-foreground">Allowed Pages</label>
-							<div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+							<div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
 								{PAGE_OPTIONS.map((page) => {
 									const checked = allowedPages.includes(page.key);
 									return (

@@ -1,15 +1,15 @@
-import { requireAdmin } from '@/lib/session';
+import { requireAdmin, requirePermission } from '@/lib/session';
 import { NextRequest, NextResponse } from 'next/server';
 import { db } from '@/db';
 import { tradeSchemes, products } from '@/schema';
 import { eq } from 'drizzle-orm';
 
 export async function GET(
-  _req: NextRequest,
+  req: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
   try {
-    const authCheck = await requireAdmin();
+    const authCheck = await requirePermission(req, 'trade-schemes');
     if (authCheck.errorResponse) return authCheck.errorResponse;
 
     const { id } = await params;
@@ -82,7 +82,7 @@ export async function PUT(
   { params }: { params: Promise<{ id: string }> }
 ) {
   try {
-    const authCheck = await requireAdmin(req);
+    const authCheck = await requirePermission(req, 'trade-schemes');
     if (authCheck.errorResponse) return authCheck.errorResponse;
 
     const { id } = await params;
