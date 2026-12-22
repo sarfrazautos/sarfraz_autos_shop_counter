@@ -1,8 +1,8 @@
 import crypto from 'node:crypto';
 import { requirePermission } from '@/lib/session';
 import { NextRequest, NextResponse } from 'next/server';
-import { put } from '@vercel/blob';
 import { checkRateLimit, isImageMagic, isPdfMagic } from '@/lib/security/upload-guards';
+import { getR2Config, uploadToR2 } from '@/lib/r2';
 
 const MAX_UPLOAD_BYTES = 8 * 1024 * 1024; // 8 MB
 const ALLOWED_FOLDERS = new Set(['products', 'slips', 'bills', 'vendors', 'orders', 'general']);
@@ -87,8 +87,7 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const token = process.env.BLOB_READ_WRITE_TOKEN;
-    if (!token) {
+    if (!getR2Config()) {
       return NextResponse.json(
         { success: false, error: 'File storage is not configured on the server.' },
         { status: 500 }
@@ -96,21 +95,17 @@ export async function POST(req: NextRequest) {
     }
 
     const path = `${rawFolder}/${crypto.randomUUID()}${ext}`;
-    const blob = await put(path, Buffer.from(bytes), {
-      access: 'public',
-      contentType: mime,
-      token,
-    });
+    const uploaded = await uploadToR2(path, Buffer.from(bytes), mime);
 
     return NextResponse.json({
       success: true,
-      url: blob.url,
-      pathname: blob.pathname,
+      url: uploaded.url,
+      pathname: uploaded.pathname,
       size: file.size,
-      contentType: blob.contentType,
+      contentType: uploaded.contentType,
     });
   } catch (error) {
-    console.error('File upload to Vercel Blob failed:', error);
+    console.error('File upload to Cloudflare R2 failed:', error);
     return NextResponse.json(
       {
         success: false,

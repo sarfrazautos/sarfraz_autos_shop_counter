@@ -41,19 +41,19 @@ export function SystemHealthView() {
 		};
 
 		const mediaQuota: StorageQuota = {
-			service: "Vercel Blob Storage",
+			service: "Cloudflare R2 Storage",
 			purpose: "Spare parts product images, catalog photos & receipts",
 			usedFormatted: media?.usedFormatted || "0.0 KB",
-			limitFormatted: media?.limitFormatted || "1.0 GB",
+			limitFormatted: media?.limitFormatted || "10.0 GB",
 			percentUsed: media?.percentUsed ?? 0.0,
-			tier: "Hobby Free Tier",
+			tier: "R2 Free Tier (Zero Egress)",
 			status:
 				media?.status === "degraded" || media?.status === "unconfigured"
 					? "warning"
 					: (media?.percentUsed ?? 0) > 85
 					? "warning"
 					: "healthy",
-			details: `${media?.availableFormatted || "1.0 GB remaining"} • ${media?.filesCount ?? 0} files (Store: ${media?.storeId || "Unknown"})`,
+			details: `${media?.availableFormatted || "10.0 GB remaining"} • ${media?.filesCount ?? 0} files (Bucket: ${media?.storeId || "Unknown"})`,
 		};
 
 		const counts = healthData?.data?.counts;
@@ -125,7 +125,7 @@ export function SystemHealthView() {
 					</div>
 					<div className="flex items-center gap-2 text-xs text-muted-foreground mt-1">
 						<Activity className="size-3.5 text-emerald-600" />
-						<span>Postgres Database ({healthData?.data?.database?.usedFormatted || "9.2 MB"} / 512 MB) & Vercel Blob ({healthData?.data?.media?.usedFormatted || "0 KB"} / 1.0 GB)</span>
+						<span>Postgres Database ({healthData?.data?.database?.usedFormatted || "9.2 MB"} / 512 MB) & Cloudflare R2 ({healthData?.data?.media?.usedFormatted || "0 KB"} / 10.0 GB)</span>
 						<span>•</span>
 						<span>Checked: {lastCheckTime}</span>
 					</div>

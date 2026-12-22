@@ -1,6 +1,11 @@
 import { z } from "zod";
 
-export const ALLOWED_BLOB_HOSTS = [".public.blob.vercel-storage.com", "vercel-storage.com"];
+export const ALLOWED_BLOB_HOSTS = [
+	".r2.dev",
+	"pub-c524804ef14c479d9a4381705811101f.r2.dev",
+	".public.blob.vercel-storage.com",
+	"vercel-storage.com",
+];
 
 export function isAllowedBlobUrl(urlStr?: string | null): boolean {
 	if (!urlStr) return true;

@@ -13,7 +13,7 @@ interface StorageMetricsProps {
 
 export function StorageMetricsCards({ quotas }: StorageMetricsProps) {
 	const dbQuota = quotas.find((q) => q.service.includes("Database Storage")) ?? quotas[0];
-	const blobQuota = quotas.find((q) => q.service.includes("Vercel Blob")) ?? quotas[1];
+	const blobQuota = quotas.find((q) => q.service.includes("Cloudflare R2") || q.service.includes("Vercel Blob")) ?? quotas[1];
 	const bandwidthQuota = quotas.find((q) => q.service.includes("Bandwidth")) ?? quotas[2] ?? quotas[0];
 
 	return (
@@ -55,7 +55,7 @@ export function StorageMetricsCards({ quotas }: StorageMetricsProps) {
 				</CardContent>
 			</Card>
 
-			{/* 2. Vercel Blob Image Storage */}
+			{/* 2. Cloudflare R2 Media Storage */}
 			<Card className="rounded-xl border bg-card p-4 shadow-2xs hover:shadow-xs transition-shadow">
 				<CardContent className="p-0 flex flex-col justify-between h-full gap-3">
 					<div className="flex items-start justify-between gap-2">
@@ -64,12 +64,12 @@ export function StorageMetricsCards({ quotas }: StorageMetricsProps) {
 								<ImageIcon className="size-4" />
 							</div>
 							<div>
-								<h3 className="font-semibold text-xs text-foreground">Vercel Blob Media</h3>
-								<p className="text-[11px] text-muted-foreground">Product Photos & Catalog (1.0 GB)</p>
+								<h3 className="font-semibold text-xs text-foreground">Cloudflare R2 Media</h3>
+								<p className="text-[11px] text-muted-foreground">Product Photos & Receipts (10 GB)</p>
 							</div>
 						</div>
 						<Badge variant="outline" className="text-[10px] bg-sky-500/10 text-sky-600 border-0 font-medium">
-							Blob Connected
+							R2 Connected
 						</Badge>
 					</div>
 

@@ -3,8 +3,8 @@ import { NextRequest, NextResponse } from 'next/server';
 import { db } from '@/db';
 import { branchNodes, products, orders, customers } from '@/schema';
 import { sql, and, gte, lte, ne } from 'drizzle-orm';
-import { list } from '@vercel/blob';
 import { getTodayPktDateString, pktStartOfDay, pktEndOfDay } from '@/lib/date-utils';
+import { getR2Config, listR2Usage } from '@/lib/r2';
 
 export async function GET(req: NextRequest) {
   try {
@@ -25,32 +25,26 @@ export async function GET(req: NextRequest) {
     const dbAvailableMb = Number(Math.max(0, dbLimitMb - dbUsedMb).toFixed(2));
     const dbPercentUsed = Number(((dbUsedMb / dbLimitMb) * 100).toFixed(1));
 
-    // 2. Query real Vercel Blob media storage (with cursor pagination)
-    let blobFilesCount = 0;
-    let blobBytes = 0;
+    // 2. Query real Cloudflare R2 media storage (10 GB Free Tier)
+    let mediaFilesCount = 0;
+    let mediaBytes = 0;
     let mediaStatus: 'healthy' | 'degraded' | 'unconfigured' = 'unconfigured';
-    const blobToken = process.env.BLOB_READ_WRITE_TOKEN;
-    if (blobToken) {
+    const r2Config = getR2Config();
+    if (r2Config) {
       try {
-        let cursor: string | undefined;
-        let pages = 0;
-        do {
-          const page = await list({ token: blobToken, cursor, limit: 1000 });
-          blobFilesCount += page.blobs.length;
-          blobBytes += page.blobs.reduce((sum, b) => sum + b.size, 0);
-          cursor = page.hasMore ? page.cursor : undefined;
-          pages += 1;
-        } while (cursor && pages < 10);
+        const usage = await listR2Usage();
+        mediaFilesCount = usage.filesCount;
+        mediaBytes = usage.totalBytes;
         mediaStatus = 'healthy';
       } catch (err) {
-        console.warn('Vercel Blob list query warning:', err);
+        console.warn('Cloudflare R2 list query warning:', err);
         mediaStatus = 'degraded';
       }
     }
-    const blobLimitMb = 1024; // Vercel Blob Free Tier Limit: 1.0 GB
-    const blobUsedMb = Number((blobBytes / (1024 * 1024)).toFixed(2));
-    const blobAvailableMb = Number(Math.max(0, blobLimitMb - blobUsedMb).toFixed(2));
-    const blobPercentUsed = Number(((blobUsedMb / blobLimitMb) * 100).toFixed(1));
+    const mediaLimitMb = 10240; // Cloudflare R2 Free Tier Limit: 10 GB
+    const mediaUsedMb = Number((mediaBytes / (1024 * 1024)).toFixed(2));
+    const mediaAvailableMb = Number(Math.max(0, mediaLimitMb - mediaUsedMb).toFixed(2));
+    const mediaPercentUsed = Number(((mediaUsedMb / mediaLimitMb) * 100).toFixed(2));
 
     // 3. Fetch branch nodes & real table count
     const [nodes, tableCountRes] = await Promise.all([
@@ -105,20 +99,20 @@ export async function GET(req: NextRequest) {
       },
       media: {
         status: mediaStatus,
-        provider: 'Vercel Blob Storage',
-        storeId: blobToken ? 'Configured' : 'Not Configured',
-        bytes: blobBytes,
-        usedMb: blobUsedMb,
-        limitMb: blobLimitMb,
-        availableMb: blobAvailableMb,
-        percentUsed: blobPercentUsed,
-        usedFormatted: blobUsedMb >= 1 ? `${blobUsedMb} MB` : `${(blobBytes / 1024).toFixed(1)} KB`,
-        limitFormatted: '1.0 GB',
+        provider: 'Cloudflare R2 Storage',
+        storeId: r2Config ? r2Config.bucketName : 'Not Configured',
+        bytes: mediaBytes,
+        usedMb: mediaUsedMb,
+        limitMb: mediaLimitMb,
+        availableMb: mediaAvailableMb,
+        percentUsed: mediaPercentUsed,
+        usedFormatted: mediaUsedMb >= 1 ? `${mediaUsedMb} MB` : `${(mediaBytes / 1024).toFixed(1)} KB`,
+        limitFormatted: '10.0 GB',
         availableFormatted:
-          blobAvailableMb >= 1000
-            ? `${(blobAvailableMb / 1024).toFixed(2)} GB remaining`
-            : `${blobAvailableMb} MB remaining`,
-        filesCount: blobFilesCount,
+          mediaAvailableMb >= 1000
+            ? `${(mediaAvailableMb / 1024).toFixed(2)} GB remaining`
+            : `${mediaAvailableMb} MB remaining`,
+        filesCount: mediaFilesCount,
       },
       counts: {
         products: Number(prodCount[0]?.count || 0),
