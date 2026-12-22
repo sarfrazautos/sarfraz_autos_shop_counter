@@ -26,7 +26,8 @@ const createSaleReturnSchema = z.object({
 	customerId: z.string().trim().min(1).max(50).default('walkin'),
 	branchId: z.string().trim().min(1).max(50).default('main'),
 	returnType: z.enum(['Normal Return', 'Claim']).default('Normal Return'),
-	refundMode: z.enum(['Ledger Credit', 'Cash Refund', 'Bank Refund']).default('Ledger Credit'),
+	deductReplacementStock: z.boolean().optional().default(false),
+	refundMode: z.enum(['Ledger Credit', 'Cash Refund', 'Bank Refund', 'Stock Replacement']).default('Ledger Credit'),
 	bankAccountId: z.string().trim().max(50).nullable().optional(),
 	returnDate: z.string().trim().max(30).nullable().optional(),
 	reason: z.string().trim().max(500).nullable().optional(),
@@ -137,6 +138,7 @@ export async function POST(req: NextRequest) {
 			customerId,
 			branchId: requestedBranchId,
 			returnType,
+			deductReplacementStock,
 			refundMode,
 			bankAccountId,
 			returnDate,
@@ -148,9 +150,18 @@ export async function POST(req: NextRequest) {
 		const branchId =
 			authCheck.user.userType === 'staff' ? authCheck.user.branchId : requestedBranchId;
 
+		const isReplacementClaim =
+			returnType === 'Claim' && (deductReplacementStock || refundMode === 'Stock Replacement');
+
+		if (refundMode === 'Stock Replacement' && returnType !== 'Claim') {
+			return NextResponse.json(
+				{ success: false, error: 'Stock Replacement mode is only valid for Claim returns.' },
+				{ status: 400 }
+			);
+		}
 		if (refundMode === 'Ledger Credit' && customerId === 'walkin') {
 			return NextResponse.json(
-				{ success: false, error: 'Walk-in returns must use Cash Refund or Bank Refund.' },
+				{ success: false, error: 'Walk-in returns must use Cash Refund, Bank Refund, or Stock Replacement.' },
 				{ status: 400 }
 			);
 		}
@@ -287,10 +298,13 @@ export async function POST(req: NextRequest) {
 
 		const cleanDiscount = Math.min(totalAmount, Math.max(0, Number((discountAmount || 0).toFixed(2))));
 		const netReturnAmount = Math.max(0, Number((totalAmount - cleanDiscount).toFixed(2)));
-		const finalReason =
-			cleanDiscount > 0
-				? `${reason?.trim() ? `${reason.trim()} ` : ''}[Disc: -Rs. ${cleanDiscount.toLocaleString()}]`
-				: reason?.trim() || null;
+		const baseReason = (reason?.trim() || '')
+			.replace(/\s*\[Replacement from Stock\]/gi, '')
+			.trim();
+		const reasonTags: string[] = [];
+		if (isReplacementClaim) reasonTags.push('[Replacement from Stock]');
+		if (cleanDiscount > 0) reasonTags.push(`[Disc: -Rs. ${cleanDiscount.toLocaleString()}]`);
+		const finalReason = [baseReason, ...reasonTags].filter(Boolean).join(' ') || null;
 
 		await getTxDb().transaction(async (tx) => {
 			await tx.insert(saleReturns).values({
@@ -331,7 +345,7 @@ export async function POST(req: NextRequest) {
 						quantity: row.quantity,
 						unitRate: row.unitRate,
 						lineTotal: (Number(row.lineTotal) * discountScale).toFixed(2),
-						reason: reason?.trim() || null,
+						reason: [baseReason, isReplacementClaim ? '[Replacement from Stock]' : ''].filter(Boolean).join(' ') || null,
 						status: 'Pending',
 						sentAt: null,
 						companyNote: null,
@@ -339,6 +353,59 @@ export async function POST(req: NextRequest) {
 						createdAt: new Date(),
 					}))
 				);
+
+				if (isReplacementClaim) {
+					// Deduct replacement piece(s) handed over from sellable branch stock
+					for (const [prodId, qty] of stockAddByProd.entries()) {
+						const existingBs = await tx.query.productBranchStock.findFirst({
+							where: and(
+								eq(productBranchStock.productId, prodId),
+								eq(productBranchStock.branchId, branchId)
+							),
+						});
+						if (existingBs) {
+							await tx
+								.update(productBranchStock)
+								.set({
+									stockQuantity: sql`${productBranchStock.stockQuantity} - ${qty}`,
+									updatedAt: new Date(),
+								})
+								.where(eq(productBranchStock.id, existingBs.id));
+						} else {
+							await tx.insert(productBranchStock).values({
+								id: `PBS-${crypto.randomUUID().slice(0, 12)}`,
+								productId: prodId,
+								branchId,
+								stockQuantity: -qty,
+								updatedAt: new Date(),
+							});
+						}
+
+						const updatedProdRows = await tx
+							.update(products)
+							.set({
+								totalStock: sql`${products.totalStock} - ${qty}`,
+								updatedAt: new Date(),
+							})
+							.where(eq(products.id, prodId))
+							.returning({ totalStock: products.totalStock, lowStockThreshold: products.lowStockThreshold });
+
+						if (updatedProdRows[0]) {
+							const nextTotal = updatedProdRows[0].totalStock;
+							await tx
+								.update(products)
+								.set({
+									status:
+										nextTotal <= 0
+											? 'Out of Stock'
+											: nextTotal <= updatedProdRows[0].lowStockThreshold
+											? 'Low Stock'
+											: 'In Stock',
+								})
+								.where(eq(products.id, prodId));
+						}
+					}
+				}
 			} else {
 				// Add returned goods back to branch stock & totalStock
 				for (const [prodId, qty] of stockAddByProd.entries()) {
@@ -451,11 +518,15 @@ export async function POST(req: NextRequest) {
 			await tx.insert(notifications).values({
 				id: `NOTIF-${crypto.randomUUID().slice(0, 12)}`,
 				title:
-					returnType === 'Claim'
+					isReplacementClaim
+						? `Claim Replacement #${returnNumber}`
+						: returnType === 'Claim'
 						? `Claim Return #${returnNumber}`
 						: `Sale Return #${returnNumber}`,
 				description:
-					returnType === 'Claim'
+					isReplacementClaim
+						? `${totalQuantity} pcs replaced from ${branchRecord.shortName} stock & logged to Claim Pool for ${customerName}`
+						: returnType === 'Claim'
 						? `${totalQuantity} pcs logged to Claim Pool by ${customerName} (Rs. ${netReturnAmount.toLocaleString()})`
 						: `${totalQuantity} pcs returned by ${customerName} (Rs. ${netReturnAmount.toLocaleString()})`,
 				notificationType: 'orders',
@@ -474,11 +545,14 @@ export async function POST(req: NextRequest) {
 				id: returnId,
 				returnNumber,
 				returnType,
+				deductReplacementStock: isReplacementClaim,
 				totalAmount: netReturnAmount,
 				totalQuantity,
 			},
 			message:
-				returnType === 'Claim'
+				isReplacementClaim
+					? `Claim #${returnNumber} recorded! ${totalQuantity} pcs added to Claim Pool and deducted from ${branchRecord.shortName} sellable stock.`
+					: returnType === 'Claim'
 					? `Claim #${returnNumber} recorded! ${totalQuantity} damaged pieces added to Claim Pool (sellable stock unchanged).`
 					: `Sale Return #${returnNumber} recorded! ${totalQuantity} pieces added back to ${branchRecord.shortName} stock.`,
 		});

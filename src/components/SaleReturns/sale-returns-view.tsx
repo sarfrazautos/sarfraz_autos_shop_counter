@@ -113,7 +113,10 @@ export function SaleReturnsView() {
 	const [activeTab, setActiveTab] = useState<"returns" | "claims">("returns");
 	const [pendingClaimsCount, setPendingClaimsCount] = useState<number>(0);
 	const [returnType, setReturnType] = useState<"Normal Return" | "Claim">("Normal Return");
-	const [refundMode, setRefundMode] = useState<"Ledger Credit" | "Cash Refund" | "Bank Refund">("Cash Refund");
+	const [deductReplacementStock, setDeductReplacementStock] = useState(false);
+	const [refundMode, setRefundMode] = useState<
+		"Ledger Credit" | "Cash Refund" | "Bank Refund" | "Stock Replacement"
+	>("Cash Refund");
 	const [bankAccounts, setBankAccounts] = useState<BankAccountItem[]>([]);
 	const [selectedBankId, setSelectedBankId] = useState<string>("");
 	const [returnDate, setReturnDate] = useState<string>("");
@@ -138,7 +141,10 @@ export function SaleReturnsView() {
 	const [editCustomerId, setEditCustomerId] = useState("walkin");
 	const [editBranchId, setEditBranchId] = useState("main");
 	const [editReturnType, setEditReturnType] = useState<"Normal Return" | "Claim">("Normal Return");
-	const [editRefundMode, setEditRefundMode] = useState<"Ledger Credit" | "Cash Refund" | "Bank Refund">("Cash Refund");
+	const [editDeductReplacementStock, setEditDeductReplacementStock] = useState(false);
+	const [editRefundMode, setEditRefundMode] = useState<
+		"Ledger Credit" | "Cash Refund" | "Bank Refund" | "Stock Replacement"
+	>("Cash Refund");
 	const [editBankAccountId, setEditBankAccountId] = useState("");
 	const [editReturnDate, setEditReturnDate] = useState("");
 	const [editReason, setEditReason] = useState("");
@@ -467,8 +473,14 @@ export function SaleReturnsView() {
 		setEditCustomerId(ret.customerId || "walkin");
 		setEditBranchId(ret.branchId || "main");
 		setEditReturnType(ret.returnType === "Claim" ? "Claim" : "Normal Return");
+		const wasReplacement =
+			ret.returnType === "Claim" &&
+			(ret.refundMode === "Stock Replacement" || /\[Replacement from Stock\]/i.test(ret.reason || ""));
+		setEditDeductReplacementStock(wasReplacement);
 		setEditRefundMode(
-			ret.refundMode === "Ledger Credit"
+			ret.refundMode === "Stock Replacement"
+				? "Stock Replacement"
+				: ret.refundMode === "Ledger Credit"
 				? "Ledger Credit"
 				: ret.refundMode === "Bank Refund"
 				? "Bank Refund"
@@ -479,7 +491,12 @@ export function SaleReturnsView() {
 		const grossSum = ret.items.reduce((s, i) => s + Number(i.unitRate || 0) * Number(i.quantity || 0), 0);
 		const inferredDisc = Math.max(0, Number((grossSum - Number(ret.totalAmount || 0)).toFixed(2)));
 		setEditDiscountAmount(inferredDisc > 0 ? String(inferredDisc) : "0");
-		setEditReason((ret.reason || "").replace(/\s*\[Disc:\s*-Rs\.[^\]]+\]/gi, "").trim());
+		setEditReason(
+			(ret.reason || "")
+				.replace(/\s*\[Disc:\s*-Rs\.[^\]]+\]/gi, "")
+				.replace(/\s*\[Replacement from Stock\]/gi, "")
+				.trim()
+		);
 		setEditItems(
 			ret.items.map((it) => ({
 				productId: it.productId,
@@ -514,7 +531,7 @@ export function SaleReturnsView() {
 			return;
 		}
 		if (editRefundMode === "Ledger Credit" && editCustomerId === "walkin") {
-			toast.error("Walk-in returns must use Cash Refund or Bank Refund.");
+			toast.error("Walk-in returns must use Cash Refund, Bank Refund, or Stock Replacement.");
 			return;
 		}
 
@@ -527,6 +544,7 @@ export function SaleReturnsView() {
 					customerId: editCustomerId,
 					branchId: editBranchId,
 					returnType: editReturnType,
+					deductReplacementStock: editReturnType === "Claim" ? editDeductReplacementStock : false,
 					refundMode: editRefundMode,
 					bankAccountId: editRefundMode === "Bank Refund" ? editBankAccountId || null : null,
 					returnDate: editReturnDate || undefined,
@@ -601,7 +619,7 @@ export function SaleReturnsView() {
 			return;
 		}
 		if (refundMode === "Ledger Credit" && customerId === "walkin") {
-			toast.error("Walk-in returns must use Cash Refund or Bank Refund.");
+			toast.error("Walk-in returns must use Cash Refund, Bank Refund, or Stock Replacement.");
 			return;
 		}
 
@@ -616,6 +634,7 @@ export function SaleReturnsView() {
 					customerId,
 					branchId,
 					returnType,
+					deductReplacementStock: returnType === "Claim" ? deductReplacementStock : false,
 					refundMode,
 					bankAccountId: refundMode === "Bank Refund" ? selectedBankId || null : null,
 					returnDate: returnDate || undefined,
@@ -641,6 +660,10 @@ export function SaleReturnsView() {
 			setLinkedInvoiceNo(null);
 			setInvoiceLookup("");
 			setReturnType("Normal Return");
+			setDeductReplacementStock(false);
+			if (refundMode === "Stock Replacement") {
+				setRefundMode(customerId !== "walkin" ? "Ledger Credit" : "Cash Refund");
+			}
 			if (wasClaim) {
 				setPendingClaimsCount((prev) => prev + cart.length);
 			}
@@ -1027,7 +1050,13 @@ export function SaleReturnsView() {
 								<div className="grid grid-cols-2 gap-1.5 p-1 bg-muted rounded-lg border">
 									<button
 										type="button"
-										onClick={() => setReturnType("Normal Return")}
+										onClick={() => {
+											setReturnType("Normal Return");
+											setDeductReplacementStock(false);
+											if (refundMode === "Stock Replacement") {
+												setRefundMode(customerId !== "walkin" ? "Ledger Credit" : "Cash Refund");
+											}
+										}}
 										className={`h-8 rounded-md text-[11px] font-bold transition-all cursor-pointer ${
 											returnType === "Normal Return"
 												? "bg-background text-foreground shadow-2xs"
@@ -1050,9 +1079,37 @@ export function SaleReturnsView() {
 								</div>
 								<p className="text-[10px] text-muted-foreground">
 									{returnType === "Claim"
-										? "Logged to Claim Pool for company replacement — sellable stock is NOT increased."
+										? deductReplacementStock
+											? "Broken piece goes to Claim Pool AND replacement piece is deducted from branch stock."
+											: "Logged to Claim Pool for company replacement — sellable stock is NOT changed."
 										: "Restores returned quantities back to branch sellable stock."}
 								</p>
+								{returnType === "Claim" && (
+									<label className="mt-2 flex items-start gap-2 rounded-lg border border-amber-500/40 bg-amber-500/10 p-2.5 cursor-pointer select-none">
+										<input
+											type="checkbox"
+											checked={deductReplacementStock}
+											onChange={(e) => {
+												const checked = e.target.checked;
+												setDeductReplacementStock(checked);
+												if (checked) {
+													setRefundMode("Stock Replacement");
+												} else if (refundMode === "Stock Replacement") {
+													setRefundMode(customerId !== "walkin" ? "Ledger Credit" : "Cash Refund");
+												}
+											}}
+											className="mt-0.5 size-3.5 accent-amber-600 cursor-pointer"
+										/>
+										<div className="space-y-0.5">
+											<span className="text-[11px] font-bold text-amber-900 dark:text-amber-200 block leading-tight">
+												Replacement given from new stock (minus from branch stock)
+											</span>
+											<span className="text-[10px] text-amber-800/80 dark:text-amber-300/80 block leading-snug">
+												Check this when handing a brand-new piece from shelf stock (walk-in or credit).
+											</span>
+										</div>
+									</label>
+								)}
 							</div>
 							<div className="space-y-1">
 								<label className="text-[11px] font-semibold text-foreground">Customer *</label>
@@ -1143,11 +1200,22 @@ export function SaleReturnsView() {
 							<label className="text-[11px] font-semibold text-foreground">Refund / Adjustment *</label>
 							<select
 								value={refundMode}
-								onChange={(e) =>
-									setRefundMode(e.target.value as "Ledger Credit" | "Cash Refund" | "Bank Refund")
-								}
+								onChange={(e) => {
+									const nextMode = e.target.value as
+										| "Ledger Credit"
+										| "Cash Refund"
+										| "Bank Refund"
+										| "Stock Replacement";
+									setRefundMode(nextMode);
+									if (nextMode === "Stock Replacement") {
+										setDeductReplacementStock(true);
+									}
+								}}
 								className="w-full h-9 px-2.5 rounded-lg border text-xs bg-background font-semibold"
 							>
+								{returnType === "Claim" && (
+									<option value="Stock Replacement">Stock Replacement (No Refund / No Khata Minus)</option>
+								)}
 								{customerId !== "walkin" && (
 									<option value="Ledger Credit">Credit to Customer Khata</option>
 								)}
@@ -1326,9 +1394,17 @@ export function SaleReturnsView() {
 										<td className="py-3 px-4 font-mono font-bold text-primary">
 											<div>{ret.returnNumber}</div>
 											{ret.returnType === "Claim" ? (
-												<Badge className="mt-0.5 bg-amber-500/15 text-amber-700 border-amber-500/30 text-[9px] px-1.5 py-0">
-													Claim
-												</Badge>
+												<div className="flex flex-wrap gap-1 mt-0.5">
+													<Badge className="bg-amber-500/15 text-amber-700 border-amber-500/30 text-[9px] px-1.5 py-0">
+														Claim
+													</Badge>
+													{(ret.refundMode === "Stock Replacement" ||
+														/\[Replacement from Stock\]/i.test(ret.reason || "")) && (
+														<Badge className="bg-sky-500/15 text-sky-700 border-sky-500/30 text-[9px] px-1.5 py-0">
+															Replaced from Stock
+														</Badge>
+													)}
+												</div>
 											) : (
 												<Badge variant="outline" className="mt-0.5 text-[9px] px-1.5 py-0">
 													Normal
@@ -1475,7 +1551,16 @@ export function SaleReturnsView() {
 								<label className="text-[11px] font-semibold">Return Type</label>
 								<select
 									value={editReturnType}
-									onChange={(e) => setEditReturnType(e.target.value as "Normal Return" | "Claim")}
+									onChange={(e) => {
+										const nextType = e.target.value as "Normal Return" | "Claim";
+										setEditReturnType(nextType);
+										if (nextType !== "Claim") {
+											setEditDeductReplacementStock(false);
+											if (editRefundMode === "Stock Replacement") {
+												setEditRefundMode(editCustomerId !== "walkin" ? "Ledger Credit" : "Cash Refund");
+											}
+										}
+									}}
 									className="w-full h-9 px-2.5 rounded-lg border text-xs bg-background font-semibold"
 								>
 									<option value="Normal Return">Normal Return (Restock)</option>
@@ -1486,11 +1571,22 @@ export function SaleReturnsView() {
 								<label className="text-[11px] font-semibold">Refund Mode</label>
 								<select
 									value={editRefundMode}
-									onChange={(e) =>
-										setEditRefundMode(e.target.value as "Ledger Credit" | "Cash Refund" | "Bank Refund")
-									}
+									onChange={(e) => {
+										const nextMode = e.target.value as
+											| "Ledger Credit"
+											| "Cash Refund"
+											| "Bank Refund"
+											| "Stock Replacement";
+										setEditRefundMode(nextMode);
+										if (nextMode === "Stock Replacement") {
+											setEditDeductReplacementStock(true);
+										}
+									}}
 									className="w-full h-9 px-2.5 rounded-lg border text-xs bg-background font-semibold"
 								>
+									{editReturnType === "Claim" && (
+										<option value="Stock Replacement">Stock Replacement (No Refund)</option>
+									)}
 									{editCustomerId !== "walkin" && (
 										<option value="Ledger Credit">Credit to Customer Khata</option>
 									)}
@@ -1498,6 +1594,27 @@ export function SaleReturnsView() {
 									<option value="Bank Refund">Bank Refund</option>
 								</select>
 							</div>
+							{editReturnType === "Claim" && (
+								<label className="sm:col-span-2 flex items-start gap-2 rounded-lg border border-amber-500/40 bg-amber-500/10 p-2.5 cursor-pointer select-none">
+									<input
+										type="checkbox"
+										checked={editDeductReplacementStock}
+										onChange={(e) => {
+											const checked = e.target.checked;
+											setEditDeductReplacementStock(checked);
+											if (checked) {
+												setEditRefundMode("Stock Replacement");
+											} else if (editRefundMode === "Stock Replacement") {
+												setEditRefundMode(editCustomerId !== "walkin" ? "Ledger Credit" : "Cash Refund");
+											}
+										}}
+										className="mt-0.5 size-3.5 accent-amber-600 cursor-pointer"
+									/>
+									<span className="text-[11px] font-semibold text-amber-900 dark:text-amber-200 leading-snug">
+										Replacement given from new stock (minus from branch sellable stock)
+									</span>
+								</label>
+							)}
 							{editRefundMode === "Bank Refund" && (
 								<div className="space-y-1 sm:col-span-2">
 									<label className="text-[11px] font-semibold">Bank Account</label>

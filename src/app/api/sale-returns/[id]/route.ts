@@ -18,11 +18,25 @@ import { parseBackDateInput } from '@/lib/date-utils';
 import { rebuildCustomerLedgerBalances } from '@/lib/customers/recalculate-customer-ledger';
 import { recordBankTransaction, reverseBankTransactionsByReference } from '@/lib/bank-ledger';
 
+const REPLACEMENT_MARKER = '[Replacement from Stock]';
+
+function isReplacementClaimRecord(
+	returnType?: string | null,
+	refundMode?: string | null,
+	reason?: string | null
+): boolean {
+	return (
+		returnType === 'Claim' &&
+		(refundMode === 'Stock Replacement' || /\[Replacement from Stock\]/i.test(reason || ''))
+	);
+}
+
 const patchSaleReturnSchema = z.object({
 	customerId: z.string().trim().min(1).max(50).optional(),
 	branchId: z.string().trim().min(1).max(50).optional(),
 	returnType: z.enum(['Normal Return', 'Claim']).optional(),
-	refundMode: z.enum(['Ledger Credit', 'Cash Refund', 'Bank Refund']).optional(),
+	deductReplacementStock: z.boolean().optional(),
+	refundMode: z.enum(['Ledger Credit', 'Cash Refund', 'Bank Refund', 'Stock Replacement']).optional(),
 	bankAccountId: z.string().trim().max(50).nullable().optional(),
 	returnDate: z.string().trim().max(30).nullable().optional(),
 	reason: z.string().trim().max(500).nullable().optional(),
@@ -71,13 +85,29 @@ export async function PATCH(
 		const nextCustomerId = data.customerId ?? existing.customerId;
 		const nextBranchId = data.branchId ?? existing.branchId;
 		const nextReturnType = (data.returnType ?? existing.returnType ?? 'Normal Return') as 'Normal Return' | 'Claim';
-		const nextRefundMode = (data.refundMode ?? existing.refundMode) as 'Ledger Credit' | 'Cash Refund' | 'Bank Refund';
+		const nextRefundMode = (data.refundMode ?? existing.refundMode) as
+			| 'Ledger Credit'
+			| 'Cash Refund'
+			| 'Bank Refund'
+			| 'Stock Replacement';
+		const prevWasReplacement = isReplacementClaimRecord(existing.returnType, existing.refundMode, existing.reason);
+		const nextIsReplacement =
+			nextReturnType === 'Claim' &&
+			(data.deductReplacementStock !== undefined
+				? data.deductReplacementStock || nextRefundMode === 'Stock Replacement'
+				: prevWasReplacement || nextRefundMode === 'Stock Replacement');
 		const nextBankAccountId = data.bankAccountId ?? null;
 		const effectiveReturnDate = data.returnDate ? parseBackDateInput(data.returnDate) : existing.returnDate;
 
+		if (nextRefundMode === 'Stock Replacement' && nextReturnType !== 'Claim') {
+			return NextResponse.json(
+				{ success: false, error: 'Stock Replacement mode is only valid for Claim returns.' },
+				{ status: 400 }
+			);
+		}
 		if (nextRefundMode === 'Ledger Credit' && nextCustomerId === 'walkin') {
 			return NextResponse.json(
-				{ success: false, error: 'Walk-in returns must use Cash Refund or Bank Refund.' },
+				{ success: false, error: 'Walk-in returns must use Cash Refund, Bank Refund, or Stock Replacement.' },
 				{ status: 400 }
 			);
 		}
@@ -133,11 +163,18 @@ export async function PATCH(
 		const cleanDiscount = Math.min(grossTotal, Math.max(0, Number((data.discountAmount ?? 0).toFixed(2))));
 		const netReturnAmount = Math.max(0, Number((grossTotal - cleanDiscount).toFixed(2)));
 		const nextCustomerName = customerRecord ? customerRecord.name : 'Walk-in Retail Rider';
-		const rawReason = data.reason !== undefined ? data.reason?.trim() || '' : (existing.reason || '').replace(/\s*\[Disc:\s*-Rs\.[^\]]+\]/gi, '').trim();
-		const finalReason =
-			cleanDiscount > 0
-				? `${rawReason ? `${rawReason} ` : ''}[Disc: -Rs. ${cleanDiscount.toLocaleString()}]`
-				: rawReason || null;
+		const rawReason = (
+			data.reason !== undefined
+				? data.reason?.trim() || ''
+				: existing.reason || ''
+		)
+			.replace(/\s*\[Disc:\s*-Rs\.[^\]]+\]/gi, '')
+			.replace(/\s*\[Replacement from Stock\]/gi, '')
+			.trim();
+		const reasonTags: string[] = [];
+		if (nextIsReplacement) reasonTags.push(REPLACEMENT_MARKER);
+		if (cleanDiscount > 0) reasonTags.push(`[Disc: -Rs. ${cleanDiscount.toLocaleString()}]`);
+		const finalReason = [rawReason, ...reasonTags].filter(Boolean).join(' ') || null;
 
 		await getTxDb().transaction(async (tx) => {
 			// Preserve existing claim dispatch metadata when editing a Claim return
@@ -165,6 +202,41 @@ export async function PATCH(
 					}
 				}
 				await tx.delete(claimItems).where(eq(claimItems.returnId, existing.id));
+				if (prevWasReplacement) {
+					const oldQtyByProd = new Map<string, number>();
+					for (const oldIt of existing.items) {
+						if (oldIt.productId) {
+							oldQtyByProd.set(oldIt.productId, (oldQtyByProd.get(oldIt.productId) || 0) + Number(oldIt.quantity || 0));
+						}
+					}
+					for (const [prodId, qty] of oldQtyByProd.entries()) {
+						if (qty <= 0) continue;
+						await tx
+							.update(productBranchStock)
+							.set({
+								stockQuantity: sql`${productBranchStock.stockQuantity} + ${qty}`,
+								updatedAt: new Date(),
+							})
+							.where(and(eq(productBranchStock.productId, prodId), eq(productBranchStock.branchId, existing.branchId)));
+
+						const updatedProd = await tx
+							.update(products)
+							.set({
+								totalStock: sql`${products.totalStock} + ${qty}`,
+								updatedAt: new Date(),
+							})
+							.where(eq(products.id, prodId))
+							.returning({ totalStock: products.totalStock, lowStockThreshold: products.lowStockThreshold });
+
+						if (updatedProd[0]) {
+							const nt = updatedProd[0].totalStock;
+							await tx
+								.update(products)
+								.set({ status: nt <= 0 ? 'Out of Stock' : nt <= updatedProd[0].lowStockThreshold ? 'Low Stock' : 'In Stock' })
+								.where(eq(products.id, prodId));
+						}
+					}
+				}
 			} else {
 				const oldQtyByProd = new Map<string, number>();
 				for (const oldIt of existing.items) {
@@ -219,7 +291,7 @@ export async function PATCH(
 						quantity: row.quantity,
 						unitRate: row.unitRate,
 						lineTotal: (Number(row.lineTotal) * discountScale).toFixed(2),
-						reason: rawReason || null,
+						reason: [rawReason, nextIsReplacement ? REPLACEMENT_MARKER : ''].filter(Boolean).join(' ') || null,
 						status: existingClaimsByProd.get(row.productId)?.status || 'Pending',
 						sentAt: existingClaimsByProd.get(row.productId)?.sentAt ?? null,
 						companyNote: existingClaimsByProd.get(row.productId)?.companyNote ?? null,
@@ -227,6 +299,47 @@ export async function PATCH(
 						createdAt: new Date(),
 					}))
 				);
+				if (nextIsReplacement) {
+					for (const [prodId, qty] of newStockAddByProd.entries()) {
+						const existingBs = await tx.query.productBranchStock.findFirst({
+							where: and(eq(productBranchStock.productId, prodId), eq(productBranchStock.branchId, nextBranchId)),
+						});
+						if (existingBs) {
+							await tx
+								.update(productBranchStock)
+								.set({
+									stockQuantity: sql`${productBranchStock.stockQuantity} - ${qty}`,
+									updatedAt: new Date(),
+								})
+								.where(eq(productBranchStock.id, existingBs.id));
+						} else {
+							await tx.insert(productBranchStock).values({
+								id: `PBS-${crypto.randomUUID().slice(0, 12)}`,
+								productId: prodId,
+								branchId: nextBranchId,
+								stockQuantity: -qty,
+								updatedAt: new Date(),
+							});
+						}
+
+						const updatedProd = await tx
+							.update(products)
+							.set({
+								totalStock: sql`${products.totalStock} - ${qty}`,
+								updatedAt: new Date(),
+							})
+							.where(eq(products.id, prodId))
+							.returning({ totalStock: products.totalStock, lowStockThreshold: products.lowStockThreshold });
+
+						if (updatedProd[0]) {
+							const nt = updatedProd[0].totalStock;
+							await tx
+								.update(products)
+								.set({ status: nt <= 0 ? 'Out of Stock' : nt <= updatedProd[0].lowStockThreshold ? 'Low Stock' : 'In Stock' })
+								.where(eq(products.id, prodId));
+						}
+					}
+				}
 			} else {
 				for (const [prodId, qty] of newStockAddByProd.entries()) {
 					const existingBs = await tx.query.productBranchStock.findFirst({
@@ -389,6 +502,41 @@ export async function DELETE(
 			// 1. Reverse claimItems or Normal Return stock
 			if (existing.returnType === 'Claim') {
 				await tx.delete(claimItems).where(eq(claimItems.returnId, existing.id));
+				if (isReplacementClaimRecord(existing.returnType, existing.refundMode, existing.reason)) {
+					const qtyByProd = new Map<string, number>();
+					for (const item of existing.items) {
+						if (item.productId) {
+							qtyByProd.set(item.productId, (qtyByProd.get(item.productId) || 0) + Number(item.quantity || 0));
+						}
+					}
+					for (const [prodId, qty] of qtyByProd.entries()) {
+						if (qty <= 0) continue;
+						await tx
+							.update(productBranchStock)
+							.set({
+								stockQuantity: sql`${productBranchStock.stockQuantity} + ${qty}`,
+								updatedAt: new Date(),
+							})
+							.where(and(eq(productBranchStock.productId, prodId), eq(productBranchStock.branchId, existing.branchId)));
+
+						const updatedProd = await tx
+							.update(products)
+							.set({
+								totalStock: sql`${products.totalStock} + ${qty}`,
+								updatedAt: new Date(),
+							})
+							.where(eq(products.id, prodId))
+							.returning({ totalStock: products.totalStock, lowStockThreshold: products.lowStockThreshold });
+
+						if (updatedProd[0]) {
+							const nt = updatedProd[0].totalStock;
+							await tx
+								.update(products)
+								.set({ status: nt <= 0 ? 'Out of Stock' : nt <= updatedProd[0].lowStockThreshold ? 'Low Stock' : 'In Stock' })
+								.where(eq(products.id, prodId));
+						}
+					}
+				}
 			} else {
 				const qtyByProd = new Map<string, number>();
 				for (const item of existing.items) {
