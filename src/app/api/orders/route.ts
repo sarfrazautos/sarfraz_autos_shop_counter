@@ -477,26 +477,6 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    if (authCheck.user.userType === 'staff' && cleanDiscount > 0) {
-      const allowedPct = existingCust
-        ? Math.min(100, Math.max(0, Number(existingCust.defaultDiscountPercent || 0)))
-        : 0;
-      const discountableSubtotal = itemRecords.reduce(
-        (sum, r) => (r.isFixedRate ? sum : sum + Number(r.lineTotal)),
-        0
-      );
-      const maxAllowedDiscount = Number(((discountableSubtotal * allowedPct) / 100).toFixed(2));
-      if (cleanDiscount > maxAllowedDiscount + 0.01) {
-        return NextResponse.json(
-          {
-            success: false,
-            error: `Staff discount cannot exceed customer default discount (${allowedPct}% = Rs. ${maxAllowedDiscount.toLocaleString()}).`,
-          },
-          { status: 403 }
-        );
-      }
-    }
-
     const cleanShipping = Number(shippingCharges.toFixed(2));
     const computedTotal = Math.max(0, Number((computedSubtotal - cleanDiscount + cleanShipping).toFixed(2)));
     const isCodCourier = paymentMethod === 'COD / Courier' && Boolean(courierId);
