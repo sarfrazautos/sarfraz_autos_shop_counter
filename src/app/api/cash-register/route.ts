@@ -1,6 +1,7 @@
+import crypto from 'node:crypto';
 import { requireAdmin } from '@/lib/session';
 import { NextRequest, NextResponse } from 'next/server';
-import { db } from '@/db';
+import { db, getTxDb } from '@/db';
 import {
   cashRegisterSessions,
   cashRegisterEntries,
@@ -9,9 +10,13 @@ import {
   vendorLedgerTransactions,
   saleReturns,
   branches,
+  bankAccounts,
+  bankTransactions,
+  vendors,
 } from '@/schema';
 import { and, desc, eq, gte, lte, ne, sql } from 'drizzle-orm';
-import { pktStartOfDay, pktEndOfDay } from '@/lib/date-utils';
+import { pktStartOfDay, pktEndOfDay, parseBackDateInput } from '@/lib/date-utils';
+import { recordBankTransaction } from '@/lib/bank-ledger';
 
 function getTodayPktDate(): string {
   const now = new Date();
@@ -94,36 +99,59 @@ async function computeLiveDayCashFlows(branchId: string, registerDate: string) {
 
   const cashRecoveriesTotal = cashRecoveries.reduce((s, r) => s + r.amount, 0);
 
-  // 3. Vendor Cash Payments (sargable PKT timestamp range)
+  // 3. Vendor Payments (Cash + Online/Bank) for the PKT date
   const vendorPayRows = await db
     .select({
       id: vendorLedgerTransactions.id,
+      vendorId: vendorLedgerTransactions.vendorId,
+      vendorName: vendors.name,
       description: vendorLedgerTransactions.description,
       amount: vendorLedgerTransactions.amount,
       paymentMode: vendorLedgerTransactions.paymentMode,
+      referenceNumber: vendorLedgerTransactions.referenceNumber,
       transactionType: vendorLedgerTransactions.transactionType,
       transactionDate: vendorLedgerTransactions.transactionDate,
     })
     .from(vendorLedgerTransactions)
+    .leftJoin(vendors, eq(vendorLedgerTransactions.vendorId, vendors.id))
     .where(
       and(
         gte(vendorLedgerTransactions.transactionDate, dayStart),
         lte(vendorLedgerTransactions.transactionDate, dayEnd),
-        sql`(lower(trim(coalesce(${vendorLedgerTransactions.paymentMode}, ''))) LIKE '%cash%' AND lower(trim(coalesce(${vendorLedgerTransactions.paymentMode}, ''))) NOT LIKE '%bank%')`
+        eq(vendorLedgerTransactions.transactionType, 'PAYMENT')
       )
     )
     .orderBy(desc(vendorLedgerTransactions.transactionDate));
 
+  const isCashMode = (mode?: string | null) => {
+    const m = (mode || '').trim().toLowerCase();
+    return m.includes('cash') && !m.includes('bank');
+  };
+
   const vendorCashPayments = vendorPayRows
-    .filter((v) => v.transactionType === 'PAYMENT')
+    .filter((v) => isCashMode(v.paymentMode))
     .map((v) => ({
       id: v.id,
+      vendorName: v.vendorName || '',
       description: v.description,
       amount: Math.abs(Number(v.amount || 0)),
       date: v.transactionDate.toISOString(),
     }));
 
+  const vendorOnlinePayments = vendorPayRows
+    .filter((v) => !isCashMode(v.paymentMode))
+    .map((v) => ({
+      id: v.id,
+      vendorName: v.vendorName || '',
+      description: v.description,
+      paymentMode: v.paymentMode || 'Online / Bank',
+      referenceNumber: v.referenceNumber || '',
+      amount: Math.abs(Number(v.amount || 0)),
+      date: v.transactionDate.toISOString(),
+    }));
+
   const vendorCashPaidTotal = vendorCashPayments.reduce((s, v) => s + v.amount, 0);
+  const vendorOnlinePaidTotal = vendorOnlinePayments.reduce((s, v) => s + v.amount, 0);
 
   // 4. Customer Cash Payouts (sargable PKT timestamp range)
   const customerPayoutRows = await db
@@ -165,11 +193,13 @@ async function computeLiveDayCashFlows(branchId: string, registerDate: string) {
     cashSalesTotal,
     cashRecoveriesTotal,
     vendorCashPaidTotal,
+    vendorOnlinePaidTotal,
     customerCashPayoutsTotal,
     saleReturnCashRefundsTotal,
     cashOrders,
     cashRecoveries,
     vendorCashPayments,
+    vendorOnlinePayments,
   };
 }
 
@@ -181,10 +211,39 @@ export async function GET(req: NextRequest) {
     const { searchParams } = new URL(req.url);
     const branchId = searchParams.get('branchId') || 'main';
     const registerDate = searchParams.get('date') || getTodayPktDate();
+    const dayStart = pktStartOfDay(registerDate);
+    const dayEnd = pktEndOfDay(registerDate);
 
-    const [activeBranches, liveFlows, sessionRow, recentSessions] = await Promise.all([
-      db.query.branches.findMany({ where: eq(branches.isActive, true) }),
-      computeLiveDayCashFlows(branchId, registerDate),
+    const [activeBranches, activeBankAccounts, bankManualTxRows, liveFlows, sessionRow, recentSessions] =
+      await Promise.all([
+        db.query.branches.findMany({ where: eq(branches.isActive, true) }),
+        db.query.bankAccounts.findMany({
+          where: eq(bankAccounts.isActive, true),
+          orderBy: [desc(bankAccounts.createdAt)],
+        }),
+        db
+          .select({
+            id: bankTransactions.id,
+            bankAccountId: bankTransactions.bankAccountId,
+            bankName: bankAccounts.bankName,
+            accountNumber: bankAccounts.accountNumber,
+            description: bankTransactions.description,
+            inflowAmount: bankTransactions.inflowAmount,
+            outflowAmount: bankTransactions.outflowAmount,
+            createdByUserId: bankTransactions.createdByUserId,
+            transactionDate: bankTransactions.transactionDate,
+          })
+          .from(bankTransactions)
+          .leftJoin(bankAccounts, eq(bankTransactions.bankAccountId, bankAccounts.id))
+          .where(
+            and(
+              gte(bankTransactions.transactionDate, dayStart),
+              lte(bankTransactions.transactionDate, dayEnd),
+              eq(bankTransactions.sourceType, 'Manual Adjustment')
+            )
+          )
+          .orderBy(desc(bankTransactions.transactionDate)),
+        computeLiveDayCashFlows(branchId, registerDate),
       branchId !== 'all'
         ? db.query.cashRegisterSessions.findFirst({
             where: and(
@@ -207,6 +266,26 @@ export async function GET(req: NextRequest) {
         },
       }),
     ]);
+
+    const formattedBankAccounts = activeBankAccounts.map((b) => ({
+      id: b.id,
+      bankName: b.bankName,
+      accountTitle: b.accountTitle,
+      accountNumber: b.accountNumber,
+      currentBalance: Number(b.currentBalance || 0),
+    }));
+    const totalBankBalance = formattedBankAccounts.reduce((s, b) => s + b.currentBalance, 0);
+    const bankAdjustments = bankManualTxRows.map((t) => ({
+      id: t.id,
+      bankAccountId: t.bankAccountId,
+      bankLabel: t.bankName ? `${t.bankName} — ${t.accountNumber || ''}` : t.bankAccountId,
+      description: t.description,
+      inflowAmount: Number(t.inflowAmount || 0),
+      outflowAmount: Number(t.outflowAmount || 0),
+      recordedBy: t.createdByUserId,
+      date: t.transactionDate.toISOString(),
+    }));
+    const bankExpensesTotal = bankAdjustments.reduce((s, t) => s + t.outflowAmount, 0);
 
     // Suggested opening cash from previous closed session
     let suggestedOpeningCash = 0;
@@ -270,11 +349,16 @@ export async function GET(req: NextRequest) {
           cashRecoveries: liveFlows.cashRecoveriesTotal,
           manualCashIn: manualCashInTotal,
           vendorCashPaid: liveFlows.vendorCashPaidTotal,
+          vendorOnlinePaid: liveFlows.vendorOnlinePaidTotal,
+          bankExpenses: bankExpensesTotal,
           customerCashPayouts: liveFlows.customerCashPayoutsTotal,
           saleReturnCashRefunds: liveFlows.saleReturnCashRefundsTotal,
           manualExpensesOut: manualExpensesOutTotal,
           expectedClosingCash,
+          totalBankBalance,
         },
+        bankAccounts: formattedBankAccounts,
+        bankAdjustments,
         entries: entries.map((e) => ({
           id: e.id,
           entryType: e.entryType,
@@ -286,6 +370,7 @@ export async function GET(req: NextRequest) {
         cashOrders: liveFlows.cashOrders,
         cashRecoveries: liveFlows.cashRecoveries,
         vendorCashPayments: liveFlows.vendorCashPayments,
+        vendorOnlinePayments: liveFlows.vendorOnlinePayments,
         recentSessions: recentSessions.map((s) => ({
           id: s.id,
           branchId: s.branchId,
@@ -321,6 +406,8 @@ export async function POST(req: NextRequest) {
       registerDate = getTodayPktDate(),
       openingCash = 0,
       entryType = 'EXPENSE',
+      paymentSource = 'Cash',
+      bankAccountId,
       amount = 0,
       description = '',
       entryId,
@@ -379,17 +466,48 @@ export async function POST(req: NextRequest) {
     }
 
     if (action === 'add_entry') {
-      if (session?.status === 'Closed') {
-        return NextResponse.json(
-          { success: false, error: 'Cannot add entries to a closed register. Reopen it first.' },
-          { status: 409 }
-        );
-      }
       const amt = Math.max(0, parseFloat(String(amount)) || 0);
       if (amt <= 0 || !description.trim()) {
         return NextResponse.json(
           { success: false, error: 'Amount (> 0) and description are required' },
           { status: 400 }
+        );
+      }
+
+      if (paymentSource === 'Online / Bank') {
+        if (!bankAccountId) {
+          return NextResponse.json(
+            { success: false, error: 'Please select a bank account for online / bank expense.' },
+            { status: 400 }
+          );
+        }
+        const effectiveDate = parseBackDateInput(registerDate);
+        const isInflow = entryType === 'CASH_IN';
+        const refId = `BEXP-${crypto.randomUUID().slice(0, 10).toUpperCase()}`;
+        await getTxDb().transaction(async (tx) => {
+          await recordBankTransaction(tx, {
+            bankAccountId: String(bankAccountId),
+            sourceType: 'Manual Adjustment',
+            referenceId: refId,
+            voucherNumber: refId,
+            partyName: isInflow ? 'Bank Deposit' : 'Shop Expense (Bank)',
+            description: `${isInflow ? 'Deposit' : 'Expense'}: ${description.trim()} [${branchId}]`,
+            inflowAmount: isInflow ? amt : 0,
+            outflowAmount: isInflow ? 0 : amt,
+            createdByUserId: authCheck.user.email || userName,
+            transactionDate: effectiveDate,
+          });
+        });
+        return NextResponse.json({
+          success: true,
+          message: `Bank ${isInflow ? 'deposit' : 'expense'} of Rs. ${amt.toLocaleString()} recorded in bank ledger (cash drawer unchanged).`,
+        });
+      }
+
+      if (session?.status === 'Closed') {
+        return NextResponse.json(
+          { success: false, error: 'Cannot add entries to a closed register. Reopen it first.' },
+          { status: 409 }
         );
       }
 

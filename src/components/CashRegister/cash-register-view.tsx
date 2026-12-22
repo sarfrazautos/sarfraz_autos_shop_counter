@@ -21,6 +21,7 @@ import {
 	ArrowUpRight,
 	Calculator,
 	FileDown,
+	Landmark,
 } from "lucide-react";
 
 interface CashRegisterData {
@@ -48,11 +49,31 @@ interface CashRegisterData {
 		cashRecoveries: number;
 		manualCashIn: number;
 		vendorCashPaid: number;
+		vendorOnlinePaid?: number;
+		bankExpenses?: number;
 		customerCashPayouts?: number;
 		saleReturnCashRefunds?: number;
 		manualExpensesOut: number;
 		expectedClosingCash: number;
+		totalBankBalance?: number;
 	};
+	bankAccounts?: {
+		id: string;
+		bankName: string;
+		accountTitle: string;
+		accountNumber: string;
+		currentBalance: number;
+	}[];
+	bankAdjustments?: {
+		id: string;
+		bankAccountId: string;
+		bankLabel: string;
+		description: string;
+		inflowAmount: number;
+		outflowAmount: number;
+		recordedBy: string;
+		date: string;
+	}[];
 	entries: {
 		id: string;
 		entryType: string;
@@ -79,7 +100,17 @@ interface CashRegisterData {
 	}[];
 	vendorCashPayments: {
 		id: string;
+		vendorName?: string;
 		description: string;
+		amount: number;
+		date: string;
+	}[];
+	vendorOnlinePayments?: {
+		id: string;
+		vendorName?: string;
+		description: string;
+		paymentMode: string;
+		referenceNumber?: string;
 		amount: number;
 		date: string;
 	}[];
@@ -113,6 +144,8 @@ export function CashRegisterView() {
 
 	const [openingInput, setOpeningInput] = useState<string>("0");
 	const [entryType, setEntryType] = useState<"EXPENSE" | "CASH_IN" | "CASH_OUT">("EXPENSE");
+	const [paymentSource, setPaymentSource] = useState<"Cash" | "Online / Bank">("Cash");
+	const [selectedBankId, setSelectedBankId] = useState<string>("");
 	const [entryAmount, setEntryAmount] = useState<string>("");
 	const [entryDesc, setEntryDesc] = useState<string>("");
 	const [countedInput, setCountedInput] = useState<string>("");
@@ -131,6 +164,9 @@ export function CashRegisterView() {
 			const json = await res.json();
 			if (json.success && json.data) {
 				setData(json.data);
+				if (Array.isArray(json.data.bankAccounts) && json.data.bankAccounts.length > 0 && !selectedBankId) {
+					setSelectedBankId(json.data.bankAccounts[0].id);
+				}
 				setOpeningInput(String(json.data.summary.openingCash ?? 0));
 				setCountedInput(
 					json.data.session?.actualCountedCash !== null &&
@@ -311,6 +347,82 @@ export function CashRegisterView() {
 				headStyles: { fillColor: [55, 65, 81], textColor: 255, fontSize: 8.5 },
 				styles: { fontSize: 8.5, cellPadding: 2 },
 				columnStyles: { 3: { halign: "right" } },
+			});
+			nextY = (doc as any).lastAutoTable.finalY + 7;
+		}
+
+		if (reg.vendorCashPayments.length > 0) {
+			autoTable(doc, {
+				startY: nextY,
+				head: [["Vendor (Cash Paid Today)", "Details", "Amount"]],
+				body: reg.vendorCashPayments.map((v) => [
+					v.vendorName || "-",
+					v.description,
+					`Rs. ${v.amount.toLocaleString()}`,
+				]),
+				theme: "striped",
+				headStyles: { fillColor: [185, 28, 28], textColor: 255, fontSize: 8.5 },
+				styles: { fontSize: 8.5, cellPadding: 2 },
+				columnStyles: { 2: { halign: "right" } },
+			});
+			nextY = (doc as any).lastAutoTable.finalY + 7;
+		}
+
+		if ((reg.vendorOnlinePayments || []).length > 0) {
+			autoTable(doc, {
+				startY: nextY,
+				head: [["Vendor (Online/Bank Paid Today — Not in Cash Drawer)", "Mode / Ref", "Amount"]],
+				body: (reg.vendorOnlinePayments || []).map((v) => [
+					v.vendorName || v.description,
+					`${v.paymentMode}${v.referenceNumber ? ` • ${v.referenceNumber}` : ""}`,
+					`Rs. ${v.amount.toLocaleString()}`,
+				]),
+				theme: "striped",
+				headStyles: { fillColor: [2, 132, 199], textColor: 255, fontSize: 8.5 },
+				styles: { fontSize: 8.5, cellPadding: 2 },
+				columnStyles: { 2: { halign: "right" } },
+			});
+			nextY = (doc as any).lastAutoTable.finalY + 7;
+		}
+
+		if ((reg.bankAdjustments || []).length > 0) {
+			autoTable(doc, {
+				startY: nextY,
+				head: [["Bank Expense / Adjustment (Not in Cash Drawer)", "Bank", "Amount"]],
+				body: (reg.bankAdjustments || []).map((b) => [
+					b.description,
+					b.bankLabel,
+					b.inflowAmount > 0
+						? `+Rs. ${b.inflowAmount.toLocaleString()}`
+						: `-Rs. ${b.outflowAmount.toLocaleString()}`,
+				]),
+				theme: "striped",
+				headStyles: { fillColor: [14, 116, 144], textColor: 255, fontSize: 8.5 },
+				styles: { fontSize: 8.5, cellPadding: 2 },
+				columnStyles: { 2: { halign: "right" } },
+			});
+			nextY = (doc as any).lastAutoTable.finalY + 7;
+		}
+
+		if ((reg.bankAccounts || []).length > 0) {
+			const bankRows = (reg.bankAccounts || []).map((b) => [
+				`${b.bankName} — ${b.accountTitle}`,
+				b.accountNumber,
+				`Rs. ${b.currentBalance.toLocaleString()}`,
+			]);
+			bankRows.push([
+				"TOTAL BANK BALANCE (Shop-Wide)",
+				"",
+				`Rs. ${(reg.summary.totalBankBalance || 0).toLocaleString()}`,
+			]);
+			autoTable(doc, {
+				startY: nextY,
+				head: [["Bank Account (Shop-Wide Current Balance)", "Account #", "Balance"]],
+				body: bankRows,
+				theme: "grid",
+				headStyles: { fillColor: [15, 23, 42], textColor: 255, fontSize: 8.5 },
+				styles: { fontSize: 8.5, cellPadding: 2 },
+				columnStyles: { 2: { halign: "right", fontStyle: "bold" } },
 			});
 		}
 
@@ -575,6 +687,39 @@ export function CashRegisterView() {
 						</div>
 					</div>
 
+					{/* Bank Accounts Balance Overview (Shop-Wide) */}
+					{(data?.bankAccounts || []).length > 0 && (
+						<div className="rounded-2xl border bg-card p-4 shadow-xs space-y-3">
+							<div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+								<div className="flex items-center gap-2">
+									<Landmark className="size-4 text-sky-600" />
+									<h3 className="font-heading font-bold text-sm text-foreground">
+										Bank Accounts Balance (Shop-Wide)
+									</h3>
+									<Badge variant="outline" className="text-[10px] font-normal">
+										Separate from Cash Drawer
+									</Badge>
+								</div>
+								<div className="text-sm font-mono font-black text-sky-700 dark:text-sky-400">
+									Total Bank: Rs. {(summary.totalBankBalance || 0).toLocaleString()}
+								</div>
+							</div>
+							<div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+								{data?.bankAccounts?.map((b) => (
+									<div key={b.id} className="rounded-xl border bg-muted/20 p-3 space-y-0.5">
+										<div className="text-xs font-bold text-foreground truncate">{b.bankName}</div>
+										<div className="text-[10px] text-muted-foreground truncate">
+											{b.accountTitle} • {b.accountNumber}
+										</div>
+										<div className="text-sm font-mono font-black text-sky-700 dark:text-sky-400 pt-1">
+											Rs. {b.currentBalance.toLocaleString()}
+										</div>
+									</div>
+								))}
+							</div>
+						</div>
+					)}
+
 					{/* Two-Column: Manual Cash Entry + Day-End Closing */}
 					<div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
 						{/* Add Shop Expense / Cash In / Cash Out */}
@@ -589,7 +734,7 @@ export function CashRegisterView() {
 									<button
 										key={t}
 										type="button"
-										disabled={isClosed}
+										disabled={isClosed && paymentSource === "Cash"}
 										onClick={() => setEntryType(t)}
 										className={`py-2 px-2 rounded-lg text-xs font-bold border transition-colors cursor-pointer ${
 											entryType === t
@@ -604,19 +749,49 @@ export function CashRegisterView() {
 								))}
 							</div>
 
+							<div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+								<select
+									value={paymentSource}
+									onChange={(e) => setPaymentSource(e.target.value as "Cash" | "Online / Bank")}
+									className="h-9 px-2.5 rounded-lg border text-xs bg-background font-semibold"
+								>
+									<option value="Cash">Paid from Cash Drawer</option>
+									<option value="Online / Bank">Paid Online / From Bank</option>
+								</select>
+								{paymentSource === "Online / Bank" && (
+									<select
+										value={selectedBankId}
+										onChange={(e) => setSelectedBankId(e.target.value)}
+										className="h-9 px-2.5 rounded-lg border text-xs bg-background font-semibold"
+									>
+										<option value="">Select bank account...</option>
+										{(data?.bankAccounts || []).map((b) => (
+											<option key={b.id} value={b.id}>
+												{b.bankName} — {b.accountNumber}
+											</option>
+										))}
+									</select>
+								)}
+							</div>
+							{paymentSource === "Online / Bank" && (
+								<p className="text-[10.5px] text-sky-700 dark:text-sky-400">
+									Recorded directly in the selected bank account ledger — cash drawer balance will NOT change.
+								</p>
+							)}
+
 							<div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
 								<Input
 									type="number"
 									min="1"
 									step="any"
-									disabled={isClosed}
+									disabled={isClosed && paymentSource === "Cash"}
 									placeholder="Amount (Rs.)"
 									value={entryAmount}
 									onChange={(e) => setEntryAmount(e.target.value)}
 									className="h-9 text-xs font-mono font-bold"
 								/>
 								<Input
-									disabled={isClosed}
+									disabled={isClosed && paymentSource === "Cash"}
 									placeholder="Description (e.g. Tea, Bill, Owner)"
 									value={entryDesc}
 									onChange={(e) => setEntryDesc(e.target.value)}
@@ -626,11 +801,13 @@ export function CashRegisterView() {
 
 							<Button
 								type="button"
-								disabled={isSaving || isClosed}
+								disabled={isSaving || (isClosed && paymentSource === "Cash")}
 								onClick={async () => {
 									const ok = await postAction({
 										action: "add_entry",
 										entryType,
+										paymentSource,
+										bankAccountId: paymentSource === "Online / Bank" ? selectedBankId || undefined : undefined,
 										amount: parseFloat(entryAmount) || 0,
 										description: entryDesc,
 									});
@@ -641,7 +818,7 @@ export function CashRegisterView() {
 								}}
 								className="w-full h-9 text-xs font-bold cursor-pointer"
 							>
-								Record Entry
+								{paymentSource === "Online / Bank" ? "Record Bank Entry" : "Record Entry"}
 							</Button>
 
 							{/* Entries List */}
@@ -759,6 +936,69 @@ export function CashRegisterView() {
 							)}
 						</div>
 					</div>
+
+					{/* Today's Online Vendor Payments & Bank Adjustments */}
+					{((data?.vendorOnlinePayments || []).length > 0 || (data?.bankAdjustments || []).length > 0) && (
+						<div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+							{(data?.vendorOnlinePayments || []).length > 0 && (
+								<div className="rounded-2xl border bg-card shadow-xs overflow-hidden">
+									<div className="px-4 py-3 border-b bg-sky-500/10 flex items-center justify-between">
+										<h3 className="font-heading font-bold text-xs text-sky-900 dark:text-sky-200">
+											Online / Bank Vendor Payments Today (Not in Drawer)
+										</h3>
+										<span className="font-mono font-bold text-xs text-sky-700 dark:text-sky-300">
+											Rs. {(summary.vendorOnlinePaid || 0).toLocaleString()}
+										</span>
+									</div>
+									<div className="divide-y max-h-56 overflow-y-auto">
+										{data?.vendorOnlinePayments?.map((v) => (
+											<div key={v.id} className="px-4 py-2.5 flex items-center justify-between text-xs gap-2">
+												<div className="min-w-0">
+													<div className="font-semibold truncate">{v.vendorName || v.description}</div>
+													<div className="text-[10px] text-muted-foreground truncate">
+														{v.paymentMode}{v.referenceNumber ? ` • Ref: ${v.referenceNumber}` : ""}
+													</div>
+												</div>
+												<span className="font-mono font-bold text-sky-700 dark:text-sky-300 shrink-0">
+													Rs. {v.amount.toLocaleString()}
+												</span>
+											</div>
+										))}
+									</div>
+								</div>
+							)}
+
+							{(data?.bankAdjustments || []).length > 0 && (
+								<div className="rounded-2xl border bg-card shadow-xs overflow-hidden">
+									<div className="px-4 py-3 border-b bg-muted/30 flex items-center justify-between">
+										<h3 className="font-heading font-bold text-xs text-foreground">
+											Bank Expenses / Adjustments Today (Not in Drawer)
+										</h3>
+										<span className="font-mono font-bold text-xs text-rose-600">
+											-Rs. {(summary.bankExpenses || 0).toLocaleString()}
+										</span>
+									</div>
+									<div className="divide-y max-h-56 overflow-y-auto">
+										{data?.bankAdjustments?.map((b) => (
+											<div key={b.id} className="px-4 py-2.5 flex items-center justify-between text-xs gap-2">
+												<div className="min-w-0">
+													<div className="font-semibold truncate">{b.description}</div>
+													<div className="text-[10px] text-muted-foreground truncate">
+														{b.bankLabel} • {b.recordedBy}
+													</div>
+												</div>
+												<span className={`font-mono font-bold shrink-0 ${b.inflowAmount > 0 ? "text-emerald-600" : "text-rose-600"}`}>
+													{b.inflowAmount > 0
+														? `+Rs. ${b.inflowAmount.toLocaleString()}`
+														: `-Rs. ${b.outflowAmount.toLocaleString()}`}
+												</span>
+											</div>
+										))}
+									</div>
+								</div>
+							)}
+						</div>
+					)}
 
 					{/* Recent Closed / Open Register Sessions */}
 					<div className="rounded-2xl border bg-card shadow-xs overflow-hidden">
