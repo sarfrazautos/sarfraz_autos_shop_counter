@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect, useCallback } from "react";
+import React, { useState, useEffect, useCallback, useMemo } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
@@ -12,6 +12,9 @@ import {
 	Search,
 	CheckCircle2,
 	RefreshCw,
+	Layers,
+	List,
+	Package,
 } from "lucide-react";
 import { toast } from "sonner";
 import { escapeHtml } from "@/lib/security/html-escape";
@@ -47,6 +50,24 @@ interface ClaimSummary {
 	sentValue: number;
 }
 
+interface GroupedClaimSummary {
+	key: string;
+	productId: string;
+	productName: string;
+	sku: string;
+	bikeModel: string;
+	totalQty: number;
+	pendingQty: number;
+	sentQty: number;
+	totalValue: number;
+	entryCount: number;
+	allIds: string[];
+	pendingIds: string[];
+	earliestDate: string;
+	latestDate: string;
+	customerNames: string[];
+}
+
 interface ClaimManagementPanelProps {
 	onPendingCountChange?: (count: number) => void;
 }
@@ -71,6 +92,68 @@ export function ClaimManagementPanel({ onPendingCountChange }: ClaimManagementPa
 	const [search, setSearch] = useState<string>("");
 	const [companyNote, setCompanyNote] = useState<string>("");
 	const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+	const [viewMode, setViewMode] = useState<"summary" | "detailed">("summary");
+
+	const groupedClaims = useMemo<GroupedClaimSummary[]>(() => {
+		const map = new Map<
+			string,
+			Omit<GroupedClaimSummary, "customerNames"> & { customerSet: Set<string> }
+		>();
+
+		for (const item of claims) {
+			const key = item.productId || `${item.sku}:${item.productName}`;
+			const existing = map.get(key);
+			const isSent = item.status === "Sent to Company";
+			if (!existing) {
+				map.set(key, {
+					key,
+					productId: item.productId,
+					productName: item.productName,
+					sku: item.sku,
+					bikeModel: item.bikeModel,
+					totalQty: item.quantity,
+					pendingQty: isSent ? 0 : item.quantity,
+					sentQty: isSent ? item.quantity : 0,
+					totalValue: item.lineTotal,
+					entryCount: 1,
+					allIds: [item.id],
+					pendingIds: isSent ? [] : [item.id],
+					earliestDate: item.claimDate,
+					latestDate: item.claimDate,
+					customerSet: new Set([item.customerName]),
+				});
+			} else {
+				existing.totalQty += item.quantity;
+				if (isSent) {
+					existing.sentQty += item.quantity;
+				} else {
+					existing.pendingQty += item.quantity;
+					existing.pendingIds.push(item.id);
+				}
+				existing.totalValue += item.lineTotal;
+				existing.entryCount += 1;
+				existing.allIds.push(item.id);
+				if (new Date(item.claimDate).getTime() < new Date(existing.earliestDate).getTime()) {
+					existing.earliestDate = item.claimDate;
+				}
+				if (new Date(item.claimDate).getTime() > new Date(existing.latestDate).getTime()) {
+					existing.latestDate = item.claimDate;
+				}
+				existing.customerSet.add(item.customerName);
+			}
+		}
+
+		return Array.from(map.values())
+			.map(({ customerSet, ...rest }) => ({
+				...rest,
+				customerNames: Array.from(customerSet),
+			}))
+			.sort((a, b) => {
+				if (b.pendingQty !== a.pendingQty) return b.pendingQty - a.pendingQty;
+				if (b.totalQty !== a.totalQty) return b.totalQty - a.totalQty;
+				return a.productName.localeCompare(b.productName);
+			});
+	}, [claims]);
 
 	const fetchClaims = useCallback(async () => {
 		setIsLoading(true);
@@ -154,6 +237,26 @@ export function ClaimManagementPanel({ onPendingCountChange }: ClaimManagementPa
 		});
 	};
 
+	const toggleGroup = (ids: string[]) => {
+		setSelectedIds((prev) => {
+			const next = new Set(prev);
+			const allSelected = ids.length > 0 && ids.every((id) => next.has(id));
+			if (allSelected) {
+				for (const id of ids) next.delete(id);
+			} else {
+				for (const id of ids) next.add(id);
+			}
+			return next;
+		});
+	};
+
+	const formatShortDate = (iso: string) =>
+		new Date(iso).toLocaleDateString("en-GB", {
+			day: "2-digit",
+			month: "short",
+			year: "numeric",
+		});
+
 	const handleMarkSentToCompany = async () => {
 		const targetIds =
 			selectedIds.size > 0
@@ -221,9 +324,90 @@ export function ClaimManagementPanel({ onPendingCountChange }: ClaimManagementPa
 				? `${fromDate || "Start"} to ${toDate || "Today"}`
 				: "All Dates";
 
-		const rowsHtml = targetRows
-			.map(
-				(item, idx) => `
+		const isSummaryPrint = viewMode === "summary";
+		let tableHeadHtml = "";
+		let rowsHtml = "";
+		let totalLinesLabel = `${targetRows.length}`;
+
+		if (isSummaryPrint) {
+			const printMap = new Map<
+				string,
+				{
+					sku: string;
+					productName: string;
+					bikeModel: string;
+					entryCount: number;
+					totalQty: number;
+					totalValue: number;
+				}
+			>();
+			for (const item of targetRows) {
+				const key = item.productId || `${item.sku}:${item.productName}`;
+				const existing = printMap.get(key);
+				if (!existing) {
+					printMap.set(key, {
+						sku: item.sku,
+						productName: item.productName,
+						bikeModel: item.bikeModel,
+						entryCount: 1,
+						totalQty: item.quantity,
+						totalValue: item.lineTotal,
+					});
+				} else {
+					existing.entryCount += 1;
+					existing.totalQty += item.quantity;
+					existing.totalValue += item.lineTotal;
+				}
+			}
+			const summaryRows = Array.from(printMap.values()).sort(
+				(a, b) => b.totalQty - a.totalQty || a.productName.localeCompare(b.productName)
+			);
+			totalLinesLabel = `${summaryRows.length} products (${targetRows.length} entries)`;
+			tableHeadHtml = `
+				<tr>
+					<th style="text-align:center;">Sr.</th>
+					<th>Code / SKU</th>
+					<th>Item Name</th>
+					<th>Model</th>
+					<th style="text-align:center;">Entries</th>
+					<th style="text-align:center;">Total Qty</th>
+					<th style="text-align:right;">Avg Rate</th>
+					<th style="text-align:right;">Total Amount</th>
+				</tr>`;
+			rowsHtml = summaryRows
+				.map((row, idx) => {
+					const avgRate = row.totalQty > 0 ? Math.round(row.totalValue / row.totalQty) : 0;
+					return `
+				<tr>
+					<td style="text-align:center;">${idx + 1}</td>
+					<td style="font-family:monospace;">${escapeHtml(row.sku)}</td>
+					<td><b>${escapeHtml(row.productName)}</b></td>
+					<td>${escapeHtml(row.bikeModel)}</td>
+					<td style="text-align:center;">${row.entryCount}</td>
+					<td style="text-align:center;font-weight:bold;font-size:12px;">${row.totalQty}</td>
+					<td style="text-align:right;">${avgRate.toLocaleString()}</td>
+					<td style="text-align:right;font-weight:bold;">${row.totalValue.toLocaleString()}</td>
+				</tr>`;
+				})
+				.join("");
+		} else {
+			tableHeadHtml = `
+				<tr>
+					<th style="text-align:center;">Sr.</th>
+					<th>Return #</th>
+					<th>Date</th>
+					<th>Customer</th>
+					<th>Code / SKU</th>
+					<th>Item Name</th>
+					<th>Model</th>
+					<th style="text-align:center;">Qty</th>
+					<th style="text-align:right;">Rate</th>
+					<th style="text-align:right;">Amount</th>
+					<th>Defect / Reason</th>
+				</tr>`;
+			rowsHtml = targetRows
+				.map(
+					(item, idx) => `
 				<tr>
 					<td style="text-align:center;">${idx + 1}</td>
 					<td style="font-family:monospace;">${escapeHtml(item.returnNumber)}</td>
@@ -237,8 +421,9 @@ export function ClaimManagementPanel({ onPendingCountChange }: ClaimManagementPa
 					<td style="text-align:right;font-weight:bold;">${item.lineTotal.toLocaleString()}</td>
 					<td>${escapeHtml(item.reason || "-")}</td>
 				</tr>`
-			)
-			.join("");
+				)
+				.join("");
+		}
 
 		win.document.write(`
 			<html>
@@ -258,7 +443,7 @@ export function ClaimManagementPanel({ onPendingCountChange }: ClaimManagementPa
 				</style>
 			</head>
 			<body>
-				<h2>SARFARAZ AUTOS — COMPANY WARRANTY / CLAIM SLIP</h2>
+				<h2>SARFARAZ AUTOS — COMPANY WARRANTY / CLAIM ${isSummaryPrint ? "SUMMARY " : ""}SLIP</h2>
 				<div class="meta">
 					<div>
 						<div><strong>Filter Status:</strong> ${escapeHtml(statusFilter)}</div>
@@ -267,25 +452,11 @@ export function ClaimManagementPanel({ onPendingCountChange }: ClaimManagementPa
 					</div>
 					<div style="text-align:right;">
 						<div><strong>Printed:</strong> ${new Date().toLocaleString("en-GB")}</div>
-						<div><strong>Total Lines:</strong> ${targetRows.length}</div>
+						<div><strong>Total Lines:</strong> ${escapeHtml(totalLinesLabel)}</div>
 					</div>
 				</div>
 				<table>
-					<thead>
-						<tr>
-							<th style="text-align:center;">Sr.</th>
-							<th>Return #</th>
-							<th>Date</th>
-							<th>Customer</th>
-							<th>Code / SKU</th>
-							<th>Item Name</th>
-							<th>Model</th>
-							<th style="text-align:center;">Qty</th>
-							<th style="text-align:right;">Rate</th>
-							<th style="text-align:right;">Amount</th>
-							<th>Defect / Reason</th>
-						</tr>
-					</thead>
+					<thead>${tableHeadHtml}</thead>
 					<tbody>${rowsHtml}</tbody>
 				</table>
 				<div class="totals">
@@ -306,7 +477,7 @@ export function ClaimManagementPanel({ onPendingCountChange }: ClaimManagementPa
 	return (
 		<div className="space-y-4">
 			{/* Summary Cards */}
-			<div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+			<div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
 				<div className="rounded-2xl border bg-card p-4 shadow-xs flex items-center justify-between">
 					<div>
 						<div className="text-[11px] font-semibold text-muted-foreground uppercase tracking-wider">
@@ -344,6 +515,26 @@ export function ClaimManagementPanel({ onPendingCountChange }: ClaimManagementPa
 					</div>
 					<div className="size-10 rounded-xl bg-emerald-500/10 text-emerald-600 flex items-center justify-center">
 						<CheckCircle2 className="size-5" />
+					</div>
+				</div>
+
+				<div className="rounded-2xl border bg-card p-4 shadow-xs flex items-center justify-between">
+					<div>
+						<div className="text-[11px] font-semibold text-muted-foreground uppercase tracking-wider">
+							Unique Products
+						</div>
+						<div className="text-xl font-black font-mono text-primary mt-1">
+							{groupedClaims.length}{" "}
+							<span className="text-xs font-semibold text-muted-foreground">
+								({claims.length} entries)
+							</span>
+						</div>
+						<div className="text-xs font-semibold text-muted-foreground mt-0.5">
+							Grouped from current filter
+						</div>
+					</div>
+					<div className="size-10 rounded-xl bg-primary/10 text-primary flex items-center justify-center">
+						<Package className="size-5" />
 					</div>
 				</div>
 			</div>
@@ -410,12 +601,38 @@ export function ClaimManagementPanel({ onPendingCountChange }: ClaimManagementPa
 				</div>
 
 				<div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t">
-					<div className="flex items-center gap-2 flex-1 min-w-[240px]">
+					<div className="flex flex-wrap items-center gap-2 flex-1 min-w-[260px]">
+						<div className="inline-flex rounded-lg border bg-muted/40 p-0.5 shrink-0">
+							<button
+								type="button"
+								onClick={() => setViewMode("summary")}
+								className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
+									viewMode === "summary"
+										? "bg-background text-foreground shadow-xs"
+										: "text-muted-foreground hover:text-foreground"
+								}`}
+							>
+								<Layers className="size-3.5" />
+								Product Summary ({groupedClaims.length})
+							</button>
+							<button
+								type="button"
+								onClick={() => setViewMode("detailed")}
+								className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
+									viewMode === "detailed"
+										? "bg-background text-foreground shadow-xs"
+										: "text-muted-foreground hover:text-foreground"
+								}`}
+							>
+								<List className="size-3.5" />
+								All Entries ({claims.length})
+							</button>
+						</div>
 						<Input
 							placeholder="Optional dispatch / company note (e.g. Sent via Faisal Movers)..."
 							value={companyNote}
 							onChange={(e) => setCompanyNote(e.target.value)}
-							className="h-9 text-xs max-w-md"
+							className="h-9 text-xs max-w-sm flex-1 min-w-[200px]"
 						/>
 					</div>
 
@@ -429,7 +646,8 @@ export function ClaimManagementPanel({ onPendingCountChange }: ClaimManagementPa
 							className="h-9 text-xs gap-1.5 font-semibold cursor-pointer"
 						>
 							<Printer className="size-3.5" />
-							Print Company Claim Slip ({selectedIds.size > 0 ? selectedIds.size : claims.length})
+							{viewMode === "summary" ? "Print Summary Slip" : "Print Claim Slip"} (
+							{selectedIds.size > 0 ? selectedIds.size : claims.length})
 						</Button>
 
 						{statusFilter !== "Sent to Company" && (
@@ -462,6 +680,137 @@ export function ClaimManagementPanel({ onPendingCountChange }: ClaimManagementPa
 				) : claims.length === 0 ? (
 					<div className="py-12 text-center text-xs text-muted-foreground">
 						No claim items found for the selected filters.
+					</div>
+				) : viewMode === "summary" ? (
+					<div className="overflow-x-auto">
+						<table className="w-full text-xs text-left">
+							<thead className="bg-muted/40 text-muted-foreground font-semibold border-b">
+								<tr>
+									<th className="py-2.5 px-3 w-8">
+										<input
+											type="checkbox"
+											checked={selectedIds.size === claims.length && claims.length > 0}
+											onChange={toggleSelectAll}
+											className="cursor-pointer"
+										/>
+									</th>
+									<th className="py-2.5 px-3">Product &amp; SKU</th>
+									<th className="py-2.5 px-3 text-center">Entries</th>
+									<th className="py-2.5 px-3">Customers</th>
+									<th className="py-2.5 px-3">Date Range</th>
+									<th className="py-2.5 px-3 text-center">Total Qty</th>
+									<th className="py-2.5 px-3 text-right">Total Value</th>
+									<th className="py-2.5 px-3">Status</th>
+									<th className="py-2.5 px-3 text-right">Action</th>
+								</tr>
+							</thead>
+							<tbody className="divide-y">
+								{groupedClaims.map((group) => {
+									const selectedInGroup = group.allIds.filter((id) =>
+										selectedIds.has(id)
+									).length;
+									const allGroupSelected =
+										group.allIds.length > 0 &&
+										selectedInGroup === group.allIds.length;
+									const dateRange =
+										formatShortDate(group.earliestDate) ===
+										formatShortDate(group.latestDate)
+											? formatShortDate(group.latestDate)
+											: `${formatShortDate(group.earliestDate)} – ${formatShortDate(group.latestDate)}`;
+
+									return (
+										<tr key={group.key} className="hover:bg-muted/20">
+											<td className="py-2.5 px-3">
+												<input
+													type="checkbox"
+													checked={allGroupSelected}
+													onChange={() => toggleGroup(group.allIds)}
+													className="cursor-pointer"
+												/>
+											</td>
+											<td className="py-2.5 px-3">
+												<div className="font-semibold text-foreground">
+													{group.productName}
+												</div>
+												<div className="text-[10px] font-mono text-muted-foreground">
+													{group.sku} • {group.bikeModel}
+												</div>
+											</td>
+											<td className="py-2.5 px-3 text-center">
+												<span className="inline-flex items-center rounded-md bg-muted px-2 py-0.5 font-mono text-[11px] font-semibold">
+													{group.entryCount}{" "}
+													{group.entryCount === 1 ? "claim" : "claims"}
+												</span>
+											</td>
+											<td
+												className="py-2.5 px-3 text-muted-foreground"
+												title={group.customerNames.join(", ")}
+											>
+												<div className="font-semibold text-foreground">
+													{group.customerNames.length}{" "}
+													{group.customerNames.length === 1
+														? "customer"
+														: "customers"}
+												</div>
+												<div className="text-[10px] text-muted-foreground max-w-[160px] truncate">
+													{group.customerNames.join(", ")}
+												</div>
+											</td>
+											<td className="py-2.5 px-3 text-muted-foreground whitespace-nowrap">
+												{dateRange}
+											</td>
+											<td className="py-2.5 px-3 text-center">
+												<span className="inline-flex items-center rounded-lg bg-amber-500/15 text-amber-700 px-2.5 py-0.5 font-mono text-xs font-black">
+													{group.totalQty} pcs
+												</span>
+												{selectedInGroup > 0 && selectedInGroup < group.allIds.length && (
+													<div className="text-[10px] text-primary mt-0.5">
+														{selectedInGroup}/{group.allIds.length} selected
+													</div>
+												)}
+											</td>
+											<td className="py-2.5 px-3 text-right font-mono font-bold">
+												Rs. {group.totalValue.toLocaleString()}
+											</td>
+											<td className="py-2.5 px-3">
+												{group.pendingQty > 0 && group.sentQty > 0 ? (
+													<div className="flex flex-col gap-1">
+														<Badge className="bg-amber-500/15 text-amber-700 border-amber-500/30 text-[10px] w-fit">
+															{group.pendingQty} Pending
+														</Badge>
+														<Badge className="bg-emerald-500/15 text-emerald-700 border-emerald-500/30 text-[10px] w-fit">
+															{group.sentQty} Sent
+														</Badge>
+													</div>
+												) : group.sentQty > 0 ? (
+													<Badge className="bg-emerald-500/15 text-emerald-700 border-emerald-500/30 text-[10px]">
+														Sent to Company
+													</Badge>
+												) : (
+													<Badge className="bg-amber-500/15 text-amber-700 border-amber-500/30 text-[10px]">
+														Pending
+													</Badge>
+												)}
+											</td>
+											<td className="py-2.5 px-3 text-right">
+												<Button
+													type="button"
+													variant="ghost"
+													size="sm"
+													onClick={() => {
+														setSearch(group.sku || group.productName);
+														setViewMode("detailed");
+													}}
+													className="h-7 px-2 text-[11px] font-semibold cursor-pointer text-primary hover:text-primary"
+												>
+													Details
+												</Button>
+											</td>
+										</tr>
+									);
+								})}
+							</tbody>
+						</table>
 					</div>
 				) : (
 					<div className="overflow-x-auto">
