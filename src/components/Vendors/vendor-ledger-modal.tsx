@@ -3,6 +3,7 @@
 import React, { useState, useEffect } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { BRAND_HEADER_WITH_BRANCH, BRAND_NAME_WITH_BRANCH } from "@/lib/branch-config";
 import {
 	X,
 	BookOpen,
@@ -71,7 +72,7 @@ export function VendorLedgerModal({ vendor, isOpen, onClose, onPaymentRecorded }
 		const doc = new jsPDF({ orientation: "portrait", unit: "mm", format: "a4" });
 		doc.setFontSize(14);
 		doc.setFont("helvetica", "bold");
-		doc.text("SARFRAZ AUTOS - VENDOR KHATA STATEMENT", 14, 16);
+		doc.text(`${BRAND_HEADER_WITH_BRANCH} - VENDOR KHATA STATEMENT`, 14, 16);
 		const todayLabel = new Date().toLocaleDateString("en-GB");
 		doc.setFontSize(10);
 		doc.setFont("helvetica", "normal");
@@ -121,7 +122,7 @@ export function VendorLedgerModal({ vendor, isOpen, onClose, onPaymentRecorded }
 		const waPhone = raw.startsWith("0") ? `92${raw.slice(1)}` : raw;
 		const msg =
 			`Assalam-o-Alaikum ${vendor.name},\n` +
-			`Purchase Bill Logged — Sarfraz Autos:\n` +
+			`Purchase Bill Logged — ${BRAND_NAME_WITH_BRANCH}:\n` +
 			`• Bill Amount: Rs. ${amount.toLocaleString()}\n` +
 			`• Date: ${dateStr}\n` +
 			(ref ? `• Bill #: ${ref}\n` : "") +
@@ -136,7 +137,7 @@ export function VendorLedgerModal({ vendor, isOpen, onClose, onPaymentRecorded }
 		const waPhone = raw.startsWith("0") ? `92${raw.slice(1)}` : raw;
 		const msg =
 			`Assalam-o-Alaikum ${vendor.name},\n` +
-			`Payment Confirmation from Sarfraz Autos:\n` +
+			`Payment Confirmation from ${BRAND_NAME_WITH_BRANCH}:\n` +
 			`• Paid: Rs. ${amount.toLocaleString()}\n` +
 			`• Date: ${dateStr}\n` +
 			`• Mode: ${mode}${ref ? ` (Ref: ${ref})` : ""}\n` +

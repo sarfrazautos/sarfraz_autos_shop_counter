@@ -231,27 +231,6 @@ export function ProductDetailDialog({ product, isOpen, onClose }: ProductDetailD
 								<span className="text-[10px] text-muted-foreground">Threshold: {product.lowStockThreshold}</span>
 							</div>
 						</div>
-
-						<div className="space-y-2 pt-1">
-							<p className="text-xs font-semibold text-foreground flex items-center gap-1.5">
-								<Store className="size-3.5 text-primary" /> Branch Stock Availability
-							</p>
-							<div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-								{product.branches.map((b) => (
-									<div key={b.branchId} className="p-2.5 rounded-lg border bg-muted/40 flex flex-col justify-between">
-										<div className="flex items-center gap-1.5">
-											{branchIcons[b.branchId]}
-											<span className="text-[11px] font-medium text-foreground truncate">
-												{b.branchName.split(" ")[0]} {b.branchName.split(" ")[1]}
-											</span>
-										</div>
-										<p className="text-sm font-bold font-mono text-foreground mt-1">
-											{b.stock} <span className="text-[11px] font-normal text-muted-foreground">{product.unit}</span>
-										</p>
-									</div>
-								))}
-							</div>
-						</div>
 					</div>
 				)}
 

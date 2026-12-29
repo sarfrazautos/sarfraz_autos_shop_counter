@@ -18,6 +18,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { escapeHtml } from "@/lib/security/html-escape";
+import { BRAND_HEADER_WITH_BRANCH, BRAND_NAME_WITH_BRANCH } from "@/lib/branch-config";
 
 export interface ClaimItemRecord {
 	id: string;
@@ -428,7 +429,7 @@ export function ClaimManagementPanel({ onPendingCountChange }: ClaimManagementPa
 		win.document.write(`
 			<html>
 			<head>
-				<title>Company Claim Slip - Sarfraz Autos</title>
+				<title>Company Claim Slip - ${escapeHtml(BRAND_NAME_WITH_BRANCH)}</title>
 				<style>
 					body { font-family: Arial, sans-serif; font-size: 11px; padding: 20px; color: #111; }
 					h2 { margin: 0 0 4px 0; font-size: 16px; letter-spacing: 0.4px; }
@@ -443,7 +444,7 @@ export function ClaimManagementPanel({ onPendingCountChange }: ClaimManagementPa
 				</style>
 			</head>
 			<body>
-				<h2>SARFARAZ AUTOS — COMPANY WARRANTY / CLAIM ${isSummaryPrint ? "SUMMARY " : ""}SLIP</h2>
+				<h2>${escapeHtml(BRAND_HEADER_WITH_BRANCH)} — COMPANY WARRANTY / CLAIM ${isSummaryPrint ? "SUMMARY " : ""}SLIP</h2>
 				<div class="meta">
 					<div>
 						<div><strong>Filter Status:</strong> ${escapeHtml(statusFilter)}</div>

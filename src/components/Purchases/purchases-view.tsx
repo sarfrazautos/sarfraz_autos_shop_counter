@@ -4,6 +4,7 @@ import React, { useState, useEffect } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
+import { BRAND_HEADER_WITH_BRANCH } from "@/lib/branch-config";
 import {
 	ShoppingCart,
 	Plus,
@@ -131,7 +132,7 @@ export function PurchasesView() {
 		const doc = new jsPDF({ orientation: "portrait", unit: "mm", format: "a4" });
 		doc.setFontSize(15);
 		doc.setFont("helvetica", "bold");
-		doc.text("SARFRAZ AUTOS - PURCHASE STATEMENT", 14, 16);
+		doc.text(`${BRAND_HEADER_WITH_BRANCH} - PURCHASE STATEMENT`, 14, 16);
 
 		doc.setFontSize(9.5);
 		doc.setFont("helvetica", "normal");

@@ -4,6 +4,7 @@ import React, { useState, useEffect, useMemo } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
+import { BRAND_HEADER_WITH_BRANCH, BRAND_NAME_WITH_BRANCH } from "@/lib/branch-config";
 import {
 	Building2,
 	Search,
@@ -263,7 +264,7 @@ export function VendorLedgerView() {
 		const doc = new jsPDF({ orientation: "portrait", unit: "mm", format: "a4" });
 		doc.setFontSize(15);
 		doc.setFont("helvetica", "bold");
-		doc.text("SARFRAZ AUTOS - VENDOR KHATA STATEMENT", 14, 16);
+		doc.text(`${BRAND_HEADER_WITH_BRANCH} - VENDOR KHATA STATEMENT`, 14, 16);
 
 		doc.setFontSize(9.5);
 		doc.setFont("helvetica", "normal");
@@ -321,11 +322,11 @@ export function VendorLedgerView() {
 		const waPhone = formatWaPhone(selectedVendor.phone);
 		const msg =
 			`Assalam-o-Alaikum ${selectedVendor.name},\n` +
-			`Here is your Vendor Khata Summary with Sarfraz Autos:\n` +
+			`Here is your Vendor Khata Summary with ${BRAND_NAME_WITH_BRANCH}:\n` +
 			`• Total Purchases: Rs. ${totalBilled.toLocaleString()}\n` +
 			`• Total Paid: Rs. ${totalPaid.toLocaleString()}\n` +
 			`• Current Payable Balance: Rs. ${(selectedVendor.currentBalance || 0).toLocaleString()}\n\n` +
-			`JazakAllah — Sarfraz Autos`;
+			`JazakAllah — ${BRAND_NAME_WITH_BRANCH}`;
 		window.open(`https://wa.me/${waPhone}?text=${encodeURIComponent(msg)}`, "_blank", "noopener,noreferrer");
 	};
 
@@ -341,7 +342,7 @@ export function VendorLedgerView() {
 		const waPhone = formatWaPhone(p.vendorPhone);
 		const msg =
 			`Assalam-o-Alaikum ${p.vendorName},\n` +
-			`Payment Sent Confirmation from Sarfraz Autos:\n` +
+			`Payment Sent Confirmation from ${BRAND_NAME_WITH_BRANCH}:\n` +
 			`• Amount Paid: Rs. ${p.amount.toLocaleString()}\n` +
 			`• Date: ${p.date}\n` +
 			`• Mode: ${p.mode}${p.refNumber ? ` (Ref: ${p.refNumber})` : ""}\n` +

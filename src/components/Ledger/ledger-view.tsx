@@ -6,6 +6,7 @@ import { queryKeys } from "@/lib/query-keys";
 import { fetchLedgerAccounts, addLedgerTransaction } from "@/lib/api/ledger/ledger-api";
 import { fetchBankAccounts, type BankAccountItem } from "@/lib/api/bank-accounts/bank-accounts-api";
 import { updateCustomer } from "@/lib/api/customers/customers-api";
+import { BRANCH_LABEL, BRAND_HEADER_WITH_BRANCH, BRAND_NAME_UPPER, BRAND_NAME_WITH_BRANCH } from "@/lib/branch-config";
 import {
 	BookOpen,
 	Search,
@@ -430,7 +431,7 @@ export function LedgerView() {
 		const waPhone = rawPhone.startsWith("0") ? `92${rawPhone.slice(1)}` : rawPhone;
 		const msg =
 			`Assalam-o-Alaikum ${r.customerName},\n` +
-			`Payment Received Confirmation — Sarfraz Autos:\n` +
+			`Payment Received Confirmation — ${BRAND_NAME_WITH_BRANCH}:\n` +
 			`• Amount Received: Rs. ${r.amount.toLocaleString()}\n` +
 			`• Date: ${r.date}\n` +
 			`• Mode: ${r.mode}\n` +
@@ -553,7 +554,7 @@ export function LedgerView() {
 		// Header
 		doc.setFontSize(16);
 		doc.setFont("helvetica", "bold");
-		doc.text("SARFRAZ AUTOS", 14, 15);
+		doc.text(BRAND_NAME_UPPER, 14, 15);
 
 		const todayLabel = new Date().toLocaleDateString("en-GB");
 		const periodLabel =
@@ -563,7 +564,11 @@ export function LedgerView() {
 
 		doc.setFontSize(10);
 		doc.setFont("helvetica", "normal");
-		doc.text("Customer Account Khata Statement", 14, 21);
+		doc.text(
+			BRANCH_LABEL ? `Customer Account Khata Statement (${BRANCH_LABEL})` : "Customer Account Khata Statement",
+			14,
+			21
+		);
 		doc.text(`Today's Date: ${todayLabel}`, 196, 15, { align: "right" });
 		doc.text(`Period: ${periodLabel}`, 196, 21, { align: "right" });
 
@@ -621,7 +626,7 @@ export function LedgerView() {
 		if (rawPhone.startsWith("0")) rawPhone = "92" + rawPhone.slice(1);
 
 		const msg =
-			`*SARFRAZ AUTOS — CUSTOMER KHATA STATEMENT*\n` +
+			`*${BRAND_HEADER_WITH_BRANCH} — CUSTOMER KHATA STATEMENT*\n` +
 			`━━━━━━━━━━━━━━━━━━━━━━━━━\n` +
 			`*Customer:* ${currentAccount.name}\n` +
 			`*Market/Route:* ${currentAccount.route} (${currentAccount.city})\n` +
@@ -634,7 +639,7 @@ export function LedgerView() {
 			`*NET OUTSTANDING DUES:* Rs. ${currentAccount.currentBalance.toLocaleString()}\n` +
 			`━━━━━━━━━━━━━━━━━━━━━━━━━\n` +
 			`Kindly clear outstanding dues at your earliest convenience.\n` +
-			`_Sarfraz Autos, Saddar Auto Market, Karachi — 0333-1285556_`;
+			`_${BRAND_NAME_WITH_BRANCH}, Saddar Auto Market, Karachi — 0333-1285556_`;
 
 		window.open(`https://wa.me/${rawPhone}?text=${encodeURIComponent(msg)}`, "_blank", "noopener,noreferrer");
 	};
@@ -651,7 +656,7 @@ export function LedgerView() {
 			.join("\n");
 
 		const msg =
-			`*SARFRAZ AUTOS — SALESMAN RECOVERY SHEET*\n` +
+			`*${BRAND_HEADER_WITH_BRANCH} — SALESMAN RECOVERY SHEET*\n` +
 			`━━━━━━━━━━━━━━━━━━━━━━━━━\n` +
 			`*Salesman / Officer:* ${selectedSalesman}\n` +
 			`*Date:* ${new Date().toLocaleDateString("en-GB")}\n` +
@@ -700,7 +705,7 @@ export function LedgerView() {
   </style>
 </head>
 <body>
-  <h1>SARFRAZ AUTOS — SALESMAN RECOVERY LEDGER</h1>
+  <h1>${escapeHtml(BRAND_HEADER_WITH_BRANCH)} — SALESMAN RECOVERY LEDGER</h1>
   <div class="meta">
     <div><strong>Salesman / Recovery Officer:</strong> ${escapeHtml(selectedSalesman)}</div>
     <div><strong>Date:</strong> ${new Date().toLocaleDateString("en-GB")} • <strong>Customers:</strong> ${salesmanFilteredAccounts.length}</div>

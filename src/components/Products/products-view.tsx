@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import Link from "next/link";
+import { BRAND_NAME_WITH_BRANCH } from "@/lib/branch-config";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -72,7 +73,7 @@ export function ProductsView() {
 	const queryClient = useQueryClient();
 
 	const [searchQuery, setSearchQuery] = useState("");
-	const [selectedBranch, setSelectedBranch] = useState<"all" | "main" | "branch-2" | "branch-3">("all");
+	const selectedBranch = "all" as const;
 	const [selectedModel, setSelectedModel] = useState<string>("all");
 	const [selectedStatus, setSelectedStatus] = useState<string>("all");
 	const [currentPage, setCurrentPage] = useState(1);
@@ -85,13 +86,6 @@ export function ProductsView() {
 	const [stockProduct, setStockProduct] = useState<ProductItem | null>(null);
 	const [deleteTarget, setDeleteTarget] = useState<ProductItem | null>(null);
 	const [bulkDeleteConfirmOpen, setBulkDeleteConfirmOpen] = useState(false);
-
-	const branchTabs = [
-		{ id: "all" as const, label: "All Branches" },
-		{ id: "main" as const, label: "1st Branch (Saddar)" },
-		{ id: "branch-2" as const, label: "2nd Branch (Gulshan)" },
-		{ id: "branch-3" as const, label: "3rd Branch (DHA)" },
-	];
 
 	const bikeModelFilters = [
 		"all",
@@ -211,7 +205,7 @@ export function ProductsView() {
 						</Badge>
 					</div>
 					<p className="text-xs text-muted-foreground mt-1">
-						Browse, restock, monitor low-threshold alerts, and manage branch stock across Sarfraz Autos.
+						Browse, restock, monitor low-threshold alerts, and manage stock for {BRAND_NAME_WITH_BRANCH}.
 					</p>
 				</div>
 
@@ -249,31 +243,6 @@ export function ProductsView() {
 
 			{/* Top Stats Cards (catalog-wide totals, respecting active filters) */}
 			<ProductStatsCards stats={data?.stats} />
-
-			{/* Branch Location Switcher Tabs */}
-			<div className="flex items-center gap-1.5 border-b pb-2 overflow-x-auto">
-				{branchTabs.map((tab) => {
-					const isActive = selectedBranch === tab.id;
-					return (
-						<button
-							key={tab.id}
-							type="button"
-							onClick={() => {
-								setSelectedBranch(tab.id);
-								setCurrentPage(1);
-							}}
-							className={`flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs font-medium transition-all shrink-0 cursor-pointer ${
-								isActive
-									? "bg-primary text-primary-foreground shadow-xs"
-									: "bg-muted/50 text-muted-foreground hover:bg-muted hover:text-foreground"
-							}`}
-						>
-							<Building2 className="size-3.5" />
-							{tab.label}
-						</button>
-					);
-				})}
-			</div>
 
 			{/* Search, Filter & Bulk Action Toolbar */}
 			<div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3">
@@ -469,7 +438,7 @@ export function ProductsView() {
 						</div>
 						<AlertDialogTitle>Are you absolutely sure?</AlertDialogTitle>
 						<AlertDialogDescription>
-							This will remove <span className="font-semibold text-foreground">{deleteTarget?.name}</span> ({deleteTarget?.sku}) from the Sarfraz Autos master parts catalog across all 3 branches.
+							This will remove <span className="font-semibold text-foreground">{deleteTarget?.name}</span> ({deleteTarget?.sku}) from the {BRAND_NAME_WITH_BRANCH} parts catalog.
 						</AlertDialogDescription>
 					</AlertDialogHeader>
 					<AlertDialogFooter>

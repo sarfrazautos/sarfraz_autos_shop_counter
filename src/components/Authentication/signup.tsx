@@ -1,5 +1,6 @@
 import Image from "next/image";
 import { SignUpForm } from "@/components/Authentication/signup-form";
+import { BRANCH_LABEL, BRAND_NAME } from "@/lib/branch-config";
 
 const SignUp = () => (
   <div className="flex min-h-screen w-full items-center justify-center p-4 sm:p-6 bg-background">
@@ -13,8 +14,15 @@ const SignUp = () => (
         priority
       />
       <h1 className="mt-4 text-center font-bold text-2xl tracking-[-0.015em]">
-        Shop Counter Portal
+        {BRAND_NAME} Portal
       </h1>
+      {BRANCH_LABEL && (
+        <div className="mt-2 flex justify-center">
+          <span className="inline-flex items-center rounded-full border border-primary/20 bg-primary/10 px-3 py-0.5 text-xs font-semibold text-primary">
+            {BRANCH_LABEL}
+          </span>
+        </div>
+      )}
       <p className="mt-1.5 text-center text-sm text-muted-foreground">
         Log in with your Admin or Staff account to access your assigned branch &amp; workspace
       </p>

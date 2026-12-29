@@ -47,6 +47,7 @@ import {
 	Landmark,
 	Lock,
 	Truck,
+	Store,
 	Calendar as CalendarIcon,
 } from "lucide-react";
 import { format } from "date-fns";
@@ -79,6 +80,7 @@ import { InvoiceSheet } from "@/components/Orders/invoice-sheet";
 import { CustomerSearchSelect } from "./customer-search-select";
 import type { OrderRecord } from "@/components/Orders/types";
 import Link from "next/link";
+import { BRAND_NAME_WITH_BRANCH } from "@/lib/branch-config";
 
 const LOCAL_STORAGE_BRANCH_KEY = "sarfraz_active_branch_id";
 const DEFAULT_WARRANTY_POLICY =
@@ -295,18 +297,16 @@ export function CounterView() {
 	}, [orderDate]);
 	const [isHydrated, setIsHydrated] = useState(false);
 
-	// Load stored branch from localStorage on mount & lock to staff branch if staff
+	// Lock to staff branch if staff, otherwise always use main branch for single-branch deployment
 	useEffect(() => {
 		const todayPkt = new Date(Date.now() + 5 * 60 * 60 * 1000).toISOString().split("T")[0];
 		setOrderDate(todayPkt);
 		try {
-			const saved = localStorage.getItem(LOCAL_STORAGE_BRANCH_KEY);
-			if (saved && (saved === "main" || saved === "branch-2" || saved === "branch-3")) {
-				setActiveBranchId(saved as BranchId);
-			}
+			localStorage.removeItem(LOCAL_STORAGE_BRANCH_KEY);
 		} catch {
 			// ignore storage access restrictions
 		}
+		setActiveBranchId("main");
 		fetch("/api/auth/me")
 			.then((r) => r.json())
 			.then((res) => {
@@ -318,16 +318,6 @@ export function CounterView() {
 			.catch(() => {});
 		setIsHydrated(true);
 	}, []);
-
-	// Handle branch change with persistence
-	const handleBranchChange = (newBranchId: BranchId) => {
-		setActiveBranchId(newBranchId);
-		try {
-			localStorage.setItem(LOCAL_STORAGE_BRANCH_KEY, newBranchId);
-		} catch {
-			// ignore
-		}
-	};
 
 	const handleTogglePinProduct = async (e: React.MouseEvent, prod: ProductItem) => {
 		e.stopPropagation();
@@ -1300,32 +1290,14 @@ export function CounterView() {
 			<div className="rounded-2xl border bg-card p-4 sm:p-5 shadow-xs flex flex-col md:flex-row md:items-center md:justify-between gap-4">
 				{/* Left: Branch Indicator & shadcn Select */}
 				<div className="flex flex-col sm:flex-row sm:items-center gap-3.5 flex-1 min-w-0">
-					<div className="space-y-1.5 flex-1 max-w-md">
-						<div className="flex items-center gap-2">
-							<span className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
-								Active Shop Counter
-							</span>
+					<div className="space-y-1 flex-1 max-w-md">
+						<span className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground block">
+							Active Shop Counter
+						</span>
+						<div className="inline-flex items-center gap-2 h-9 px-3 rounded-lg border bg-primary/5 border-primary/20 text-xs sm:text-sm font-bold text-foreground">
+							<Store className="size-4 text-primary shrink-0" />
+							<span className="truncate">{BRAND_NAME_WITH_BRANCH}</span>
 						</div>
-
-						{/* shadcn Select for Branch Selection */}
-						<Select
-							value={activeBranchId}
-							disabled={isStaffUser}
-							onValueChange={(val) => {
-								if (!isStaffUser && val) handleBranchChange(val as BranchId);
-							}}
-						>
-							<SelectTrigger className="h-9 text-xs sm:text-sm font-bold w-full bg-background border-input">
-								<SelectValue placeholder="Select Branch Counter..." />
-							</SelectTrigger>
-							<SelectContent>
-								{BRANCHES.map((b) => (
-									<SelectItem key={b.id} value={b.id} className="text-xs font-medium">
-										{b.name}
-									</SelectItem>
-								))}
-							</SelectContent>
-						</Select>
 					</div>
 				</div>
 

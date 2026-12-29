@@ -15,6 +15,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Plus, Minus, Equal, Store } from "lucide-react";
+import { BRANCH_DISPLAY_NAME } from "@/lib/branch-config";
 import type { ProductItem } from "./types";
 
 interface QuickStockDialogProps {
@@ -103,7 +104,7 @@ export function QuickStockDialog({ product, isOpen, onClose, onAddStock }: Quick
 						</div>
 						<div>
 							<DialogTitle className="text-base font-semibold">
-								Adjust Branch Stock
+								Adjust Stock
 							</DialogTitle>
 							<DialogDescription className="text-xs text-muted-foreground line-clamp-1">
 								{product.name} ({product.sku})
@@ -163,38 +164,15 @@ export function QuickStockDialog({ product, isOpen, onClose, onAddStock }: Quick
 					</div>
 
 					<div className="space-y-1.5">
-						<Label className="text-xs font-medium">Select Branch Godown</Label>
-						<div className="grid grid-cols-1 gap-2">
-							{branchOptions.map((br) => {
-								const isSelected = selectedBranch === br.id;
-								const curStock = product.branches.find((b) => b.branchId === br.id)?.stock ?? 0;
-
-								return (
-									<button
-										key={br.id}
-										type="button"
-										onClick={() => {
-											const nextBranch = br.id as "main" | "branch-2" | "branch-3";
-											setSelectedBranch(nextBranch);
-											if (mode === "set") {
-												const nextCur = product.branches.find((b) => b.branchId === nextBranch)?.stock ?? 0;
-												setQtyInput(String(nextCur));
-											}
-										}}
-										className={`flex items-center justify-between p-2.5 rounded-lg border text-left transition-colors cursor-pointer ${
-											isSelected
-												? "border-primary bg-primary/[0.04] ring-1 ring-primary"
-												: "border-border hover:bg-muted/50"
-										}`}
-									>
-										<div className="flex items-center gap-2.5">
-											<Store className="size-4 text-muted-foreground" />
-											<span className="text-xs font-medium text-foreground">{br.name}</span>
-										</div>
-										<span className="text-xs font-mono text-muted-foreground">Current: {curStock}</span>
-									</button>
-								);
-							})}
+						<Label className="text-xs font-medium">Current Stock ({BRANCH_DISPLAY_NAME})</Label>
+						<div className="flex items-center justify-between p-2.5 rounded-lg border bg-primary/[0.04] border-primary/30">
+							<div className="flex items-center gap-2.5">
+								<Store className="size-4 text-primary" />
+								<span className="text-xs font-medium text-foreground">{BRANCH_DISPLAY_NAME}</span>
+							</div>
+							<span className="text-xs font-mono font-bold text-foreground">
+								Current: {currentBranchStock} {product.unit}
+							</span>
 						</div>
 					</div>
 

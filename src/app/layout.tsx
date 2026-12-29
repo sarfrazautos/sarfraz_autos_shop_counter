@@ -5,17 +5,18 @@ import { cn } from "@/lib/utils";
 import { Toaster } from "@/components/ui/toast";
 import { Toaster as SonnerToaster } from "@/components/ui/sonner";
 import { QueryProvider } from "@/components/providers/query-provider";
+import { BRAND_NAME, BRAND_NAME_WITH_BRANCH, BRANCH_LABEL } from "@/lib/branch-config";
 
 const inter = Inter({ subsets: ["latin"], variable: "--font-sans" });
 
 export const metadata: Metadata = {
 	title: {
-		default: "Sarfraz Autos - Shop Counter & Inventory Management",
-		template: "%s | Sarfraz Autos",
+		default: `${BRAND_NAME_WITH_BRANCH} - Shop Counter & Inventory Management`,
+		template: `%s | ${BRAND_NAME_WITH_BRANCH}`,
 	},
 	description:
-		"Professional motorcycle spare parts inventory, POS counter billing, multi-branch stock management, and thermal invoicing system for Sarfraz Autos.",
-	applicationName: "Sarfraz Autos Counter",
+		`Professional motorcycle spare parts inventory, POS counter billing, stock management, and thermal invoicing system for ${BRAND_NAME_WITH_BRANCH}.`,
+	applicationName: BRANCH_LABEL ? `${BRAND_NAME} (${BRANCH_LABEL})` : `${BRAND_NAME} Counter`,
 	keywords: [
 		"Sarfraz Autos",
 		"Motorcycle Spare Parts",

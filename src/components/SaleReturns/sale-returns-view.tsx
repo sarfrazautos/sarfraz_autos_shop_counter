@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState, useEffect, useMemo, useCallback, useRef } from "react";
+import { BRANCH_LABEL, BRAND_NAME_UPPER, BRAND_NAME_WITH_BRANCH, resolveBranchLabel } from "@/lib/branch-config";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
@@ -49,9 +50,16 @@ import { CustomerSearchSelect } from "@/components/Counter/customer-search-selec
 import { calculateNetRate } from "@/components/Counter/counter-view";
 import { ClaimManagementPanel } from "./claim-management-panel";
 import { fetchBankAccounts, type BankAccountItem } from "@/lib/api/bank-accounts/bank-accounts-api";
-import type { BranchOption } from "@/components/StockTransfers/types";
 import type { ProductItem } from "@/components/Products/types";
 import type { CustomerProfile } from "@/components/Counter/types";
+
+interface BranchOption {
+	id: string;
+	name: string;
+	shortName: string;
+	address?: string;
+	phone?: string | null;
+}
 
 interface ReturnCartItem {
 	productId: string;
@@ -712,15 +720,16 @@ export function SaleReturnsView() {
 </head>
 <body>
   <div style="text-align:center;border-bottom:1.5px solid #000;padding-bottom:4px;">
-    <div style="font-size:15px;font-weight:900;">SARFRAZ AUTOS</div>
+    <div style="font-size:15px;font-weight:900;">${escapeHtml(BRAND_NAME_UPPER)}</div>
     <div style="font-size:11px;font-weight:bold;">SALE RETURN CREDIT SLIP</div>
+    ${BRANCH_LABEL ? `<div style="font-size:10px;color:#444;">${escapeHtml(BRANCH_LABEL)}</div>` : ""}
   </div>
   <div style="margin-top:6px;font-size:11px;line-height:1.4;">
     <div><strong>Return #:</strong> ${escapeHtml(ret.returnNumber)}</div>
     <div><strong>Date:</strong> ${escapeHtml(dateStr)}</div>
     <div><strong>Customer:</strong> ${escapeHtml(ret.customerName)}</div>
     ${ret.invoiceNumber ? `<div><strong>Orig. Inv #:</strong> ${escapeHtml(ret.invoiceNumber)}</div>` : ""}
-    <div><strong>Branch:</strong> ${escapeHtml(ret.branchName)} • <strong>Mode:</strong> ${escapeHtml(ret.refundMode)}</div>
+    <div><strong>Branch:</strong> ${escapeHtml(resolveBranchLabel(ret.branchName))} • <strong>Mode:</strong> ${escapeHtml(ret.refundMode)}</div>
     ${ret.reason ? `<div><strong>Reason:</strong> ${escapeHtml(ret.reason)}</div>` : ""}
   </div>
   <table>
@@ -753,7 +762,7 @@ export function SaleReturnsView() {
 		const waPhone = rawPhone.startsWith("0") ? `92${rawPhone.slice(1)}` : rawPhone;
 		const msg =
 			`Assalam-o-Alaikum ${ret.customerName},\n` +
-			`Sale Return Confirmation — Sarfraz Autos:\n` +
+			`Sale Return Confirmation — ${BRAND_NAME_WITH_BRANCH}:\n` +
 			`• Return #: ${ret.returnNumber}\n` +
 			`• Qty Returned: ${ret.totalQuantity} pcs\n` +
 			`• Return Credit/Refund: Rs. ${ret.totalAmount.toLocaleString()} (${ret.refundMode})\n\n` +

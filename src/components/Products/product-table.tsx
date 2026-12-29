@@ -182,11 +182,7 @@ export function ProductTable({
 							</TableHead>
 
 							<TableHead className="h-12 px-3 text-center text-xs uppercase font-semibold text-foreground w-[110px]">
-								{selectedBranch === "all" ? "Total Stock" : "Branch Stock"}
-							</TableHead>
-
-							<TableHead className="h-12 px-3 text-xs uppercase font-semibold text-foreground min-w-[180px]">
-								Branch Stock
+								Stock
 							</TableHead>
 
 							<TableHead className="h-12 px-3 text-center text-xs uppercase font-semibold text-foreground w-[110px]">
@@ -320,34 +316,6 @@ export function ProductTable({
 											</div>
 										</TableCell>
 
-										{/* Branch Stock Breakdown Pills */}
-										<TableCell className="h-16 px-3">
-											<div className="flex items-center gap-1.5 text-[11px] font-mono">
-												<TooltipProvider>
-													<Tooltip>
-														<TooltipTrigger render={<span className="px-1.5 py-0.5 rounded bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 border border-emerald-500/20 cursor-default" />}>
-															S: {saddarStock}
-														</TooltipTrigger>
-														<TooltipContent className="text-xs">Saddar Main Workshop: {saddarStock}</TooltipContent>
-													</Tooltip>
-
-													<Tooltip>
-														<TooltipTrigger render={<span className="px-1.5 py-0.5 rounded bg-sky-500/10 text-sky-700 dark:text-sky-400 border border-sky-500/20 cursor-default" />}>
-															G: {gulshanStock}
-														</TooltipTrigger>
-														<TooltipContent className="text-xs">Gulshan Auto Hub: {gulshanStock}</TooltipContent>
-													</Tooltip>
-
-													<Tooltip>
-														<TooltipTrigger render={<span className="px-1.5 py-0.5 rounded bg-amber-500/10 text-amber-700 dark:text-amber-400 border border-amber-500/20 cursor-default" />}>
-															D: {dhaStock}
-														</TooltipTrigger>
-														<TooltipContent className="text-xs">DHA Express Counter: {dhaStock}</TooltipContent>
-													</Tooltip>
-												</TooltipProvider>
-											</div>
-										</TableCell>
-
 										{/* Status */}
 										<TableCell className="h-16 px-3 text-center">
 											{getStatusBadge(activeStatus)}
@@ -463,7 +431,7 @@ export function ProductTable({
 							})
 						) : (
 							<TableRow>
-								<TableCell colSpan={10} className="h-32 text-center text-muted-foreground text-sm">
+								<TableCell colSpan={9} className="h-32 text-center text-muted-foreground text-sm">
 									No products match the selected criteria or search.
 								</TableCell>
 							</TableRow>

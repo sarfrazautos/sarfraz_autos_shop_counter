@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { useSession } from "@/lib/auth-client";
+import { BRANCH_DISPLAY_NAME, BRAND_NAME_UPPER, resolveBranchLabel } from "@/lib/branch-config";
 import {
 	Wallet,
 	PlusCircle,
@@ -231,14 +232,14 @@ export function CashRegisterView() {
 		// Header
 		doc.setFontSize(16);
 		doc.setFont("helvetica", "bold");
-		doc.text("SARFRAZ AUTOS", 14, 16);
+		doc.text(BRAND_NAME_UPPER, 14, 16);
 
 		doc.setFontSize(11);
 		doc.setFont("helvetica", "normal");
 		doc.text("Day-End Cash Register Report", 14, 22);
 
 		doc.setFontSize(9.5);
-		doc.text(`Branch: ${branchLabel}`, 14, 29);
+		doc.text(`Branch: ${resolveBranchLabel(branchLabel)}`, 14, 29);
 		doc.text(`Date: ${reg.registerDate}`, 14, 34);
 		doc.text(`Status: ${reg.session?.status || "Open"}`, pageWidth - 14, 29, { align: "right" });
 		doc.text(
@@ -510,17 +511,9 @@ export function CashRegisterView() {
 				</div>
 
 				<div className="flex flex-wrap items-center gap-2">
-					<select
-						value={branchId}
-						onChange={(e) => setBranchId(e.target.value)}
-						className="h-8 px-2.5 rounded-lg border text-xs bg-background font-semibold"
-					>
-						{(data?.branches || []).map((b) => (
-							<option key={b.id} value={b.id}>
-								{b.shortName} — {b.name}
-							</option>
-						))}
-					</select>
+					<Badge variant="outline" className="h-8 px-3 text-xs font-semibold bg-background">
+						{BRANCH_DISPLAY_NAME}
+					</Badge>
 
 					<Input
 						type="date"

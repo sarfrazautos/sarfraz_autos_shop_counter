@@ -16,6 +16,7 @@ import { filterNavGroupsForSession, footerNavLinks } from "@/components/app-shar
 import { LatestChange } from "@/components/latest-change";
 import { PlusIcon, SearchIcon } from "lucide-react";
 import { getDefaultLandingPath, type AdminSessionUser } from "@/lib/session";
+import { BRANCH_DISPLAY_NAME, BRANCH_LABEL, BRAND_NAME } from "@/lib/branch-config";
 
 export function AppSidebar({
 	pathname,
@@ -44,9 +45,11 @@ export function AppSidebar({
 						/>
 					</div>
 					<div className="grid flex-1 text-left text-sm leading-tight">
-						<span className="truncate font-semibold">Sarfraz Autos</span>
+						<span className="truncate font-semibold">{BRAND_NAME}</span>
 						<span className="truncate text-xs text-muted-foreground">
-							{isStaff ? `${sessionUser?.name} • ${sessionUser?.branchId}` : "Shop Counter"}
+							{isStaff
+								? `${sessionUser?.name} • ${BRANCH_LABEL || sessionUser?.branchId}`
+								: BRANCH_DISPLAY_NAME}
 						</span>
 					</div>
 				</SidebarMenuButton>

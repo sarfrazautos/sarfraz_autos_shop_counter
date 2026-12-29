@@ -20,6 +20,7 @@ import {
 import type { OrderRecord, OrderItem } from "./types";
 import { escapeHtml } from "@/lib/security/html-escape";
 import { downloadSaleInvoicePdf } from "@/lib/bill-pdf";
+import { BRANCH_LABEL, BRAND_HEADER_WITH_BRANCH, BRAND_NAME_WITH_BRANCH } from "@/lib/branch-config";
 
 interface InvoiceSheetProps {
 	order: OrderRecord | null;
@@ -246,6 +247,7 @@ export function InvoiceSheet({ order, isOpen, onClose }: InvoiceSheetProps) {
 		});
 
 	const dynamicBranchName =
+		BRANCH_LABEL ||
 		matchedBranch?.shortName ||
 		matchedBranch?.name ||
 		order.branchShortName ||
@@ -285,7 +287,7 @@ export function InvoiceSheet({ order, isOpen, onClose }: InvoiceSheetProps) {
 			warrantyNotice: "Warranty: 7 Days Check Warranty Only.",
 			termsNote1: "Please report shortage or defect within 3 days,",
 			termsNote2: "and original invoice is mandatory for return or exchange.",
-			thankYou: "Thank you for choosing Sarfraz Autos!",
+			thankYou: `Thank you for choosing ${BRAND_NAME_WITH_BRANCH}!`,
 			ownerLabel: "OWNER",
 		},
 		ur: {
@@ -751,11 +753,12 @@ ${pages
 				`━━━━━━━━━━━━━━━━━━━━\n` +
 				`اگر مال کی کمی ہو تو 3 دن میں اطلاع دیں، اور تبدیلی کے لیے اصل بل ضروری ہے۔\n` +
 				`_سرفراز آٹوز پر تشریف لانے کا شکریہ!_`
-			: `*SARFRAZ AUTOS — INVOICE*\n` +
+			: `*${BRAND_HEADER_WITH_BRANCH} — INVOICE*\n` +
 				`━━━━━━━━━━━━━━━━━━━━\n` +
 				`*Invoice #:* ${order.invoiceNumber}\n` +
 				`*Customer:* ${order.customerName} (${order.customerCity})\n` +
 				`*Date:* ${order.date}\n` +
+				(BRANCH_LABEL ? `*Branch:* ${BRANCH_LABEL}\n` : "") +
 				`*Godown:* ${translateGodown(order.godown)}\n` +
 				`*Payment:* ${translatePayment(order.paymentMethod)}\n\n` +
 				`*Items (Total Qty: ${totalDeliveredPieces}):*\n${itemsSummary}\n\n` +
@@ -769,7 +772,7 @@ ${pages
 				`*Final Balance Due:* Rs. ${cumulativeFinalBalance.toLocaleString()}\n` +
 				`━━━━━━━━━━━━━━━━━━━━\n` +
 				`Please report shortage within 3 days. Return/Exchange requires invoice.\n` +
-				`_Thank you for choosing Sarfraz Autos!_`;
+				`_Thank you for choosing ${BRAND_NAME_WITH_BRANCH}!_`;
 
 		const waUrl = rawPhone
 			? `https://wa.me/${rawPhone}?text=${encodeURIComponent(message)}`

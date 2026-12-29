@@ -1,5 +1,11 @@
 import type { OrderRecord } from "@/components/Orders/types";
 import type { PurchaseRecord } from "@/components/Purchases/types";
+import {
+	BRAND_NAME_WITH_BRANCH,
+	BRAND_NAME_UPPER,
+	BRANCH_LABEL,
+	resolveBranchLabel,
+} from "@/lib/branch-config";
 
 export interface SaleReturnPdfRecord {
 	returnNumber: string;
@@ -123,13 +129,13 @@ export async function downloadSaleInvoicePdf(
 	doc.setFont("helvetica", "bold");
 	doc.setFontSize(18);
 	doc.setTextColor(15, 23, 42);
-	doc.text("SARFRAZ AUTOS", 14, 15);
+	doc.text(BRAND_NAME_UPPER, 14, 15);
 
 	doc.setFont("helvetica", "normal");
 	doc.setFontSize(8.5);
 	doc.setTextColor(71, 85, 105);
 	const branchLine =
-		branchOverride?.name || order.branchName || order.branchShortName || order.godown || "Main Counter";
+		BRANCH_LABEL || branchOverride?.name || order.branchName || order.branchShortName || order.godown || "Main Counter";
 	const addressLine = branchOverride?.address || order.branchAddress || "Saddar Auto Market, Karachi";
 	const phoneLine = branchOverride?.phone || order.branchPhone || "0333-1285556";
 	doc.text(`${branchLine}  |  ${addressLine}`, 14, 20.5);
@@ -343,7 +349,7 @@ export async function downloadSaleInvoicePdf(
 
 	drawFooter(
 		doc,
-		"Please report any shortage within 3 days. Return/Exchange requires original invoice. Thank you for choosing Sarfraz Autos!"
+		`Please report any shortage within 3 days. Return/Exchange requires original invoice. Thank you for choosing ${BRAND_NAME_WITH_BRANCH}!`
 	);
 
 	doc.save(`Sale-Invoice-${safeFilePart(order.invoiceNumber)}-${safeFilePart(order.customerName)}.pdf`);
@@ -369,12 +375,12 @@ export async function downloadPurchaseBillPdf(purchase: PurchaseRecord) {
 	doc.setFont("helvetica", "bold");
 	doc.setFontSize(18);
 	doc.setTextColor(15, 23, 42);
-	doc.text("SARFRAZ AUTOS", 14, 15);
+	doc.text(BRAND_NAME_UPPER, 14, 15);
 
 	doc.setFont("helvetica", "normal");
 	doc.setFontSize(8.5);
 	doc.setTextColor(71, 85, 105);
-	doc.text(`Receiving Branch: ${purchase.branchName || purchase.branchShortName || purchase.branchId}`, 14, 20.5);
+	doc.text(`Receiving Branch: ${resolveBranchLabel(purchase.branchName || purchase.branchShortName || purchase.branchId)}`, 14, 20.5);
 	doc.text("Stock Purchase & Vendor Bill Record", 14, 25);
 
 	// Right Badge
@@ -509,7 +515,7 @@ export async function downloadPurchaseBillPdf(purchase: PurchaseRecord) {
 		lineY += 6;
 	}
 
-	drawFooter(doc, "Sarfraz Autos — Computer-generated Purchase Bill Record.");
+	drawFooter(doc, `${BRAND_NAME_WITH_BRANCH} — Computer-generated Purchase Bill Record.`);
 
 	doc.save(`Purchase-Bill-${safeFilePart(purchase.invoiceNumber)}-${safeFilePart(purchase.vendorName)}.pdf`);
 }
@@ -529,12 +535,12 @@ export async function downloadSaleReturnPdf(ret: SaleReturnPdfRecord) {
 	doc.setFont("helvetica", "bold");
 	doc.setFontSize(18);
 	doc.setTextColor(15, 23, 42);
-	doc.text("SARFRAZ AUTOS", 14, 15);
+	doc.text(BRAND_NAME_UPPER, 14, 15);
 
 	doc.setFont("helvetica", "normal");
 	doc.setFontSize(8.5);
 	doc.setTextColor(71, 85, 105);
-	doc.text(`Branch: ${ret.branchName || "Main Branch"}`, 14, 20.5);
+	doc.text(`Branch: ${resolveBranchLabel(ret.branchName)}`, 14, 20.5);
 	doc.text(
 		isClaim ? "Customer Damaged / Claim Return Receipt" : "Customer Sale Return Credit Note",
 		14,
@@ -642,8 +648,8 @@ export async function downloadSaleReturnPdf(ret: SaleReturnPdfRecord) {
 	drawFooter(
 		doc,
 		isClaim
-			? "Sarfraz Autos — Claim item logged for company submission."
-			: "Sarfraz Autos — Return processed and adjusted as per policy."
+			? `${BRAND_NAME_WITH_BRANCH} — Claim item logged for company submission.`
+			: `${BRAND_NAME_WITH_BRANCH} — Return processed and adjusted as per policy.`
 	);
 
 	doc.save(`Sale-Return-${safeFilePart(ret.returnNumber)}-${safeFilePart(ret.customerName)}.pdf`);

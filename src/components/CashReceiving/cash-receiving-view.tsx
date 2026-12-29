@@ -8,6 +8,7 @@ import { fetchBankAccounts, type BankAccountItem } from "@/lib/api/bank-accounts
 import { CustomerSearchSelect } from "@/components/Counter/customer-search-select";
 import { EditReceiptDialog } from "@/components/CashReceiving/edit-receipt-dialog";
 import type { CustomerProfile } from "@/components/Counter/types";
+import { BRANCH_LABEL, BRAND_NAME_UPPER, BRAND_NAME_WITH_BRANCH } from "@/lib/branch-config";
 import { useSession } from "@/lib/auth-client";
 import { escapeHtml } from "@/lib/security/html-escape";
 import { Button } from "@/components/ui/button";
@@ -265,7 +266,7 @@ export function CashReceivingView() {
 		win.document.write(`<!DOCTYPE html>
 <html>
 <head>
-  <title>Receipt ${escapeHtml(rec.voucherNumber)} - Sarfraz Autos</title>
+  <title>Receipt ${escapeHtml(rec.voucherNumber)} - ${escapeHtml(BRAND_NAME_WITH_BRANCH)}</title>
   <style>
     @page { size: 80mm auto; margin: 0mm; }
     * { box-sizing: border-box; }
@@ -276,8 +277,9 @@ export function CashReceivingView() {
 </head>
 <body>
   <div style="text-align:center;border-bottom:1.5px solid #222;padding-bottom:4px;">
-    <div style="font-size:16px;font-weight:700;">SARFRAZ AUTOS</div>
+    <div style="font-size:16px;font-weight:700;">${escapeHtml(BRAND_NAME_UPPER)}</div>
     <div style="font-size:11px;font-weight:600;">PAYMENT RECEIPT SLIP</div>
+    ${BRANCH_LABEL ? `<div style="font-size:10px;color:#444;margin-top:1px;">${escapeHtml(BRANCH_LABEL)}</div>` : ""}
   </div>
   <div style="margin-top:6px;line-height:1.45;">
     <div class="row"><span><strong>Receipt #:</strong> ${escapeHtml(rec.voucherNumber)}</span><span>${escapeHtml(rec.dateStr)}</span></div>

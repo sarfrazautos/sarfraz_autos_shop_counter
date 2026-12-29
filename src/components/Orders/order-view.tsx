@@ -264,32 +264,8 @@ export function OrderView() {
 					</Button>
 				</form>
 
-				{/* Filter Controls: Branch Selector & Order Type Tabs */}
+				{/* Filter Controls: Order Type Tabs */}
 				<div className="flex flex-wrap items-center gap-3">
-					{/* Branch Filter */}
-					<div className="flex items-center gap-1.5">
-						<span className="text-xs text-muted-foreground hidden sm:inline-flex items-center gap-1">
-							<Store className="size-3" /> Branch:
-						</span>
-						<Select
-							value={selectedBranch}
-							onValueChange={(val) => {
-								setSelectedBranch(val || "all");
-								setCurrentPage(1);
-							}}
-						>
-							<SelectTrigger className="h-8 text-xs min-w-[130px] bg-background">
-								<SelectValue placeholder="All Branches" />
-							</SelectTrigger>
-							<SelectContent>
-								<SelectItem value="all">All Branches</SelectItem>
-								<SelectItem value="main">Saddar Main</SelectItem>
-								<SelectItem value="branch-2">Gulshan Branch</SelectItem>
-								<SelectItem value="branch-3">DHA Branch</SelectItem>
-							</SelectContent>
-						</Select>
-					</div>
-
 					{/* Order Type Tabs */}
 					<div className="flex flex-wrap items-center gap-1.5">
 						<span className="text-xs text-muted-foreground mr-1 hidden sm:inline-flex items-center gap-1">

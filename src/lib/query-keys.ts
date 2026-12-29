@@ -66,10 +66,6 @@ export const queryKeys = {
     all: ["couriers"] as const,
   },
 
-  stockTransfers: {
-    all: ["stock-transfers"] as const,
-  },
-
   cashRegister: {
     all: ["cash-register"] as const,
   },
