@@ -7,6 +7,7 @@ import { fetchLedgerAccounts, addLedgerTransaction } from "@/lib/api/ledger/ledg
 import { fetchBankAccounts, type BankAccountItem } from "@/lib/api/bank-accounts/bank-accounts-api";
 import { updateCustomer } from "@/lib/api/customers/customers-api";
 import { BRANCH_LABEL, BRAND_HEADER_WITH_BRANCH, BRAND_NAME_UPPER, BRAND_NAME_WITH_BRANCH } from "@/lib/branch-config";
+import { computeFifoAgingBuckets, getDaysAgoInfo } from "@/lib/aging-utils";
 import {
 	BookOpen,
 	Search,
@@ -542,22 +543,6 @@ export function LedgerView() {
 		}
 	};
 
-function getDaysAgoInfo(dateStr?: string | null): { days: number; label: string; shortLabel: string } | null {
-	if (!dateStr) return null;
-	const clean = dateStr.trim();
-	if (!clean) return null;
-	const parsed = new Date(/^\d{4}-\d{2}-\d{2}$/.test(clean) ? `${clean}T00:00:00+05:00` : clean);
-	if (Number.isNaN(parsed.getTime())) return null;
-	const nowPkt = new Date(Date.now() + 5 * 60 * 60 * 1000).toISOString().slice(0, 10);
-	const txPkt = new Date(parsed.getTime() + 5 * 60 * 60 * 1000).toISOString().slice(0, 10);
-	const nowMs = new Date(`${nowPkt}T00:00:00Z`).getTime();
-	const txMs = new Date(`${txPkt}T00:00:00Z`).getTime();
-	const diffDays = Math.max(0, Math.round((nowMs - txMs) / (1000 * 60 * 60 * 24)));
-	if (diffDays === 0) return { days: 0, label: "Today", shortLabel: "Today" };
-	if (diffDays === 1) return { days: 1, label: "1 day", shortLabel: "1d" };
-	return { days: diffDays, label: `${diffDays} days`, shortLabel: `${diffDays}d` };
-}
-
 	// Download Full Customer Ledger as PDF (for WhatsApp / Email sharing)
 	const handleDownloadPdf = async () => {
 		if (!currentAccount || currentAccount.id === "none") return;
@@ -607,6 +592,31 @@ function getDaysAgoInfo(dateStr?: string | null): { days: number; label: string;
 		doc.text(`Net Due: Rs. ${currentAccount.currentBalance.toLocaleString()}`, 196, 48, { align: "right" });
 		doc.setTextColor(0, 0, 0);
 
+		const agingEntries = currentAccount.transactions
+			.map((tx) => {
+				const clean = (tx.date || "").trim();
+				const parsed = new Date(/^\d{4}-\d{2}-\d{2}$/.test(clean) ? `${clean}T00:00:00+05:00` : clean);
+				return {
+					debit: Number(tx.debit || 0),
+					credit: Number(tx.credit || 0),
+					date: Number.isNaN(parsed.getTime()) ? new Date() : parsed,
+				};
+			});
+		const aging = computeFifoAgingBuckets(
+			Number(currentAccount.currentBalance || 0),
+			agingEntries,
+			new Date()
+		);
+		doc.setFontSize(8);
+		doc.setFont("helvetica", "bold");
+		doc.setTextColor(71, 85, 105);
+		doc.text(
+			`Aging: 0-7d: Rs. ${aging.bucket0To7.toLocaleString()} | 8-15d: Rs. ${aging.bucket8To15.toLocaleString()} | 16-22d: Rs. ${aging.bucket16To22.toLocaleString()} | 23-28d: Rs. ${aging.bucket23To28.toLocaleString()} | 28+d: Rs. ${aging.bucketAbove28.toLocaleString()}`,
+			14,
+			53.5
+		);
+		doc.setTextColor(0, 0, 0);
+
 		const rows = [...filteredTransactions].reverse().map((tx) => {
 			const daysInfo = getDaysAgoInfo(tx.date);
 			return [
@@ -623,7 +633,7 @@ function getDaysAgoInfo(dateStr?: string | null): { days: number; label: string;
 		});
 
 		autoTable(doc, {
-			startY: 52,
+			startY: 57,
 			head: [["Date", "Days", "Voucher #", "Type", "Particulars", "Collector / Cashier", "Debit (Dr)", "Credit (Cr)", "Balance"]],
 			body: rows,
 			styles: { fontSize: 7.2, cellPadding: 1.9 },

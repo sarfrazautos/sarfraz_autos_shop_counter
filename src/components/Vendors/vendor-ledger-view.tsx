@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { BRAND_HEADER_WITH_BRANCH, BRAND_NAME_WITH_BRANCH } from "@/lib/branch-config";
+import { computeFifoAgingBuckets, getDaysAgoInfo } from "@/lib/aging-utils";
 import {
 	Building2,
 	Search,
@@ -278,9 +279,36 @@ export function VendorLedgerView() {
 			34
 		);
 
+		const agingEntries = transactions.map((tx) => {
+			const isDebit =
+				tx.transactionType === "OPENING" ||
+				tx.transactionType === "BILL" ||
+				tx.transactionType === "DEBIT_NOTE";
+			const amt = Math.abs(Number(tx.amount) || 0);
+			return {
+				debit: isDebit ? amt : 0,
+				credit: !isDebit ? amt : 0,
+				date: new Date(tx.transactionDate),
+			};
+		});
+		const aging = computeFifoAgingBuckets(
+			Number(selectedVendor.currentBalance || 0),
+			agingEntries,
+			new Date()
+		);
+		doc.setFontSize(8.2);
+		doc.setFont("helvetica", "bold");
+		doc.setTextColor(71, 85, 105);
+		doc.text(
+			`Aging: 0-7d: Rs. ${aging.bucket0To7.toLocaleString()} | 8-15d: Rs. ${aging.bucket8To15.toLocaleString()} | 16-22d: Rs. ${aging.bucket16To22.toLocaleString()} | 23-28d: Rs. ${aging.bucket23To28.toLocaleString()} | 28+d: Rs. ${aging.bucketAbove28.toLocaleString()}`,
+			14,
+			39
+		);
+		doc.setTextColor(0, 0, 0);
+
 		autoTable(doc, {
-			startY: 40,
-			head: [["Date", "Type", "Description / Ref", "Bill (+)", "Paid (-)", "Balance"]],
+			startY: 43,
+			head: [["Date", "Days", "Type", "Description / Ref", "Bill (+)", "Paid (-)", "Balance"]],
 			body: [...filteredVendorTransactions].reverse().map((tx) => {
 				const isOpening = tx.transactionType === "OPENING";
 				const isBill = tx.transactionType === "BILL";
@@ -290,8 +318,10 @@ export function VendorLedgerView() {
 					month: "short",
 					year: "numeric",
 				});
+				const daysInfo = getDaysAgoInfo(tx.transactionDate);
 				return [
 					dateStr,
+					daysInfo ? daysInfo.label : "-",
 					isOpening
 						? "OPENING BAL"
 						: isBill
@@ -309,8 +339,14 @@ export function VendorLedgerView() {
 					`Rs. ${tx.balanceAfter.toLocaleString()}`,
 				];
 			}),
-			styles: { fontSize: 8, cellPadding: 2.5 },
+			styles: { fontSize: 7.4, cellPadding: 2 },
 			headStyles: { fillColor: [30, 41, 59] },
+			columnStyles: {
+				1: { halign: "center", fontStyle: "bold" },
+				4: { halign: "right" },
+				5: { halign: "right" },
+				6: { halign: "right", fontStyle: "bold" },
+			},
 		});
 
 		const safeName = selectedVendor.name.replace(/[^a-zA-Z0-9_-]/g, "_");
@@ -634,6 +670,7 @@ export function VendorLedgerView() {
 						<thead className="bg-muted/40 text-muted-foreground font-semibold border-b">
 							<tr>
 								<th className="py-2.5 px-3.5">Date</th>
+								<th className="py-2.5 px-2.5 text-center">Days</th>
 								<th className="py-2.5 px-3.5">Type</th>
 								<th className="py-2.5 px-3.5">Description & Reference</th>
 								<th className="py-2.5 px-3.5 text-right text-rose-600">Bill (+)</th>
@@ -645,14 +682,14 @@ export function VendorLedgerView() {
 						<tbody className="divide-y divide-border">
 							{isLoadingLedger ? (
 								<tr>
-									<td colSpan={7} className="py-12 text-center text-muted-foreground">
+									<td colSpan={8} className="py-12 text-center text-muted-foreground">
 										<Loader2 className="size-5 animate-spin mx-auto mb-2 text-primary" />
 										Loading vendor ledger...
 									</td>
 								</tr>
 							) : filteredVendorTransactions.length === 0 ? (
 								<tr>
-									<td colSpan={7} className="py-12 text-center text-muted-foreground">
+									<td colSpan={8} className="py-12 text-center text-muted-foreground">
 										No transactions recorded for this vendor yet.
 									</td>
 								</tr>
@@ -666,10 +703,26 @@ export function VendorLedgerView() {
 										month: "short",
 										year: "numeric",
 									});
+									const daysInfo = getDaysAgoInfo(tx.transactionDate);
 									return (
 										<tr key={tx.id} className="hover:bg-muted/20">
 											<td className="py-2.5 px-3.5 font-mono text-muted-foreground whitespace-nowrap">
 												{dateStr}
+											</td>
+											<td className="py-2.5 px-2.5 text-center whitespace-nowrap">
+												{daysInfo ? (
+													<span
+														className={`inline-flex items-center rounded-md px-1.5 py-0.5 text-[10px] font-semibold ${
+															daysInfo.days >= 30
+																? "bg-amber-500/15 text-amber-700 dark:text-amber-400"
+																: "bg-muted text-muted-foreground"
+														}`}
+													>
+														{daysInfo.label}
+													</span>
+												) : (
+													<span className="text-muted-foreground">—</span>
+												)}
 											</td>
 											<td className="py-2.5 px-3.5 whitespace-nowrap">
 												<Badge

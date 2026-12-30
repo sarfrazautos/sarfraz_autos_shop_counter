@@ -4,6 +4,7 @@ import React, { useState, useEffect } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { BRAND_HEADER_WITH_BRANCH, BRAND_NAME_WITH_BRANCH } from "@/lib/branch-config";
+import { computeFifoAgingBuckets, getDaysAgoInfo } from "@/lib/aging-utils";
 import {
 	X,
 	BookOpen,
@@ -79,9 +80,31 @@ export function VendorLedgerModal({ vendor, isOpen, onClose, onPaymentRecorded }
 		doc.text(`Today's Date: ${todayLabel}`, 196, 16, { align: "right" });
 		doc.text(`Vendor: ${vendor.name}  |  Phone: ${vendor.phone || "--"}  |  City: ${vendor.city || "--"}`, 14, 24);
 		doc.text(`Current Payable: Rs. ${currentBalance.toLocaleString()}`, 14, 30);
+		const agingEntries = transactions.map((tx) => {
+			const isDebit =
+				tx.transactionType === "OPENING" ||
+				tx.transactionType === "BILL" ||
+				tx.transactionType === "DEBIT_NOTE";
+			const amt = Math.abs(Number(tx.amount) || 0);
+			return {
+				debit: isDebit ? amt : 0,
+				credit: !isDebit ? amt : 0,
+				date: new Date(tx.transactionDate),
+			};
+		});
+		const aging = computeFifoAgingBuckets(currentBalance, agingEntries, new Date());
+		doc.setFontSize(8.2);
+		doc.setFont("helvetica", "bold");
+		doc.setTextColor(71, 85, 105);
+		doc.text(
+			`Aging: 0-7d: Rs. ${aging.bucket0To7.toLocaleString()} | 8-15d: Rs. ${aging.bucket8To15.toLocaleString()} | 16-22d: Rs. ${aging.bucket16To22.toLocaleString()} | 23-28d: Rs. ${aging.bucket23To28.toLocaleString()} | 28+d: Rs. ${aging.bucketAbove28.toLocaleString()}`,
+			14,
+			35
+		);
+		doc.setTextColor(0, 0, 0);
 		autoTable(doc, {
-			startY: 36,
-			head: [["Date", "Type", "Description", "Bill (+)", "Paid (-)", "Balance"]],
+			startY: 39,
+			head: [["Date", "Days", "Type", "Description", "Bill (+)", "Paid (-)", "Balance"]],
 			body: [...transactions].reverse().map((tx) => {
 				const isOpening = tx.transactionType === "OPENING";
 				const isBill = tx.transactionType === "BILL";
@@ -91,8 +114,10 @@ export function VendorLedgerModal({ vendor, isOpen, onClose, onPaymentRecorded }
 					month: "short",
 					year: "numeric",
 				});
+				const daysInfo = getDaysAgoInfo(tx.transactionDate);
 				return [
 					dateStr,
+					daysInfo ? daysInfo.label : "-",
 					isOpening
 						? "OPENING BAL"
 						: isBill
@@ -110,8 +135,14 @@ export function VendorLedgerModal({ vendor, isOpen, onClose, onPaymentRecorded }
 					`Rs. ${tx.balanceAfter.toLocaleString()}`,
 				];
 			}),
-			styles: { fontSize: 8, cellPadding: 2.5 },
+			styles: { fontSize: 7.4, cellPadding: 2 },
 			headStyles: { fillColor: [30, 41, 59] },
+			columnStyles: {
+				1: { halign: "center", fontStyle: "bold" },
+				4: { halign: "right" },
+				5: { halign: "right" },
+				6: { halign: "right", fontStyle: "bold" },
+			},
 		});
 		doc.save(`Vendor_Ledger_${vendor.name.replace(/[^a-zA-Z0-9_-]/g, "_")}.pdf`);
 	};
@@ -434,6 +465,7 @@ export function VendorLedgerModal({ vendor, isOpen, onClose, onPaymentRecorded }
 								<thead className="bg-muted/40 text-muted-foreground font-semibold border-b">
 									<tr>
 										<th className="py-2 px-3">Date</th>
+										<th className="py-2 px-2 text-center">Days</th>
 										<th className="py-2 px-3">Type</th>
 										<th className="py-2 px-3">Description</th>
 										<th className="py-2 px-3 text-right">Amount (PKR)</th>
@@ -451,10 +483,26 @@ export function VendorLedgerModal({ vendor, isOpen, onClose, onPaymentRecorded }
 											month: "short",
 											year: "numeric",
 										});
+										const daysInfo = getDaysAgoInfo(tx.transactionDate);
 										return (
 											<tr key={tx.id} className="hover:bg-muted/20">
 												<td className="py-2 px-3 font-mono text-[11px] whitespace-nowrap text-muted-foreground">
 													{dateStr}
+												</td>
+												<td className="py-2 px-2 text-center whitespace-nowrap">
+													{daysInfo ? (
+														<span
+															className={`inline-flex items-center rounded-md px-1.5 py-0.5 text-[10px] font-semibold ${
+																daysInfo.days >= 30
+																	? "bg-amber-500/15 text-amber-700 dark:text-amber-400"
+																	: "bg-muted text-muted-foreground"
+															}`}
+														>
+															{daysInfo.label}
+														</span>
+													) : (
+														<span className="text-muted-foreground">—</span>
+													)}
 												</td>
 												<td className="py-2 px-3 whitespace-nowrap">
 													<span

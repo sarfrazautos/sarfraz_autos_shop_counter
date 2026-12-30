@@ -23,9 +23,11 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 import { type CustomerAgingRow } from "./types";
+import { VendorAgingPanel } from "./vendor-aging-panel";
 import Link from "next/link";
 
 export function AgingReportView() {
+	const [activeTab, setActiveTab] = useState<"customers" | "vendors">("customers");
 	const [selectedRoute, setSelectedRoute] = useState("All Routes");
 	const [selectedSalesman, setSelectedSalesman] = useState("All Collectors");
 	const [searchQuery, setSearchQuery] = useState("");
@@ -125,19 +127,47 @@ export function AgingReportView() {
 					<div>
 						<div className="flex items-center gap-2">
 							<h1 className="font-heading text-2xl font-bold tracking-tight text-foreground">
-								Aging Report — Customer Receivables
+								{activeTab === "customers"
+									? "Aging Report — Customer Receivables"
+									: "Aging Report — Vendor Payables"}
 							</h1>
 							<Badge variant="outline" className="text-[10px] py-0 px-2 font-mono">
-								Legacy: All Routes & Age &gt; 0 Days
+								Sorted Highest First
 							</Badge>
 						</div>
 						<p className="text-xs text-muted-foreground mt-0.5">
-							Overdue auto parts recovery analysis grouped by trade route, recovery officer, and aging brackets.
+							{activeTab === "customers"
+								? "Overdue customer receivables sorted highest due first with FIFO aging brackets."
+								: "Pending supplier payables sorted highest balance first with FIFO aging brackets."}
 						</p>
 					</div>
 				</div>
 
-				<div className="flex items-center gap-2">
+				<div className="flex flex-wrap items-center gap-2">
+					<div className="inline-flex rounded-xl border bg-muted/50 p-1">
+						<button
+							type="button"
+							onClick={() => setActiveTab("customers")}
+							className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+								activeTab === "customers"
+									? "bg-background text-foreground shadow-2xs"
+									: "text-muted-foreground hover:text-foreground"
+							}`}
+						>
+							Customer Receivables
+						</button>
+						<button
+							type="button"
+							onClick={() => setActiveTab("vendors")}
+							className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+								activeTab === "vendors"
+									? "bg-background text-foreground shadow-2xs"
+									: "text-muted-foreground hover:text-foreground"
+							}`}
+						>
+							Vendor Payables
+						</button>
+					</div>
 					<Button
 						variant="outline"
 						size="sm"
@@ -150,6 +180,10 @@ export function AgingReportView() {
 				</div>
 			</div>
 
+			{activeTab === "vendors" ? (
+				<VendorAgingPanel />
+			) : (
+			<>
 			{/* 4 RECOVERY KPI METRIC CARDS */}
 			<div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
 				{/* Total Market Receivables */}
@@ -450,6 +484,8 @@ export function AgingReportView() {
 						</PaginationItem>
 					</PaginationContent>
 				</Pagination>
+			)}
+			</>
 			)}
 		</div>
 	);
