@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import type { NextRequest } from 'next/server';
-import { getAdminSession, getDefaultLandingPath, verifyRiderDeviceToken } from '@/lib/session';
+import { getAdminSession, getDefaultLandingPath, requireSession, verifyRiderDeviceToken } from '@/lib/session';
 
 function isStaffPageAllowed(pathname: string, allowedPages: string[]): boolean {
   if (pathname === '/dashboard/counter') return allowedPages.includes('counter');
@@ -64,7 +64,16 @@ function isStaffApiAllowed(pathname: string, method: string, allowedPages: strin
 export default async function proxy(request: NextRequest) {
   const { pathname } = request.nextUrl;
 
-  const adminUser = await getAdminSession(request);
+  const cookieUser = await getAdminSession(request);
+  let adminUser = cookieUser;
+  if (cookieUser?.userType === 'staff') {
+    const fresh = await requireSession(request);
+    if (fresh.errorResponse) {
+      adminUser = null;
+    } else {
+      adminUser = fresh.user;
+    }
+  }
   const isAuthenticated = Boolean(adminUser);
 
   // 1. Root redirect: authenticated to role landing page, unauthenticated to /auth

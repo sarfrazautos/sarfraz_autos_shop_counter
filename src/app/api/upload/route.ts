@@ -5,8 +5,8 @@ import { checkRateLimit, isImageMagic, isPdfMagic } from '@/lib/security/upload-
 import { getR2Config, uploadToR2 } from '@/lib/r2';
 
 const MAX_UPLOAD_BYTES = 8 * 1024 * 1024; // 8 MB
-const ALLOWED_FOLDERS = new Set(['products', 'slips', 'bills', 'vendors', 'orders', 'general']);
-const STAFF_ALLOWED_FOLDERS = new Set(['slips', 'orders']);
+const ALLOWED_FOLDERS = new Set(['products', 'slips', 'payment-slips', 'bills', 'vendors', 'orders', 'general']);
+const STAFF_ALLOWED_FOLDERS = new Set(['slips', 'payment-slips', 'orders']);
 const MIME_TO_EXT: Record<string, string> = {
   'image/jpeg': '.jpg',
   'image/jpg': '.jpg',

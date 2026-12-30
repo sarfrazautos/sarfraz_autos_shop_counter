@@ -973,7 +973,7 @@ export function CounterView() {
 
 			const json = await res.json();
 			if (!res.ok || !json.success) {
-				throw new Error(json.error || "Failed to upload to Vercel Blob");
+				throw new Error(json.error || "Failed to upload payment slip");
 			}
 
 			setPaymentSlipUrl(json.url);

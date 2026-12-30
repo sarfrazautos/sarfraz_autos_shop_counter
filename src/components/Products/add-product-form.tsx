@@ -129,11 +129,11 @@ export function AddProductForm() {
 				setProductImage(json.url);
 				toast.add({
 					title: "Photo Uploaded",
-					description: "Uploaded product image to Vercel Blob successfully!",
+					description: "Uploaded product image successfully!",
 					type: "success",
 				});
 			} else {
-				alert(json.error || "Failed to upload image to Vercel Blob");
+				alert(json.error || "Failed to upload image");
 			}
 		} catch (err: any) {
 			console.error("Upload error:", err);

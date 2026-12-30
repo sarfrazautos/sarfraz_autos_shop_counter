@@ -542,6 +542,22 @@ export function LedgerView() {
 		}
 	};
 
+function getDaysAgoInfo(dateStr?: string | null): { days: number; label: string; shortLabel: string } | null {
+	if (!dateStr) return null;
+	const clean = dateStr.trim();
+	if (!clean) return null;
+	const parsed = new Date(/^\d{4}-\d{2}-\d{2}$/.test(clean) ? `${clean}T00:00:00+05:00` : clean);
+	if (Number.isNaN(parsed.getTime())) return null;
+	const nowPkt = new Date(Date.now() + 5 * 60 * 60 * 1000).toISOString().slice(0, 10);
+	const txPkt = new Date(parsed.getTime() + 5 * 60 * 60 * 1000).toISOString().slice(0, 10);
+	const nowMs = new Date(`${nowPkt}T00:00:00Z`).getTime();
+	const txMs = new Date(`${txPkt}T00:00:00Z`).getTime();
+	const diffDays = Math.max(0, Math.round((nowMs - txMs) / (1000 * 60 * 60 * 24)));
+	if (diffDays === 0) return { days: 0, label: "Today", shortLabel: "Today" };
+	if (diffDays === 1) return { days: 1, label: "1 day", shortLabel: "1d" };
+	return { days: diffDays, label: `${diffDays} days`, shortLabel: `${diffDays}d` };
+}
+
 	// Download Full Customer Ledger as PDF (for WhatsApp / Email sharing)
 	const handleDownloadPdf = async () => {
 		if (!currentAccount || currentAccount.id === "none") return;
@@ -591,27 +607,32 @@ export function LedgerView() {
 		doc.text(`Net Due: Rs. ${currentAccount.currentBalance.toLocaleString()}`, 196, 48, { align: "right" });
 		doc.setTextColor(0, 0, 0);
 
-		const rows = [...filteredTransactions].reverse().map((tx) => [
-			tx.date,
-			tx.voucherNo,
-			tx.type,
-			tx.description,
-			tx.collectorOrCashier || "-",
-			tx.debit > 0 ? `Rs. ${tx.debit.toLocaleString()}` : "-",
-			tx.credit > 0 ? `Rs. ${tx.credit.toLocaleString()}` : "-",
-			`Rs. ${tx.balance.toLocaleString()}`,
-		]);
+		const rows = [...filteredTransactions].reverse().map((tx) => {
+			const daysInfo = getDaysAgoInfo(tx.date);
+			return [
+				tx.date,
+				daysInfo ? daysInfo.label : "-",
+				tx.voucherNo,
+				tx.type,
+				tx.description,
+				tx.collectorOrCashier || "-",
+				tx.debit > 0 ? `Rs. ${tx.debit.toLocaleString()}` : "-",
+				tx.credit > 0 ? `Rs. ${tx.credit.toLocaleString()}` : "-",
+				`Rs. ${tx.balance.toLocaleString()}`,
+			];
+		});
 
 		autoTable(doc, {
 			startY: 52,
-			head: [["Date", "Voucher #", "Type", "Particulars", "Collector / Cashier", "Debit (Dr)", "Credit (Cr)", "Balance"]],
+			head: [["Date", "Days", "Voucher #", "Type", "Particulars", "Collector / Cashier", "Debit (Dr)", "Credit (Cr)", "Balance"]],
 			body: rows,
-			styles: { fontSize: 7.5, cellPadding: 2 },
+			styles: { fontSize: 7.2, cellPadding: 1.9 },
 			headStyles: { fillColor: [24, 24, 27], textColor: 255, fontStyle: "bold" },
 			columnStyles: {
-				5: { halign: "right" },
+				1: { halign: "center", fontStyle: "bold" },
 				6: { halign: "right" },
-				7: { halign: "right", fontStyle: "bold" },
+				7: { halign: "right" },
+				8: { halign: "right", fontStyle: "bold" },
 			},
 		});
 
@@ -1383,6 +1404,7 @@ export function LedgerView() {
 								<thead className="bg-muted/40 text-muted-foreground font-semibold border-b">
 									<tr>
 										<th className="py-2.5 px-3.5">Date</th>
+										<th className="py-2.5 px-2.5 text-center">Days</th>
 										<th className="py-2.5 px-3.5">Voucher / Bill #</th>
 										<th className="py-2.5 px-3.5">Transaction Type</th>
 										<th className="py-2.5 px-3.5 min-w-[220px]">Particulars / Details</th>
@@ -1396,15 +1418,33 @@ export function LedgerView() {
 								<tbody className="divide-y divide-border">
 									{filteredTransactions.length === 0 ? (
 										<tr>
-											<td colSpan={9} className="py-12 text-center text-muted-foreground text-xs">
+											<td colSpan={10} className="py-12 text-center text-muted-foreground text-xs">
 												No transaction vouchers recorded for this customer account.
 											</td>
 										</tr>
 									) : (
-										filteredTransactions.map((tx) => (
+										filteredTransactions.map((tx) => {
+											const daysInfo = getDaysAgoInfo(tx.date);
+											return (
 											<tr key={tx.id} className="hover:bg-muted/30 transition-colors font-mono">
 												<td className="py-3 px-3.5 font-sans font-medium text-foreground whitespace-nowrap">
 													{tx.date}
+												</td>
+												<td className="py-3 px-2.5 text-center whitespace-nowrap">
+													{daysInfo ? (
+														<span
+															className={cn(
+																"inline-flex items-center rounded-md px-1.5 py-0.5 text-[10px] font-semibold font-sans",
+																daysInfo.days >= 30
+																	? "bg-amber-500/15 text-amber-700 dark:text-amber-400"
+																	: "bg-muted text-muted-foreground"
+															)}
+														>
+															{daysInfo.label}
+														</span>
+													) : (
+														<span className="text-muted-foreground">—</span>
+													)}
 												</td>
 												<td className="py-3 px-3.5 font-bold text-foreground whitespace-nowrap">
 													<div className="flex items-center gap-1.5">
@@ -1502,7 +1542,8 @@ export function LedgerView() {
 													)}
 												</td>
 											</tr>
-										))
+											);
+										})
 									)}
 								</tbody>
 							</table>
