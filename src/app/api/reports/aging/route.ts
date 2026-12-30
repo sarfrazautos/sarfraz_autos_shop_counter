@@ -182,22 +182,29 @@ export async function GET(req: NextRequest) {
       };
     });
 
-    // Filter by minDays if specified
-    const filteredRows = calculatedRows.filter((row) => {
-      if (minDays === '7+') {
-        return row.bucket8To15 > 0 || row.bucket16To22 > 0 || row.bucket23To28 > 0 || row.bucketAbove28 > 0;
-      }
-      if (minDays === '15+') {
-        return row.bucket16To22 > 0 || row.bucket23To28 > 0 || row.bucketAbove28 > 0;
-      }
-      if (minDays === '22+') {
-        return row.bucket23To28 > 0 || row.bucketAbove28 > 0;
-      }
-      if (minDays === '28+') {
-        return row.bucketAbove28 > 0;
-      }
-      return true;
-    });
+    // Filter by minDays if specified & drop effectively-zero balances
+    const filteredRows = calculatedRows
+      .filter((row) => {
+        if (row.totalBalance <= 0.009) return false;
+        if (minDays === '7+') {
+          return row.bucket8To15 > 0 || row.bucket16To22 > 0 || row.bucket23To28 > 0 || row.bucketAbove28 > 0;
+        }
+        if (minDays === '15+') {
+          return row.bucket16To22 > 0 || row.bucket23To28 > 0 || row.bucketAbove28 > 0;
+        }
+        if (minDays === '22+') {
+          return row.bucket23To28 > 0 || row.bucketAbove28 > 0;
+        }
+        if (minDays === '28+') {
+          return row.bucketAbove28 > 0;
+        }
+        return true;
+      })
+      .sort((a, b) => {
+        if (b.totalBalance !== a.totalBalance) return b.totalBalance - a.totalBalance;
+        if (b.bucketAbove28 !== a.bucketAbove28) return b.bucketAbove28 - a.bucketAbove28;
+        return a.customerName.localeCompare(b.customerName);
+      });
 
     // Aggregate summary metrics
     const totals = {
