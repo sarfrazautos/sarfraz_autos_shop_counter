@@ -129,7 +129,7 @@ export const navGroups: SidebarNavGroup[] = [
 				icon: <Wallet className="size-4" />,
 			},
 			{
-				title: "Cash Receiving",
+				title: "Cash Receive & Pay",
 				path: "/dashboard/cash-receiving",
 				icon: <Receipt className="size-4" />,
 			},

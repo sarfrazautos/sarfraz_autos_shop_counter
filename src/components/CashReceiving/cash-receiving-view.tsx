@@ -224,11 +224,38 @@ export function CashReceivingView() {
 				if (res.success && Array.isArray(res.data)) {
 					const active = res.data.filter((m: any) => m.status === "active" || !m.status);
 					setTeamStaff(active);
-					setCollectorName((prev) => prev || session?.user?.name || active[0]?.name || "Counter Cashier");
+					let savedCollector = "";
+					try {
+						savedCollector = (localStorage.getItem(COLLECTOR_STORAGE_KEY) || "").trim();
+					} catch {
+						savedCollector = "";
+					}
+					if (savedCollector) {
+						const inTeam = active.some((m: any) => m.name === savedCollector);
+						if (!inTeam) setIsCustomCollector(true);
+						setCollectorName(savedCollector);
+					} else {
+						setCollectorName((prev) => prev || session?.user?.name || active[0]?.name || "Counter Cashier");
+					}
 				}
 			})
 			.catch(console.error);
 	}, [session?.user?.name]);
+
+const COLLECTOR_STORAGE_KEY = "sarfraz_cash_collected_by";
+
+	const updateCollectorName = (value: string) => {
+		setCollectorName(value);
+		try {
+			if (value.trim()) {
+				localStorage.setItem(COLLECTOR_STORAGE_KEY, value.trim());
+			} else {
+				localStorage.removeItem(COLLECTOR_STORAGE_KEY);
+			}
+		} catch {
+			// ignore storage access restrictions
+		}
+	};
 
 	const handleUploadSlip = async (file: File) => {
 		setIsUploadingSlip(true);
@@ -804,14 +831,14 @@ export function CashReceivingView() {
 						{isCustomCollector || teamStaff.length === 0 ? (
 							<Input
 								value={collectorName}
-								onChange={(e) => setCollectorName(e.target.value)}
+								onChange={(e) => updateCollectorName(e.target.value)}
 								placeholder="e.g. Shahmeer"
 								className="h-9 text-xs"
 							/>
 						) : (
 							<select
 								value={collectorName}
-								onChange={(e) => setCollectorName(e.target.value)}
+								onChange={(e) => updateCollectorName(e.target.value)}
 								className="w-full h-9 px-2.5 rounded-lg border text-xs bg-background font-semibold"
 							>
 								{teamStaff.map((m) => (

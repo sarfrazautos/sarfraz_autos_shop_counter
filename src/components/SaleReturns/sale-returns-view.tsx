@@ -383,11 +383,11 @@ export function SaleReturnsView() {
 		setCart((prev) => {
 			const existing = prev.find((c) => c.productId === p.id);
 			if (existing) {
-				return prev.map((c) => (c.productId === p.id ? { ...c, quantity: c.quantity + 1 } : c));
+				const updated = { ...existing, quantity: existing.quantity + 1 };
+				return [updated, ...prev.filter((c) => c.productId !== p.id)];
 			}
 			const stdRate = Number(p.price || 0);
 			return [
-				...prev,
 				{
 					productId: p.id,
 					productName: p.name,
@@ -400,6 +400,7 @@ export function SaleReturnsView() {
 					isNetScheme: false,
 					isFixedRate: Boolean(p.isFixedRate),
 				},
+				...prev,
 			];
 		});
 		setProductSearch("");

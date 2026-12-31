@@ -529,13 +529,13 @@ export function CounterView() {
 				(item) => item.productId === product.id && item.bikeModel === targetModel
 			);
 			if (existingIndex > -1) {
-				const updated = [...prev];
-				updated[existingIndex] = {
-					...updated[existingIndex],
-					quantity: (updated[existingIndex].quantity || 0) + (inputQuantity || 1),
-					tradeScheme: product.tradeScheme || updated[existingIndex].tradeScheme,
+				const existingItem = prev[existingIndex];
+				const updatedItem = {
+					...existingItem,
+					quantity: (existingItem.quantity || 0) + (inputQuantity || 1),
+					tradeScheme: product.tradeScheme || existingItem.tradeScheme,
 				};
-				return updated;
+				return [updatedItem, ...prev.filter((_, idx) => idx !== existingIndex)];
 			}
 			const newItem: CounterCartItem = {
 				id: `cart-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
@@ -562,11 +562,6 @@ export function CounterView() {
 
 		setSearchQuery("");
 		setInputQuantity(1);
-		showFlashNotice(
-			product.tradeScheme
-				? `Added "${product.name}" (🎁 Scheme Available: ${product.tradeScheme.title})`
-				: `Added "${product.name}" to counter cart`
-		);
 	};
 
 	// Cart manipulations
