@@ -48,6 +48,7 @@ import {
 	updateOrderStatus,
 	cancelOrder,
 } from "@/lib/api/orders/orders-api";
+import { KineticTextLoader } from "@/components/Loaders/Loading";
 import { INITIAL_ORDERS, type OrderRecord, type OrderStatus } from "./types";
 import { OrderStatsCards } from "./order-stats";
 import { OrderTable } from "./order-table";
@@ -298,8 +299,7 @@ export function OrderView() {
 			{/* Main Order Table with Loading and Error states */}
 			{isLoading ? (
 				<div className="flex flex-col items-center justify-center py-20 bg-card rounded-xl border">
-					<Loader2 className="size-8 animate-spin text-primary mb-2" />
-					<p className="text-xs text-muted-foreground">Loading orders from database...</p>
+					<KineticTextLoader text="Loading" />
 				</div>
 			) : isError ? (
 				<div className="flex flex-col items-center justify-center py-20 bg-card rounded-xl border border-destructive/20 text-destructive">

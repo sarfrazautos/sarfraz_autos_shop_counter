@@ -41,6 +41,21 @@ import {
 	AlertDialogHeader,
 	AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
+import {
+	Tooltip,
+	TooltipContent,
+	TooltipProvider,
+	TooltipTrigger,
+} from "@/components/ui/tooltip";
+import {
+	Pagination,
+	PaginationContent,
+	PaginationEllipsis,
+	PaginationItem,
+	PaginationLink,
+	PaginationNext,
+	PaginationPrevious,
+} from "@/components/ui/pagination";
 import { format } from "date-fns";
 import { toast } from "sonner";
 import { Calendar } from "@/components/ui/calendar";
@@ -108,7 +123,19 @@ export function SaleReturnsView() {
 	const [customers, setCustomers] = useState<CustomerProfile[]>([]);
 	const [products, setProducts] = useState<ProductItem[]>([]);
 	const [returns, setReturns] = useState<SaleReturnRecord[]>([]);
-	const [isLoading, setIsLoading] = useState(true);
+	const [isLoading, setIsLoading] = useState(false);
+	const [hasLoadedHistory, setHasLoadedHistory] = useState(false);
+	const [historyPage, setHistoryPage] = useState(1);
+	const [historyTotalPages, setHistoryTotalPages] = useState(1);
+	const [historyTotalCount, setHistoryTotalCount] = useState(0);
+	const HISTORY_PAGE_SIZE = 12;
+
+	const getPaginationItems = (current: number, total: number): (number | "ellipsis")[] => {
+		if (total <= 7) return Array.from({ length: total }, (_, i) => i + 1);
+		if (current <= 4) return [1, 2, 3, 4, 5, "ellipsis", total];
+		if (current >= total - 3) return [1, "ellipsis", total - 4, total - 3, total - 2, total - 1, total];
+		return [1, "ellipsis", current - 1, current, current + 1, "ellipsis", total];
+	};
 
 	// Form state
 	const [invoiceLookup, setInvoiceLookup] = useState("");
@@ -173,13 +200,30 @@ export function SaleReturnsView() {
 		return new Date(y, m - 1, d);
 	}, [returnDate]);
 
-	const fetchReturns = useCallback(async (search = "") => {
-		const params = new URLSearchParams();
-		if (search.trim()) params.set("search", search.trim());
-		const res = await fetch(`/api/sale-returns?${params.toString()}`);
-		const json = await res.json();
-		if (json.success && Array.isArray(json.data)) {
-			setReturns(json.data);
+	const fetchReturns = useCallback(async (search = "", page = 1) => {
+		setIsLoading(true);
+		try {
+			const params = new URLSearchParams();
+			params.set("page", String(page));
+			if (search.trim()) params.set("search", search.trim());
+			const res = await fetch(`/api/sale-returns?${params.toString()}`);
+			const json = await res.json();
+			if (json.success && Array.isArray(json.data)) {
+				setReturns(json.data);
+				setHasLoadedHistory(true);
+				if (json.pagination) {
+					setHistoryPage(json.pagination.page || page);
+					setHistoryTotalPages(json.pagination.totalPages || 1);
+					setHistoryTotalCount(json.pagination.totalCount ?? json.data.length);
+				} else {
+					setHistoryTotalPages(1);
+					setHistoryTotalCount(json.data.length);
+				}
+			}
+		} catch {
+			toast.error("Failed to load sale returns");
+		} finally {
+			setIsLoading(false);
 		}
 	}, []);
 
@@ -303,10 +347,9 @@ export function SaleReturnsView() {
 			fetch("/api/branches").then((r) => r.json()),
 			fetch("/api/customers?all=true").then((r) => r.json()),
 			fetch("/api/products?all=true").then((r) => r.json()),
-			fetch("/api/sale-returns").then((r) => r.json()),
 			fetch("/api/auth/me").then((r) => r.json()),
 		])
-			.then(([bJson, cJson, pJson, rJson, meJson]) => {
+			.then(([bJson, cJson, pJson, meJson]) => {
 				if (cancelled) return;
 				const todayPkt = new Date(Date.now() + 5 * 60 * 60 * 1000).toISOString().split("T")[0];
 				setReturnDate((prev) => prev || todayPkt);
@@ -327,12 +370,8 @@ export function SaleReturnsView() {
 				if (Array.isArray(custList)) setCustomers(custList);
 				const prodList = pJson.data || pJson.products;
 				if (Array.isArray(prodList)) setProducts(prodList);
-				if (rJson.success && Array.isArray(rJson.data)) setReturns(rJson.data);
 			})
-			.catch((err) => console.error("Failed to load sale return metadata:", err))
-			.finally(() => {
-				if (!cancelled) setIsLoading(false);
-			});
+			.catch((err) => console.error("Failed to load sale return metadata:", err));
 
 		fetch("/api/claims?status=Pending")
 			.then((r) => r.json())
@@ -1353,28 +1392,65 @@ export function SaleReturnsView() {
 			<div className="rounded-2xl border bg-card shadow-xs overflow-hidden">
 				<div className="px-5 py-3.5 border-b flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-muted/20">
 					<h2 className="font-heading font-bold text-sm text-foreground">
-						Sale Return History ({returns.length})
+						Sale Return History{hasLoadedHistory ? ` (${historyTotalCount})` : ""}
 					</h2>
-					<div className="flex items-center gap-2">
-						<Input
-							placeholder="Search return #, customer, invoice #..."
-							value={historySearch}
-							onChange={(e) => setHistorySearch(e.target.value)}
-							className="h-8 w-56 text-xs"
-						/>
+					{hasLoadedHistory && (
+						<div className="flex items-center gap-2">
+							<Input
+								placeholder="Search return #, customer, invoice #..."
+								value={historySearch}
+								onChange={(e) => setHistorySearch(e.target.value)}
+								className="h-8 w-56 text-xs"
+							/>
+							<Button
+								type="button"
+								size="sm"
+								variant="outline"
+								onClick={() => fetchReturns(historySearch, 1)}
+								className="h-8 text-xs cursor-pointer"
+							>
+								Search
+							</Button>
+							<TooltipProvider>
+								<Tooltip>
+									<TooltipTrigger
+										render={
+											<Button
+												type="button"
+												variant="outline"
+												size="icon"
+												aria-label="Refresh History"
+												disabled={isLoading}
+												onClick={() => fetchReturns(historySearch, historyPage)}
+												className="size-8 cursor-pointer"
+											/>
+										}
+									>
+										{isLoading ? (
+											<Loader2 className="size-3.5 animate-spin" />
+										) : (
+											<RefreshCw className="size-3.5" />
+										)}
+									</TooltipTrigger>
+									<TooltipContent className="text-xs">Refresh History</TooltipContent>
+								</Tooltip>
+							</TooltipProvider>
+						</div>
+					)}
+				</div>
+
+				{!hasLoadedHistory && !isLoading ? (
+					<div className="py-10 px-4 flex justify-center">
 						<Button
 							type="button"
 							size="sm"
-							variant="outline"
-							onClick={() => fetchReturns(historySearch)}
-							className="h-8 text-xs cursor-pointer"
+							onClick={() => fetchReturns(historySearch, 1)}
+							className="h-9 px-5 text-xs font-bold cursor-pointer"
 						>
-							Search
+							View Return History
 						</Button>
 					</div>
-				</div>
-
-				{isLoading ? (
+				) : isLoading ? (
 					<div className="py-12 text-center text-xs text-muted-foreground">
 						<Loader2 className="size-5 animate-spin mx-auto mb-2 text-primary" />
 						Loading sale returns...
@@ -1511,6 +1587,87 @@ export function SaleReturnsView() {
 					</div>
 				)}
 			</div>
+
+			{hasLoadedHistory && historyTotalPages > 1 && (
+				<div className="flex flex-col sm:flex-row items-center justify-between gap-3 pt-1">
+					<p className="text-xs text-muted-foreground font-medium">
+						Showing{" "}
+						<strong className="text-foreground">
+							{(historyPage - 1) * HISTORY_PAGE_SIZE + 1}
+						</strong>{" "}
+						to{" "}
+						<strong className="text-foreground">
+							{Math.min(historyPage * HISTORY_PAGE_SIZE, historyTotalCount)}
+						</strong>{" "}
+						of <strong className="text-foreground">{historyTotalCount}</strong> returns
+					</p>
+
+					<Pagination className="justify-center sm:justify-end w-auto mx-0">
+						<PaginationContent className="gap-1">
+							<PaginationItem>
+								<PaginationPrevious
+									href="#"
+									onClick={(e) => {
+										e.preventDefault();
+										if (historyPage > 1 && !isLoading) {
+											fetchReturns(historySearch, historyPage - 1);
+										}
+									}}
+									className={
+										historyPage === 1 || isLoading
+											? "pointer-events-none opacity-50"
+											: "cursor-pointer"
+									}
+								/>
+							</PaginationItem>
+
+							{getPaginationItems(historyPage, historyTotalPages).map((item, idx) => {
+								if (item === "ellipsis") {
+									return (
+										<PaginationItem key={`ellipsis-${idx}`}>
+											<PaginationEllipsis />
+										</PaginationItem>
+									);
+								}
+								return (
+									<PaginationItem key={item}>
+										<PaginationLink
+											href="#"
+											isActive={item === historyPage}
+											onClick={(e) => {
+												e.preventDefault();
+												if (item !== historyPage && !isLoading) {
+													fetchReturns(historySearch, item);
+												}
+											}}
+											className="cursor-pointer size-8 text-xs font-semibold"
+										>
+											{item}
+										</PaginationLink>
+									</PaginationItem>
+								);
+							})}
+
+							<PaginationItem>
+								<PaginationNext
+									href="#"
+									onClick={(e) => {
+										e.preventDefault();
+										if (historyPage < historyTotalPages && !isLoading) {
+											fetchReturns(historySearch, historyPage + 1);
+										}
+									}}
+									className={
+										historyPage === historyTotalPages || isLoading
+											? "pointer-events-none opacity-50"
+											: "cursor-pointer"
+									}
+								/>
+							</PaginationItem>
+						</PaginationContent>
+					</Pagination>
+				</div>
+			)}
 			</>
 			)}
 

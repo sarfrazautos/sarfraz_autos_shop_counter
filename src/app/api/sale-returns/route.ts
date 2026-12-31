@@ -50,7 +50,9 @@ export async function GET(req: NextRequest) {
 		if (authCheck.errorResponse) return authCheck.errorResponse;
 
 		const { searchParams } = new URL(req.url);
-		const search = searchParams.get('search')?.trim().toLowerCase();
+		const search = searchParams.get('search')?.trim();
+		const page = Math.max(1, parseInt(searchParams.get('page') || '1', 10) || 1);
+		const pageSize = 12;
 		const requestedBranchId = searchParams.get('branchId');
 		const branchId =
 			authCheck.user.userType === 'staff' ? authCheck.user.branchId : requestedBranchId;
@@ -59,27 +61,35 @@ export async function GET(req: NextRequest) {
 		const conditions = [];
 		if (branchId && branchId !== 'all') conditions.push(eq(saleReturns.branchId, branchId));
 		if (customerId && customerId !== 'all') conditions.push(eq(saleReturns.customerId, customerId));
+		if (search) {
+			conditions.push(
+				sql`(${saleReturns.returnNumber} ILIKE ${`%${search}%`} OR ${saleReturns.customerName} ILIKE ${`%${search}%`} OR COALESCE(${saleReturns.invoiceNumber}, '') ILIKE ${`%${search}%`})`
+			);
+		}
+
+		const whereClause = conditions.length > 0 ? and(...conditions) : undefined;
+
+		const countRows = await db
+			.select({ count: sql<number>`count(*)` })
+			.from(saleReturns)
+			.where(whereClause);
+		const totalCount = Number(countRows[0]?.count || 0);
+		const totalPages = Math.ceil(totalCount / pageSize);
+		const safePage = totalPages > 0 ? Math.min(page, totalPages) : 1;
+		const offset = (safePage - 1) * pageSize;
 
 		const rows = await db.query.saleReturns.findMany({
-			where: conditions.length > 0 ? and(...conditions) : undefined,
+			where: whereClause,
 			orderBy: [desc(saleReturns.returnDate)],
-			limit: 100,
+			limit: pageSize,
+			offset,
 			with: {
 				items: true,
 				branch: true,
 			},
 		});
 
-		const filtered = search
-			? rows.filter(
-					(r) =>
-						r.returnNumber.toLowerCase().includes(search) ||
-						r.customerName.toLowerCase().includes(search) ||
-						(r.invoiceNumber || '').toLowerCase().includes(search)
-				)
-			: rows;
-
-		const formatted = filtered.map((r) => ({
+		const formatted = rows.map((r) => ({
 			id: r.id,
 			returnNumber: r.returnNumber,
 			orderId: r.orderId,
@@ -108,7 +118,18 @@ export async function GET(req: NextRequest) {
 			})),
 		}));
 
-		return NextResponse.json({ success: true, data: formatted });
+		return NextResponse.json({
+			success: true,
+			data: formatted,
+			pagination: {
+				page: safePage,
+				pageSize,
+				totalCount,
+				totalPages,
+				hasNextPage: safePage < totalPages,
+				hasPrevPage: safePage > 1,
+			},
+		});
 	} catch (error) {
 		console.error('GET /api/sale-returns error:', error);
 		return NextResponse.json(
