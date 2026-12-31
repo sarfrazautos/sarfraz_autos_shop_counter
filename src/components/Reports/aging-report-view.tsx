@@ -18,10 +18,17 @@ import {
 	Printer,
 	Download,
 	MessageCircle,
+	BookOpen,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
+import {
+	Tooltip,
+	TooltipContent,
+	TooltipProvider,
+	TooltipTrigger,
+} from "@/components/ui/tooltip";
 import { type CustomerAgingRow } from "./types";
 import { VendorAgingPanel } from "./vendor-aging-panel";
 import Link from "next/link";
@@ -168,15 +175,24 @@ export function AgingReportView() {
 							Vendor Payables
 						</button>
 					</div>
-					<Button
-						variant="outline"
-						size="sm"
-						onClick={() => window.print()}
-						className="h-9 px-3 gap-1.5 text-xs font-semibold cursor-pointer"
-					>
-						<Printer className="size-3.5" />
-						Print Aging Report
-					</Button>
+					<TooltipProvider>
+						<Tooltip>
+							<TooltipTrigger
+								render={
+									<Button
+										variant="outline"
+										size="icon"
+										aria-label="Print Aging Report"
+										onClick={() => window.print()}
+										className="size-9 cursor-pointer"
+									/>
+								}
+							>
+								<Printer className="size-3.5" />
+							</TooltipTrigger>
+							<TooltipContent className="text-xs">Print Aging Report</TooltipContent>
+						</Tooltip>
+					</TooltipProvider>
 				</div>
 			</div>
 
@@ -394,27 +410,43 @@ export function AgingReportView() {
 
 											{/* Actions */}
 											<td className="py-3 px-3.5 text-center font-sans">
-												<div className="flex items-center justify-center gap-1.5">
-													<Button
-														size="xs"
-														variant="outline"
-														onClick={() => handleSendOverdueWhatsApp(row)}
-														className="h-7 px-2 gap-1 border-emerald-600/30 text-emerald-700 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-950/30 hover:bg-emerald-100 text-[11px] font-semibold cursor-pointer"
-														title="Send overdue statement to customer WhatsApp"
-													>
-														<MessageCircle className="size-3 text-emerald-600" />
-														Remind
-													</Button>
+												<TooltipProvider>
+													<div className="flex items-center justify-center gap-1.5">
+														<Tooltip>
+															<TooltipTrigger
+																render={
+																	<Button
+																		size="icon-sm"
+																		variant="outline"
+																		aria-label="Send overdue WhatsApp reminder"
+																		onClick={() => handleSendOverdueWhatsApp(row)}
+																		className="size-7 border-emerald-600/30 text-emerald-700 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-950/30 hover:bg-emerald-100 cursor-pointer"
+																	/>
+																}
+															>
+																<MessageCircle className="size-3.5 text-emerald-600" />
+															</TooltipTrigger>
+															<TooltipContent className="text-xs">Remind</TooltipContent>
+														</Tooltip>
 
-													<Button
-														size="xs"
-														variant="ghost"
-														className="h-7 px-2 text-[11px] cursor-pointer text-muted-foreground hover:text-foreground"
-														render={<Link href={`/dashboard/ledger?customerId=${encodeURIComponent(row.id)}`} />}
-													>
-														Ledger
-													</Button>
-												</div>
+														<Tooltip>
+															<TooltipTrigger
+																render={
+																	<Button
+																		size="icon-sm"
+																		variant="ghost"
+																		aria-label="View Ledger"
+																		className="size-7 cursor-pointer text-muted-foreground hover:text-foreground"
+																		render={<Link href={`/dashboard/ledger?customerId=${encodeURIComponent(row.id)}`} />}
+																	/>
+																}
+															>
+																<BookOpen className="size-3.5" />
+															</TooltipTrigger>
+															<TooltipContent className="text-xs">Ledger</TooltipContent>
+														</Tooltip>
+													</div>
+												</TooltipProvider>
 											</td>
 										</tr>
 									);
