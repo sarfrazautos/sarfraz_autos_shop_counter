@@ -369,13 +369,12 @@ export function SaleReturnsView() {
 	const matchingProducts = useMemo(() => {
 		const term = productSearch.trim().toLowerCase();
 		if (!term) return [];
+		const tokens = term.split(/\s+/).filter(Boolean);
 		return products
-			.filter(
-				(p) =>
-					p.name.toLowerCase().includes(term) ||
-					p.sku.toLowerCase().includes(term) ||
-					p.bikeModel.toLowerCase().includes(term)
-			)
+			.filter((p) => {
+				const haystack = `${p.name} ${p.sku} ${p.bikeModel}`.toLowerCase();
+				return tokens.every((t) => haystack.includes(t));
+			})
 			.slice(0, 12);
 	}, [products, productSearch]);
 

@@ -21,9 +21,14 @@ export async function GET(req: NextRequest) {
     const conditions = [];
 
     if (search) {
-      conditions.push(
-        sql`(${tradeSchemes.title} ILIKE ${`%${search}%`} OR ${products.name} ILIKE ${`%${search}%`} OR ${products.sku} ILIKE ${`%${search}%`})`
-      );
+      const tokens = search.split(/\s+/).filter(Boolean);
+      if (tokens.length > 0) {
+        const tokenConditions = tokens.map(
+          (t) =>
+            sql`(${tradeSchemes.title} ILIKE ${`%${t}%`} OR ${products.name} ILIKE ${`%${t}%`} OR ${products.sku} ILIKE ${`%${t}%`} OR ${products.bikeModel} ILIKE ${`%${t}%`})`
+        );
+        conditions.push(and(...tokenConditions));
+      }
     }
 
     if (status && status !== 'all' && status !== 'All') {
