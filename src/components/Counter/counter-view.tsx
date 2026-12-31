@@ -1441,6 +1441,7 @@ export function CounterView() {
 									</button>
 									<input
 										type="text"
+										autoComplete="off"
 										inputMode="numeric"
 										pattern="[0-9]*"
 										value={inputQuantity === 0 ? "" : inputQuantity}
@@ -1920,6 +1921,7 @@ export function CounterView() {
 															<span className="text-[10px] text-muted-foreground">Rs.</span>
 															<input
 																type="number"
+																autoComplete="off"
 																step="any"
 																min={0}
 																value={item.rate}
@@ -1981,6 +1983,7 @@ export function CounterView() {
 																</button>
 																<input
 																	type="text"
+																	autoComplete="off"
 																	inputMode="numeric"
 																	pattern="[0-9]*"
 																	value={item.quantity === 0 ? "" : item.quantity}
@@ -2028,6 +2031,7 @@ export function CounterView() {
 																	</span>
 																	<input
 																		type="number"
+																		autoComplete="off"
 																		min={0}
 																		value={schemeInfo.freeUnits}
 																		onChange={(e) => {
@@ -2419,6 +2423,7 @@ export function CounterView() {
 										<div className="relative">
 											<input
 												type="text"
+												autoComplete="off"
 												value={discountInput}
 												onChange={(e) => handleDiscountInputChange(e.target.value)}
 												placeholder={discountMode === "percent" ? "5" : "100"}
@@ -2455,6 +2460,7 @@ export function CounterView() {
 									<span className="text-foreground font-medium">+ Rs.</span>
 									<input
 										type="number"
+										autoComplete="off"
 										step="any"
 										min={0}
 										value={shippingOrFitting}
@@ -2646,6 +2652,7 @@ export function CounterView() {
 												<label className="text-[10.5px] font-semibold text-muted-foreground">Tax / Fee %:</label>
 												<input
 													type="number"
+													autoComplete="off"
 													step="0.1"
 													min={0}
 													max={100}
@@ -2684,6 +2691,7 @@ export function CounterView() {
 												<span className="text-xs font-bold text-muted-foreground">Rs.</span>
 												<input
 													type="number"
+													autoComplete="off"
 													step="any"
 													min={0}
 													value={cashReceived === 0 ? "" : cashReceived}
@@ -2748,6 +2756,7 @@ export function CounterView() {
 											<span className="text-xs font-bold text-muted-foreground">Rs.</span>
 											<input
 												type="number"
+												autoComplete="off"
 												step="any"
 												min={0}
 												value={onlineReceived}
@@ -2774,6 +2783,7 @@ export function CounterView() {
 													<span className="text-xs text-muted-foreground">Rs.</span>
 													<input
 														type="number"
+														autoComplete="off"
 														step="any"
 														min={0}
 														value={cashReceived === 0 ? "" : cashReceived}
@@ -2805,6 +2815,7 @@ export function CounterView() {
 													<span className="text-xs text-muted-foreground">Rs.</span>
 													<input
 														type="number"
+														autoComplete="off"
 														step="any"
 														min={0}
 														value={onlineReceived === 0 ? "" : onlineReceived}
