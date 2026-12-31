@@ -14,9 +14,10 @@ import {
 import { RefreshCw } from "lucide-react";
 import { type StorageQuota } from "./types";
 import { StorageMetricsCards } from "./storage-metrics";
+import { KineticTextLoader } from "@/components/Loaders/Loading";
 
 export function SystemHealthView() {
-	const { data: healthData, refetch, isFetching } = useQuery({
+	const { data: healthData, refetch, isLoading, isFetching } = useQuery({
 		queryKey: queryKeys.systemHealth.all,
 		queryFn: () => fetchSystemHealth(),
 		staleTime: 1000 * 60 * 2,
@@ -72,6 +73,14 @@ export function SystemHealthView() {
 	const handleRefresh = async () => {
 		await refetch();
 	};
+
+	if (isLoading) {
+		return (
+			<div className="flex min-h-[60vh] w-full items-center justify-center">
+				<KineticTextLoader text="Loading" />
+			</div>
+		);
+	}
 
 	return (
 		<div className="flex flex-col gap-6 w-full max-w-full min-w-0">
