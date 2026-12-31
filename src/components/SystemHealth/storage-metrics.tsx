@@ -39,7 +39,7 @@ export function StorageMetricsCards({ quotas }: StorageMetricsProps) {
 					<div className="space-y-1.5 pt-1">
 						<div className="flex items-baseline justify-between text-xs">
 							<span className="font-heading font-bold text-lg text-foreground">{dbQuota.usedFormatted}</span>
-							<span className="text-muted-foreground font-mono text-[11px]">/ {dbQuota.limitFormatted}</span>
+							<span className="text-muted-foreground font-mono text-[11px]">{dbQuota.limitFormatted}</span>
 						</div>
 						<div className="h-2 w-full overflow-hidden rounded-full bg-muted">
 							<div
@@ -76,7 +76,7 @@ export function StorageMetricsCards({ quotas }: StorageMetricsProps) {
 					<div className="space-y-1.5 pt-1">
 						<div className="flex items-baseline justify-between text-xs">
 							<span className="font-heading font-bold text-lg text-foreground">{blobQuota.usedFormatted}</span>
-							<span className="text-muted-foreground font-mono text-[11px]">/ {blobQuota.limitFormatted}</span>
+							<span className="text-muted-foreground font-mono text-[11px]">{blobQuota.limitFormatted}</span>
 						</div>
 						<div className="h-2 w-full overflow-hidden rounded-full bg-muted">
 							<div
@@ -113,7 +113,7 @@ export function StorageMetricsCards({ quotas }: StorageMetricsProps) {
 					<div className="space-y-1.5 pt-1">
 						<div className="flex items-baseline justify-between text-xs">
 							<span className="font-heading font-bold text-lg text-foreground">{bandwidthQuota.usedFormatted}</span>
-							<span className="text-muted-foreground font-mono text-[11px]">/ {bandwidthQuota.limitFormatted}</span>
+							<span className="text-muted-foreground font-mono text-[11px]">{bandwidthQuota.limitFormatted}</span>
 						</div>
 						<div className="flex items-center justify-between text-[11px] text-muted-foreground pt-2 border-t">
 							<span>{bandwidthQuota.details}</span>
