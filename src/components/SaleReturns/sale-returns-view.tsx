@@ -855,16 +855,25 @@ export function SaleReturnsView() {
 							)}
 						</button>
 					</div>
-					<Button
-						type="button"
-						variant="outline"
-						size="sm"
-						onClick={() => fetchReturns(historySearch)}
-						className="h-8 text-xs gap-1.5 cursor-pointer"
-					>
-						<RefreshCw className="size-3.5" />
-						Refresh
-					</Button>
+					<TooltipProvider>
+						<Tooltip>
+							<TooltipTrigger
+								render={
+									<Button
+										type="button"
+										variant="outline"
+										size="icon"
+										aria-label="Refresh"
+										onClick={() => fetchReturns(historySearch)}
+										className="size-8 cursor-pointer"
+									/>
+								}
+							>
+								<RefreshCw className="size-3.5" />
+							</TooltipTrigger>
+							<TooltipContent className="text-xs">Refresh</TooltipContent>
+						</Tooltip>
+					</TooltipProvider>
 				</div>
 			</div>
 

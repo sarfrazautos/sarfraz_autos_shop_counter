@@ -20,12 +20,17 @@ import {
 	Bike,
 	Layers,
 	ChevronRight,
-	Store,
 	ShoppingBag,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
+import {
+	Tooltip,
+	TooltipContent,
+	TooltipProvider,
+	TooltipTrigger,
+} from "@/components/ui/tooltip";
 import {
 	Select,
 	SelectContent,
@@ -172,33 +177,42 @@ export function TopSellingView() {
 				</div>
 
 				<div className="flex items-center gap-2 flex-wrap">
-					<Button
-						variant="outline"
-						size="sm"
-						onClick={() => refetch()}
-						disabled={isFetching}
-						className="h-9 text-xs font-semibold gap-1.5 cursor-pointer hover:bg-muted"
-					>
-						<RotateCw className={`size-3.5 ${isFetching ? "animate-spin" : ""}`} />
-						Refresh
-					</Button>
+					<TooltipProvider>
+						<Tooltip>
+							<TooltipTrigger
+								render={
+									<Button
+										variant="outline"
+										size="icon"
+										aria-label="Refresh"
+										onClick={() => refetch()}
+										disabled={isFetching}
+										className="size-9 cursor-pointer hover:bg-muted"
+									/>
+								}
+							>
+								<RotateCw className={`size-3.5 ${isFetching ? "animate-spin" : ""}`} />
+							</TooltipTrigger>
+							<TooltipContent className="text-xs">Refresh</TooltipContent>
+						</Tooltip>
 
-					<Button
-						variant="outline"
-						size="sm"
-						onClick={handlePrint}
-						className="h-9 text-xs font-semibold gap-1.5 cursor-pointer hover:bg-muted"
-					>
-						<Printer className="size-3.5" />
-						Print Report
-					</Button>
-
-					<Link href="/dashboard/counter">
-						<Button size="sm" className="h-9 text-xs font-semibold gap-1.5 bg-primary text-primary-foreground shadow-xs">
-							<Store className="size-3.5" />
-							Counter POS
-						</Button>
-					</Link>
+						<Tooltip>
+							<TooltipTrigger
+								render={
+									<Button
+										variant="outline"
+										size="icon"
+										aria-label="Print Report"
+										onClick={handlePrint}
+										className="size-9 cursor-pointer hover:bg-muted"
+									/>
+								}
+							>
+								<Printer className="size-3.5" />
+							</TooltipTrigger>
+							<TooltipContent className="text-xs">Print Report</TooltipContent>
+						</Tooltip>
+					</TooltipProvider>
 				</div>
 			</div>
 
