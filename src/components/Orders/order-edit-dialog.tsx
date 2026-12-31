@@ -123,6 +123,9 @@ export function OrderEditDialog({
 	const [searchResults, setSearchResults] = useState<ProductItem[]>([]);
 	const [isSearchOpen, setIsSearchOpen] = useState(false);
 
+	// Search inside the current order's items list
+	const [orderItemSearch, setOrderItemSearch] = useState("");
+
 	// Load active bank accounts
 	useEffect(() => {
 		fetchBankAccounts(true)
@@ -141,6 +144,7 @@ export function OrderEditDialog({
 			setCustomerName(order.customerName || "");
 			setCustomerPhone(order.customerPhone === "N/A" ? "" : order.customerPhone || "");
 			setCustomerCity(order.customerCity || "Karachi");
+			setOrderItemSearch("");
 			setOrderType(order.type || "Wholesale");
 			setOrderStatus(order.status || "Completed");
 			setPaymentMethod(order.paymentMethod || "Cash on Counter");
@@ -734,6 +738,55 @@ export function OrderEditDialog({
 								</div>
 							</div>
 
+							{/* Search inside current order's items */}
+							{items.length > 0 && (() => {
+								const q = orderItemSearch.trim().toLowerCase();
+								const matchCount = q
+									? items.filter((it) =>
+											(it.name || "").toLowerCase().includes(q) ||
+											(it.bikeModel || "").toLowerCase().includes(q) ||
+											(it.subLabel || "").toLowerCase().includes(q)
+									  ).length
+									: items.length;
+								return (
+									<div className="flex flex-wrap items-center justify-between gap-2">
+										<div className="relative flex-1 min-w-[220px] max-w-sm">
+											<Search className="size-3.5 text-muted-foreground absolute left-2.5 top-1/2 -translate-y-1/2" />
+											<Input
+												type="text"
+												value={orderItemSearch}
+												onChange={(e) => setOrderItemSearch(e.target.value)}
+												placeholder="Find item already in this order (name / SKU / model)..."
+												className="h-8 pl-8 pr-7 text-xs bg-background"
+											/>
+											{orderItemSearch && (
+												<button
+													type="button"
+													onClick={() => setOrderItemSearch("")}
+													className="absolute right-2 top-1/2 -translate-y-1/2 p-0.5 text-muted-foreground hover:text-foreground cursor-pointer"
+													aria-label="Clear order item search"
+												>
+													<X className="size-3.5" />
+												</button>
+											)}
+										</div>
+										{q && (
+											<span
+												className={`text-[11px] font-semibold px-2 py-0.5 rounded-full border ${
+													matchCount > 0
+														? "bg-amber-500/15 text-amber-800 dark:text-amber-300 border-amber-500/40"
+														: "bg-rose-500/10 text-rose-700 dark:text-rose-300 border-rose-500/30"
+												}`}
+											>
+												{matchCount > 0
+													? `${matchCount} match${matchCount === 1 ? "" : "es"} found`
+													: "No product found in this order"}
+											</span>
+										)}
+									</div>
+								);
+							})()}
+
 							<div className="overflow-x-auto rounded-xl border">
 								<table className="w-full text-xs text-left">
 									<thead className="bg-muted/60 text-muted-foreground font-semibold border-b">
@@ -747,11 +800,48 @@ export function OrderEditDialog({
 										</tr>
 									</thead>
 									<tbody className="divide-y divide-border">
-										{items.map((it, idx) => (
-											<tr key={idx} className="hover:bg-muted/20">
+										{(() => {
+											const q = orderItemSearch.trim().toLowerCase();
+											const visibleEntries = items
+												.map((it, idx) => ({ it, idx }))
+												.filter(({ it }) => {
+													if (!q) return true;
+													return (
+														(it.name || "").toLowerCase().includes(q) ||
+														(it.bikeModel || "").toLowerCase().includes(q) ||
+														(it.subLabel || "").toLowerCase().includes(q)
+													);
+												});
+											if (visibleEntries.length === 0) {
+												return (
+													<tr>
+														<td colSpan={6} className="py-8 text-center text-xs text-muted-foreground">
+															{q
+																? `No product matching "${orderItemSearch.trim()}" is in this order.`
+																: "No items in this order."}
+														</td>
+													</tr>
+												);
+											}
+											return visibleEntries.map(({ it, idx }) => (
+											<tr
+												key={idx}
+												className={
+													q
+														? "bg-amber-100/70 dark:bg-amber-500/20 hover:bg-amber-100 dark:hover:bg-amber-500/25"
+														: "hover:bg-muted/20"
+												}
+											>
 												<td className="py-2.5 px-3">
-													<div className="font-bold text-foreground text-xs sm:text-sm truncate max-w-sm">
-														{it.name}
+													<div className="flex items-center gap-1.5">
+														<div className="font-bold text-foreground text-xs sm:text-sm truncate max-w-sm">
+															{it.name}
+														</div>
+														{q && (
+															<span className="text-[9.5px] font-bold px-1.5 py-0.5 rounded bg-amber-500 text-white shrink-0">
+																Match
+															</span>
+														)}
 													</div>
 													{it.subLabel && (
 														<div className="text-[11px] text-muted-foreground mt-0.5">
@@ -850,7 +940,8 @@ export function OrderEditDialog({
 													)}
 												</td>
 											</tr>
-										))}
+											));
+										})()}
 									</tbody>
 								</table>
 							</div>
