@@ -7,6 +7,21 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import {
+	Tooltip,
+	TooltipContent,
+	TooltipProvider,
+	TooltipTrigger,
+} from "@/components/ui/tooltip";
+import {
+	Pagination,
+	PaginationContent,
+	PaginationEllipsis,
+	PaginationItem,
+	PaginationLink,
+	PaginationNext,
+	PaginationPrevious,
+} from "@/components/ui/pagination";
+import {
 	ArrowLeftRight,
 	Send,
 	Download,
@@ -84,8 +99,20 @@ export function BranchTransfersView() {
 	const [activeTab, setActiveTab] = useState<"send" | "receive">("send");
 	const [products, setProducts] = useState<ProductItem[]>([]);
 	const [transfers, setTransfers] = useState<BranchTransferRecord[]>([]);
-	const [isLoading, setIsLoading] = useState(true);
+	const [isLoadingHistory, setIsLoadingHistory] = useState(false);
+	const [hasLoadedHistory, setHasLoadedHistory] = useState(false);
+	const [historyPage, setHistoryPage] = useState(1);
+	const [historyTotalPages, setHistoryTotalPages] = useState(1);
+	const [historyTotalCount, setHistoryTotalCount] = useState(0);
 	const [isSubmitting, setIsSubmitting] = useState(false);
+	const HISTORY_PAGE_SIZE = 12;
+
+	const getPaginationItems = (current: number, total: number): (number | "ellipsis")[] => {
+		if (total <= 7) return Array.from({ length: total }, (_, i) => i + 1);
+		if (current <= 4) return [1, 2, 3, 4, 5, "ellipsis", total];
+		if (current >= total - 3) return [1, "ellipsis", total - 4, total - 3, total - 2, total - 1, total];
+		return [1, "ellipsis", current - 1, current, current + 1, "ellipsis", total];
+	};
 
 	// Current branch (locked from NEXT_PUBLIC_BRANCH_NAME)
 	const currentBranch = BRANCH_DISPLAY_NAME;
@@ -110,25 +137,43 @@ export function BranchTransfersView() {
 	const [importItems, setImportItems] = useState<ReceivePreviewItem[]>([]);
 	const [isParsingExcel, setIsParsingExcel] = useState(false);
 
-	const fetchData = async () => {
-		setIsLoading(true);
+	const fetchProductsOnly = async () => {
 		try {
-			const [pRes, tRes] = await Promise.all([
-				fetch("/api/products?all=true").then((r) => r.json()),
-				fetch("/api/branch-transfers").then((r) => r.json()),
-			]);
+			const pRes = await fetch("/api/products?all=true").then((r) => r.json());
 			const pList = pRes.data || pRes.products;
 			if (Array.isArray(pList)) setProducts(pList);
-			if (tRes.success && Array.isArray(tRes.data)) setTransfers(tRes.data);
 		} catch {
-			toast.error("Failed to load branch transfer data");
+			toast.error("Failed to load products");
+		}
+	};
+
+	const fetchHistory = async (targetPage = historyPage) => {
+		setIsLoadingHistory(true);
+		try {
+			const tRes = await fetch(`/api/branch-transfers?page=${targetPage}`).then((r) => r.json());
+			if (tRes.success && Array.isArray(tRes.data)) {
+				setTransfers(tRes.data);
+				setHasLoadedHistory(true);
+				if (tRes.pagination) {
+					setHistoryPage(tRes.pagination.page || targetPage);
+					setHistoryTotalPages(tRes.pagination.totalPages || 1);
+					setHistoryTotalCount(tRes.pagination.totalCount || tRes.data.length);
+				} else {
+					setHistoryTotalPages(1);
+					setHistoryTotalCount(tRes.data.length);
+				}
+			} else {
+				toast.error(tRes.error || "Failed to load transfer history");
+			}
+		} catch {
+			toast.error("Failed to load transfer history");
 		} finally {
-			setIsLoading(false);
+			setIsLoadingHistory(false);
 		}
 	};
 
 	useEffect(() => {
-		fetchData();
+		fetchProductsOnly();
 	}, []);
 
 	// Multi-word token search (matches Counter POS & Sale Returns)
@@ -212,7 +257,8 @@ export function BranchTransfersView() {
 			setCart([]);
 			setSendRemarks("");
 			await queryClient.invalidateQueries({ queryKey: queryKeys.products.all });
-			await fetchData();
+			await fetchProductsOnly();
+			await fetchHistory(1);
 		} catch (err) {
 			toast.error(err instanceof Error ? err.message : "Failed to send stock transfer");
 		} finally {
@@ -446,7 +492,8 @@ export function BranchTransfersView() {
 			setImportRemarks("");
 			if (fileInputRef.current) fileInputRef.current.value = "";
 			await queryClient.invalidateQueries({ queryKey: queryKeys.products.all });
-			await fetchData();
+			await fetchProductsOnly();
+			await fetchHistory(1);
 		} catch (err) {
 			toast.error(err instanceof Error ? err.message : "Failed to import stock transfer");
 		} finally {
@@ -455,7 +502,7 @@ export function BranchTransfersView() {
 	};
 
 	return (
-		<div className="space-y-6 pb-16 max-w-[1500px] mx-auto">
+		<div className="w-full space-y-6 pb-16">
 			{/* Header */}
 			<div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b pb-4">
 				<div className="flex items-center gap-3">
@@ -463,25 +510,24 @@ export function BranchTransfersView() {
 						<ArrowLeftRight className="size-5" />
 					</div>
 					<div>
-						<h1 className="font-heading font-black text-xl text-foreground">
+						<h1 className="font-heading font-bold text-xl text-foreground">
 							Branch-to-Branch Stock Transfers
 						</h1>
 						<p className="text-xs text-muted-foreground mt-0.5">
-							Send stock with Excel/PDF slip via WhatsApp, or import an incoming transfer Excel file to add stock automatically.
+							Send stock with Excel slip via WhatsApp, or import an incoming transfer Excel file to add stock automatically.
 						</p>
 					</div>
 				</div>
 
 				<div className="flex items-center gap-2">
-					<div className="inline-flex p-1 bg-muted rounded-xl border">
+					<div className="inline-flex p-1 bg-muted rounded-lg border">
 						<button
 							type="button"
 							onClick={() => setActiveTab("send")}
-							className={`px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 cursor-pointer transition-all ${
-								activeTab === "send"
-									? "bg-background text-foreground shadow-2xs"
-									: "text-muted-foreground hover:text-foreground"
-							}`}
+							className={`px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 cursor-pointer transition-all ${activeTab === "send"
+								? "bg-background text-foreground shadow-2xs"
+								: "text-muted-foreground hover:text-foreground"
+								}`}
 						>
 							<ArrowUpRight className="size-3.5 text-amber-600" />
 							Send Stock
@@ -489,26 +535,37 @@ export function BranchTransfersView() {
 						<button
 							type="button"
 							onClick={() => setActiveTab("receive")}
-							className={`px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 cursor-pointer transition-all ${
-								activeTab === "receive"
-									? "bg-background text-foreground shadow-2xs"
-									: "text-muted-foreground hover:text-foreground"
-							}`}
+							className={`px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 cursor-pointer transition-all ${activeTab === "receive"
+								? "bg-background text-foreground shadow-2xs"
+								: "text-muted-foreground hover:text-foreground"
+								}`}
 						>
 							<ArrowDownLeft className="size-3.5 text-emerald-600" />
 							Receive Stock (Excel)
 						</button>
 					</div>
-					<Button
-						type="button"
-						variant="outline"
-						size="sm"
-						onClick={fetchData}
-						className="h-8 text-xs gap-1.5 cursor-pointer"
-					>
-						<RefreshCw className="size-3.5" />
-						Refresh
-					</Button>
+					<TooltipProvider>
+						<Tooltip>
+							<TooltipTrigger
+								render={
+									<Button
+										type="button"
+										variant="outline"
+										size="icon"
+										aria-label="Refresh"
+										onClick={() => {
+											fetchProductsOnly();
+											if (hasLoadedHistory) fetchHistory();
+										}}
+										className="size-8 cursor-pointer"
+									/>
+								}
+							>
+								<RefreshCw className="size-3.5" />
+							</TooltipTrigger>
+							<TooltipContent className="text-xs">Refresh</TooltipContent>
+						</Tooltip>
+					</TooltipProvider>
 				</div>
 			</div>
 
@@ -883,11 +940,51 @@ export function BranchTransfersView() {
 							Download the Excel file to send on WhatsApp — the receiving branch imports it in Receive Stock.
 						</p>
 					</div>
-					<Badge variant="outline" className="text-[11px] font-mono">
-						{transfers.length} records
-					</Badge>
+					{hasLoadedHistory && (
+						<div className="flex items-center gap-2">
+							<Badge variant="outline" className="text-[11px] font-mono">
+								{historyTotalCount} records
+							</Badge>
+							<TooltipProvider>
+								<Tooltip>
+									<TooltipTrigger
+										render={
+											<Button
+												type="button"
+												variant="outline"
+												size="icon"
+												aria-label="Refresh History"
+												disabled={isLoadingHistory}
+												onClick={() => fetchHistory(historyPage)}
+												className="size-8 cursor-pointer"
+											/>
+										}
+									>
+										{isLoadingHistory ? (
+											<Loader2 className="size-3.5 animate-spin" />
+										) : (
+											<RefreshCw className="size-3.5" />
+										)}
+									</TooltipTrigger>
+									<TooltipContent className="text-xs">Refresh History</TooltipContent>
+								</Tooltip>
+							</TooltipProvider>
+						</div>
+					)}
 				</div>
 
+				{!hasLoadedHistory && !isLoadingHistory ? (
+					<div className="py-10 px-4 flex justify-center">
+						<Button
+							type="button"
+							size="sm"
+							onClick={() => fetchHistory(1)}
+							className="h-9 px-5 text-xs font-bold cursor-pointer"
+						>
+							View Transfer History
+						</Button>
+					</div>
+				) : (
 				<div className="overflow-x-auto">
 					<table className="w-full text-xs text-left">
 						<thead className="bg-muted/40 text-muted-foreground font-semibold border-b">
@@ -903,7 +1000,7 @@ export function BranchTransfersView() {
 							</tr>
 						</thead>
 						<tbody className="divide-y">
-							{isLoading ? (
+							{isLoadingHistory ? (
 								<tr>
 									<td colSpan={8} className="py-10 text-center text-muted-foreground">
 										<Loader2 className="size-5 animate-spin mx-auto mb-2 text-primary" />
@@ -986,7 +1083,89 @@ export function BranchTransfersView() {
 						</tbody>
 					</table>
 				</div>
+				)}
 			</div>
+
+			{hasLoadedHistory && historyTotalPages > 1 && (
+				<div className="flex flex-col sm:flex-row items-center justify-between gap-3 pt-1">
+					<p className="text-xs text-muted-foreground font-medium">
+						Showing{" "}
+						<strong className="text-foreground">
+							{(historyPage - 1) * HISTORY_PAGE_SIZE + 1}
+						</strong>{" "}
+						to{" "}
+						<strong className="text-foreground">
+							{Math.min(historyPage * HISTORY_PAGE_SIZE, historyTotalCount)}
+						</strong>{" "}
+						of <strong className="text-foreground">{historyTotalCount}</strong> transfers
+					</p>
+
+					<Pagination className="justify-center sm:justify-end w-auto mx-0">
+						<PaginationContent className="gap-1">
+							<PaginationItem>
+								<PaginationPrevious
+									href="#"
+									onClick={(e) => {
+										e.preventDefault();
+										if (historyPage > 1 && !isLoadingHistory) {
+											fetchHistory(historyPage - 1);
+										}
+									}}
+									className={
+										historyPage === 1 || isLoadingHistory
+											? "pointer-events-none opacity-50"
+											: "cursor-pointer"
+									}
+								/>
+							</PaginationItem>
+
+							{getPaginationItems(historyPage, historyTotalPages).map((item, idx) => {
+								if (item === "ellipsis") {
+									return (
+										<PaginationItem key={`ellipsis-${idx}`}>
+											<PaginationEllipsis />
+										</PaginationItem>
+									);
+								}
+								return (
+									<PaginationItem key={item}>
+										<PaginationLink
+											href="#"
+											isActive={item === historyPage}
+											onClick={(e) => {
+												e.preventDefault();
+												if (item !== historyPage && !isLoadingHistory) {
+													fetchHistory(item);
+												}
+											}}
+											className="cursor-pointer size-8 text-xs font-semibold"
+										>
+											{item}
+										</PaginationLink>
+									</PaginationItem>
+								);
+							})}
+
+							<PaginationItem>
+								<PaginationNext
+									href="#"
+									onClick={(e) => {
+										e.preventDefault();
+										if (historyPage < historyTotalPages && !isLoadingHistory) {
+											fetchHistory(historyPage + 1);
+										}
+									}}
+									className={
+										historyPage === historyTotalPages || isLoadingHistory
+											? "pointer-events-none opacity-50"
+											: "cursor-pointer"
+									}
+								/>
+							</PaginationItem>
+						</PaginationContent>
+					</Pagination>
+				</div>
+			)}
 		</div>
 	);
 }

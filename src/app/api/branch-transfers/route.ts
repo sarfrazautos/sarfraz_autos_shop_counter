@@ -75,9 +75,22 @@ export async function GET(req: NextRequest) {
 		const authCheck = await requireAdmin(req);
 		if (authCheck.errorResponse) return authCheck.errorResponse;
 
+		const { searchParams } = new URL(req.url);
+		const page = Math.max(1, parseInt(searchParams.get('page') || '1', 10) || 1);
+		const pageSize = 12;
+
+		const countRows = await db
+			.select({ count: sql<number>`count(*)` })
+			.from(stockTransfers);
+		const totalCount = Number(countRows[0]?.count || 0);
+		const totalPages = Math.ceil(totalCount / pageSize);
+		const safePage = totalPages > 0 ? Math.min(page, totalPages) : 1;
+		const offset = (safePage - 1) * pageSize;
+
 		const rows = await db.query.stockTransfers.findMany({
 			orderBy: [desc(stockTransfers.transferDate), desc(stockTransfers.createdAt)],
-			limit: 100,
+			limit: pageSize,
+			offset,
 			with: {
 				items: true,
 			},
@@ -114,7 +127,18 @@ export async function GET(req: NextRequest) {
 			};
 		});
 
-		return NextResponse.json({ success: true, data });
+		return NextResponse.json({
+			success: true,
+			data,
+			pagination: {
+				page: safePage,
+				pageSize,
+				totalCount,
+				totalPages,
+				hasNextPage: safePage < totalPages,
+				hasPrevPage: safePage > 1,
+			},
+		});
 	} catch (error) {
 		console.error('GET /api/branch-transfers error:', error);
 		return NextResponse.json(
