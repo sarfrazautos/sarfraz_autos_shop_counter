@@ -1,8 +1,8 @@
 import { requireAdmin } from '@/lib/session';
 import { NextRequest, NextResponse } from 'next/server';
 import { db } from '@/db';
-import { branches, productBranchStock, productPriceHistory, products } from '@/schema';
-import { eq } from 'drizzle-orm';
+import { branches, productBranchStock, productPriceHistory, products, tradeSchemes } from '@/schema';
+import { desc, eq } from 'drizzle-orm';
 
 interface ApplyItem {
   sku: string;
@@ -10,6 +10,8 @@ interface ApplyItem {
   bikeModel: string;
   category: string;
   price: number;
+  qtyScheme?: number;
+  focScheme?: number;
 }
 
 export async function POST(req: NextRequest) {
@@ -22,6 +24,7 @@ export async function POST(req: NextRequest) {
     const targetField: 'wholesale' | 'retail' | 'cost' =
       body.targetField === 'retail' || body.targetField === 'cost' ? body.targetField : 'wholesale';
     const syncRetailWithWholesale = Boolean(body.syncRetailWithWholesale);
+    const syncSchemes = body.syncSchemes !== false;
 
     if (items.length === 0) {
       return NextResponse.json(
@@ -30,7 +33,7 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const [existingRows, activeBranches] = await Promise.all([
+    const [existingRows, activeBranches, activeSchemeRows] = await Promise.all([
       db
         .select({
           id: products.id,
@@ -41,19 +44,41 @@ export async function POST(req: NextRequest) {
         })
         .from(products),
       db.select({ id: branches.id }).from(branches).where(eq(branches.isActive, true)),
+      db
+        .select({
+          id: tradeSchemes.id,
+          productId: tradeSchemes.productId,
+          buyQuantity: tradeSchemes.buyQuantity,
+          freeQuantity: tradeSchemes.freeQuantity,
+        })
+        .from(tradeSchemes)
+        .where(eq(tradeSchemes.status, 'Active'))
+        .orderBy(desc(tradeSchemes.createdAt)),
     ]);
 
     const bySku = new Map(existingRows.map((p) => [p.sku.trim().toLowerCase(), p]));
+    const activeSchemeByProductId = new Map<string, (typeof activeSchemeRows)[number]>();
+    for (const s of activeSchemeRows) {
+      if (!activeSchemeByProductId.has(s.productId)) {
+        activeSchemeByProductId.set(s.productId, s);
+      }
+    }
+
     const now = new Date();
+    const monthStart = new Date(now.getFullYear(), now.getMonth(), 1);
+    const monthEnd = new Date(now.getFullYear(), now.getMonth() + 1, 0, 23, 59, 59);
     const tsSuffix = Date.now().toString(36).toUpperCase();
 
     let insertedCount = 0;
     let updatedCount = 0;
     let skippedCount = 0;
+    let schemesCreatedCount = 0;
+    let schemesUpdatedCount = 0;
 
     const historyBatch: Array<typeof productPriceHistory.$inferInsert> = [];
     const newProductsBatch: Array<typeof products.$inferInsert> = [];
     const branchStockBatch: Array<typeof productBranchStock.$inferInsert> = [];
+    const newSchemesBatch: Array<typeof tradeSchemes.$inferInsert> = [];
 
     for (let i = 0; i < items.length; i++) {
       const item = items[i];
@@ -67,9 +92,12 @@ export async function POST(req: NextRequest) {
       const priceNum = Math.max(0, Number(item.price) || 0);
       const priceStr = priceNum.toFixed(2);
       const existing = bySku.get(normalizedSku);
+      const itemName = String(item.name || skuTrimmed).trim().slice(0, 255);
+      let resolvedProductId: string;
 
       if (!existing) {
         const newProductId = `PRD-${tsSuffix}-${i + 1}`;
+        resolvedProductId = newProductId;
         const wholesaleStr = targetField === 'wholesale' ? priceStr : '0.00';
         const retailStr =
           targetField === 'retail' || (targetField === 'wholesale' && syncRetailWithWholesale)
@@ -80,7 +108,7 @@ export async function POST(req: NextRequest) {
         newProductsBatch.push({
           id: newProductId,
           sku: skuTrimmed,
-          name: String(item.name || skuTrimmed).trim().slice(0, 255),
+          name: itemName,
           brand: 'Crown',
           category: String(item.category || 'General').trim().slice(0, 100),
           listingType: 'Wholesale',
@@ -117,6 +145,7 @@ export async function POST(req: NextRequest) {
         });
         insertedCount++;
       } else {
+        resolvedProductId = existing.id;
         const updatePayload: Record<string, unknown> = { updatedAt: now };
         if (targetField === 'retail') {
           updatePayload.retailPrice = priceStr;
@@ -144,10 +173,64 @@ export async function POST(req: NextRequest) {
               ? priceStr
               : existing.retailPrice,
           reason: `Excel Product Upload (${targetField})`,
-          changedByUserId: 'admin@sarfrazautos-counter.com',
+          changedByUserId: authCheck.user.email || 'admin',
           createdAt: now,
         });
         updatedCount++;
+      }
+
+      if (syncSchemes) {
+        const buyQty = Math.max(0, Math.floor(Number(item.qtyScheme) || 0));
+        const freeQty = Math.max(0, Math.floor(Number(item.focScheme) || 0));
+        if (buyQty > 0 && freeQty > 0) {
+          const schemeTitle = `Buy ${buyQty} ${itemName} — Get ${freeQty} Free`;
+          const existingScheme = activeSchemeByProductId.get(resolvedProductId);
+          if (existingScheme) {
+            if (
+              existingScheme.buyQuantity !== buyQty ||
+              existingScheme.freeQuantity !== freeQty
+            ) {
+              await db
+                .update(tradeSchemes)
+                .set({
+                  title: schemeTitle,
+                  schemeType: 'buy_x_get_y',
+                  buyQuantity: buyQty,
+                  freeQuantity: freeQty,
+                  netSchemeRate: null,
+                  remarks: 'Updated via Excel Upload',
+                })
+                .where(eq(tradeSchemes.id, existingScheme.id));
+              existingScheme.buyQuantity = buyQty;
+              existingScheme.freeQuantity = freeQty;
+              schemesUpdatedCount++;
+            }
+          } else {
+            const schemeId = `SCH-${tsSuffix}-${i + 1}`;
+            newSchemesBatch.push({
+              id: schemeId,
+              productId: resolvedProductId,
+              title: schemeTitle,
+              schemeType: 'buy_x_get_y',
+              buyQuantity: buyQty,
+              freeQuantity: freeQty,
+              netSchemeRate: null,
+              applicableTier: 'Wholesale Only',
+              validFrom: monthStart,
+              validTo: monthEnd,
+              status: 'Active',
+              remarks: 'Synced via Excel Upload',
+              createdAt: now,
+            });
+            activeSchemeByProductId.set(resolvedProductId, {
+              id: schemeId,
+              productId: resolvedProductId,
+              buyQuantity: buyQty,
+              freeQuantity: freeQty,
+            });
+            schemesCreatedCount++;
+          }
+        }
       }
     }
 
@@ -160,13 +243,23 @@ export async function POST(req: NextRequest) {
     if (historyBatch.length > 0) {
       await db.insert(productPriceHistory).values(historyBatch);
     }
+    if (newSchemesBatch.length > 0) {
+      await db.insert(tradeSchemes).values(newSchemesBatch);
+    }
+
+    const schemeSummary =
+      syncSchemes && (schemesCreatedCount > 0 || schemesUpdatedCount > 0)
+        ? ` Schemes: ${schemesCreatedCount} new, ${schemesUpdatedCount} updated.`
+        : '';
 
     return NextResponse.json({
       success: true,
       insertedCount,
       updatedCount,
       skippedCount,
-      message: `Applied ${insertedCount} new products and ${updatedCount} price updates.`,
+      schemesCreatedCount,
+      schemesUpdatedCount,
+      message: `Applied ${insertedCount} new products and ${updatedCount} price updates.${schemeSummary}`,
     });
   } catch (error) {
     console.error('POST /api/products/excel-upload/apply error:', error);

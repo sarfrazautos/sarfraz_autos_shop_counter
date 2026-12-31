@@ -31,8 +31,16 @@ import {
 } from "@/components/ui/select";
 
 type MatchStatus = "new" | "price_changed" | "same_price";
-type FilterTab = "all" | MatchStatus;
+type SchemeStatus = "new_scheme" | "scheme_changed" | "same_scheme" | "none";
+type FilterTab = "all" | MatchStatus | "scheme_changes";
 type TargetField = "wholesale" | "retail" | "cost";
+
+interface SchemeSnapshot {
+	id?: string;
+	buyQuantity: number;
+	freeQuantity: number;
+	title?: string;
+}
 
 interface ParsedExcelRow {
 	sku: string;
@@ -52,6 +60,9 @@ interface ComparedRow extends ParsedExcelRow {
 	existingProductId: string | null;
 	existingName: string | null;
 	imageUrl: string;
+	schemeStatus: SchemeStatus;
+	currentScheme: SchemeSnapshot | null;
+	incomingScheme: SchemeSnapshot | null;
 }
 
 const KNOWN_CATEGORY_HINTS = ["70cc/125cc", "CNG RICKSHAW", "ELECTRIC VEHICLES", "FIT 150"];
@@ -172,6 +183,7 @@ export function ExcelProductUploadView() {
 	const [appliedSearchQuery, setAppliedSearchQuery] = useState("");
 	const [targetField, setTargetField] = useState<TargetField>("wholesale");
 	const [syncRetail, setSyncRetail] = useState(false);
+	const [syncSchemes, setSyncSchemes] = useState(true);
 
 	const [isParsing, setIsParsing] = useState(false);
 	const [isComparing, setIsComparing] = useState(false);
@@ -192,7 +204,12 @@ export function ExcelProductUploadView() {
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify({
 					targetField: field,
-					items: rows.map((r) => ({ sku: r.sku, price: r.price })),
+					items: rows.map((r) => ({
+						sku: r.sku,
+						price: r.price,
+						qtyScheme: r.qtyScheme,
+						focScheme: r.focScheme,
+					})),
 				}),
 			});
 			const json = await res.json();
@@ -213,16 +230,23 @@ export function ExcelProductUploadView() {
 					existingProductId: match?.existingProductId ?? null,
 					existingName: match?.existingName ?? null,
 					imageUrl: match?.imageUrl || "",
+					schemeStatus: (match?.schemeStatus || "none") as SchemeStatus,
+					currentScheme: match?.currentScheme ?? null,
+					incomingScheme: match?.incomingScheme ?? null,
 				};
 			});
 
 			setComparedRows(merged);
 			setBrokenImages(new Set());
 
-			// By default, auto-select only Price Changed rows (safe default); user can 1-click select New or All
+			// Auto-select Price Changed and Scheme Changed / New Scheme rows
 			const initialSelected = new Set<string>();
 			for (const r of merged) {
-				if (r.status === "price_changed") {
+				if (
+					r.status === "price_changed" ||
+					r.schemeStatus === "scheme_changed" ||
+					r.schemeStatus === "new_scheme"
+				) {
 					initialSelected.add(r.sku);
 				}
 			}
@@ -314,13 +338,22 @@ export function ExcelProductUploadView() {
 			new: comparedRows.filter((r) => r.status === "new").length,
 			price_changed: comparedRows.filter((r) => r.status === "price_changed").length,
 			same_price: comparedRows.filter((r) => r.status === "same_price").length,
+			scheme_changes: comparedRows.filter(
+				(r) => r.schemeStatus === "new_scheme" || r.schemeStatus === "scheme_changed"
+			).length,
 		};
 	}, [comparedRows]);
 
 	const filteredRows = useMemo(() => {
 		const q = appliedSearchQuery.trim().toLowerCase();
 		return comparedRows.filter((row) => {
-			if (activeTab !== "all" && row.status !== activeTab) return false;
+			if (activeTab === "scheme_changes") {
+				if (row.schemeStatus !== "new_scheme" && row.schemeStatus !== "scheme_changed") {
+					return false;
+				}
+			} else if (activeTab !== "all" && row.status !== activeTab) {
+				return false;
+			}
 			if (!q) return true;
 			return (
 				row.sku.toLowerCase().includes(q) ||
@@ -357,11 +390,28 @@ export function ExcelProductUploadView() {
 		setActiveTab(status);
 	};
 
+	const selectOnlySchemeChanges = () => {
+		if (isBusy) return;
+		const next = new Set<string>();
+		for (const r of comparedRows) {
+			if (r.schemeStatus === "new_scheme" || r.schemeStatus === "scheme_changed") {
+				next.add(r.sku);
+			}
+		}
+		setSelectedSkus(next);
+		setActiveTab("scheme_changes");
+	};
+
 	const selectNewAndChanged = () => {
 		if (isBusy) return;
 		const next = new Set<string>();
 		for (const r of comparedRows) {
-			if (r.status === "new" || r.status === "price_changed") {
+			if (
+				r.status === "new" ||
+				r.status === "price_changed" ||
+				r.schemeStatus === "new_scheme" ||
+				r.schemeStatus === "scheme_changed"
+			) {
 				next.add(r.sku);
 			}
 		}
@@ -400,12 +450,15 @@ export function ExcelProductUploadView() {
 				body: JSON.stringify({
 					targetField,
 					syncRetailWithWholesale: targetField === "wholesale" && syncRetail,
+					syncSchemes,
 					items: itemsToApply.map((it) => ({
 						sku: it.sku,
 						name: it.name,
 						bikeModel: it.bikeModel,
 						category: it.category,
 						price: it.price,
+						qtyScheme: it.qtyScheme,
+						focScheme: it.focScheme,
 					})),
 				}),
 			});
@@ -415,6 +468,7 @@ export function ExcelProductUploadView() {
 			}
 
 			await queryClient.invalidateQueries({ queryKey: queryKeys.products.all });
+			await queryClient.invalidateQueries({ queryKey: queryKeys.tradeSchemes.all });
 			await runDbComparison(parsedRows, targetField);
 
 			setNotice({
@@ -501,6 +555,15 @@ export function ExcelProductUploadView() {
 								<span>Also sync Retail Price</span>
 							</label>
 						)}
+
+						<label className="flex items-center gap-2 text-xs font-medium text-purple-700 dark:text-purple-300 cursor-pointer px-2.5 py-1.5 rounded-lg border border-purple-500/30 bg-purple-500/10">
+							<Checkbox
+								checked={syncSchemes}
+								onCheckedChange={(v) => setSyncSchemes(Boolean(v))}
+								disabled={isBusy}
+							/>
+							<span>Also sync Trade Schemes</span>
+						</label>
 					</div>
 				</CardHeader>
 
@@ -590,7 +653,7 @@ export function ExcelProductUploadView() {
 
 			{/* Summary KPI Cards + Filter Tabs */}
 			{(isComparing || comparedRows.length > 0) && (
-				<div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+				<div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-3">
 					<button
 						type="button"
 						disabled={isBusy}
@@ -660,6 +723,24 @@ export function ExcelProductUploadView() {
 						</span>
 						<span className="text-2xl font-mono font-black text-muted-foreground mt-1 block">
 							{isComparing ? "..." : counts.same_price}
+						</span>
+					</button>
+
+					<button
+						type="button"
+						disabled={isBusy}
+						onClick={() => setActiveTab("scheme_changes")}
+						className={`text-left rounded-2xl border p-4 transition-all cursor-pointer ${
+							activeTab === "scheme_changes"
+								? "border-purple-600 bg-purple-500/10 ring-1 ring-purple-500/30"
+								: "bg-card hover:bg-muted/30"
+						}`}
+					>
+						<span className="text-[11px] font-bold uppercase tracking-wider text-purple-700 dark:text-purple-300 block">
+							Scheme Changes
+						</span>
+						<span className="text-2xl font-mono font-black text-purple-600 dark:text-purple-400 mt-1 block">
+							{isComparing ? "..." : counts.scheme_changes}
 						</span>
 					</button>
 				</div>
@@ -742,12 +823,24 @@ export function ExcelProductUploadView() {
 								type="button"
 								variant="outline"
 								size="sm"
-								disabled={isBusy || counts.new + counts.price_changed === 0}
+								disabled={isBusy || counts.scheme_changes === 0}
+								onClick={selectOnlySchemeChanges}
+								className="h-8.5 px-2.5 text-xs font-semibold border-purple-500/40 text-purple-700 dark:text-purple-300 hover:bg-purple-500/10 cursor-pointer whitespace-nowrap"
+								title="Select only products with new or changed schemes"
+							>
+								Schemes ({counts.scheme_changes})
+							</Button>
+
+							<Button
+								type="button"
+								variant="outline"
+								size="sm"
+								disabled={isBusy || counts.new + counts.price_changed + counts.scheme_changes === 0}
 								onClick={selectNewAndChanged}
 								className="h-8.5 px-2.5 text-xs font-semibold border-primary/40 text-primary hover:bg-primary/10 cursor-pointer whitespace-nowrap"
-								title="Select both new and price-changed products"
+								title="Select new, price-changed, and scheme-changed products"
 							>
-								New + Changed ({counts.new + counts.price_changed})
+								All Changes ({counts.new + counts.price_changed + counts.scheme_changes})
 							</Button>
 
 							{selectedSkus.size > 0 && (
@@ -824,6 +917,7 @@ export function ExcelProductUploadView() {
 									<th className="py-2.5 px-3">Model / Category</th>
 									<th className="py-2.5 px-3 text-right">Current Price</th>
 									<th className="py-2.5 px-3 text-right">Excel Price (CP)</th>
+									<th className="py-2.5 px-3 text-center">Scheme (Qty + Free)</th>
 									<th className="py-2.5 px-3 text-center">Status</th>
 								</tr>
 							</thead>
@@ -838,12 +932,13 @@ export function ExcelProductUploadView() {
 											<td className="py-3 px-3"><Skeleton className="h-4 w-28" /></td>
 											<td className="py-3 px-3"><Skeleton className="h-4 w-16 ml-auto" /></td>
 											<td className="py-3 px-3"><Skeleton className="h-4 w-16 ml-auto" /></td>
+											<td className="py-3 px-3"><Skeleton className="h-4 w-20 mx-auto" /></td>
 											<td className="py-3 px-3"><Skeleton className="h-5 w-20 mx-auto rounded-full" /></td>
 										</tr>
 									))
 								) : filteredRows.length === 0 ? (
 									<tr>
-										<td colSpan={8} className="py-12 text-center text-muted-foreground">
+										<td colSpan={9} className="py-12 text-center text-muted-foreground">
 											No products match the active filter.
 										</td>
 									</tr>
@@ -927,6 +1022,32 @@ export function ExcelProductUploadView() {
 															{diff > 0 ? "+" : ""}
 															{diff.toLocaleString()}
 														</span>
+													)}
+												</td>
+												<td className="py-2.5 px-3 text-center whitespace-nowrap">
+													{row.schemeStatus === "scheme_changed" && row.incomingScheme && row.currentScheme ? (
+														<div className="flex flex-col items-center gap-0.5">
+															<span className="text-[10px] font-mono text-muted-foreground line-through">
+																{row.currentScheme.buyQuantity} + {row.currentScheme.freeQuantity}
+															</span>
+															<Badge className="text-[10px] font-mono bg-purple-500/15 text-purple-700 dark:text-purple-300 border border-purple-500/30">
+																{row.incomingScheme.buyQuantity} + {row.incomingScheme.freeQuantity} Free
+															</Badge>
+														</div>
+													) : row.schemeStatus === "new_scheme" && row.incomingScheme ? (
+														<Badge className="text-[10px] font-mono bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30">
+															+ {row.incomingScheme.buyQuantity} + {row.incomingScheme.freeQuantity} Free
+														</Badge>
+													) : row.schemeStatus === "same_scheme" && row.incomingScheme ? (
+														<span className="text-[11px] font-mono text-muted-foreground">
+															{row.incomingScheme.buyQuantity} + {row.incomingScheme.freeQuantity} Free
+														</span>
+													) : row.currentScheme ? (
+														<span className="text-[10px] font-mono text-muted-foreground">
+															Keep: {row.currentScheme.buyQuantity} + {row.currentScheme.freeQuantity}
+														</span>
+													) : (
+														<span className="text-muted-foreground">—</span>
 													)}
 												</td>
 												<td className="py-2.5 px-3 text-center whitespace-nowrap">
