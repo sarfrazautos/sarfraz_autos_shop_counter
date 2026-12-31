@@ -136,8 +136,8 @@ export function EditReceiptDialog({
 			setError("Cheque number is required for a cheque receipt.");
 			return;
 		}
-		if (mode === "Online / Bank" && !bankId) {
-			setError("Select the bank account for an online / bank receipt.");
+		if ((mode === "Online / Bank" || mode === "Cheque") && !bankId) {
+			setError("Select the bank account for an online / cheque receipt.");
 			return;
 		}
 
@@ -155,7 +155,7 @@ export function EditReceiptDialog({
 				description: note.trim(),
 				collectorName: isVendor ? undefined : collectorName.trim() || undefined,
 				proofUrl: slipUrl.trim() || null,
-				bankAccountId: mode === "Online / Bank" ? bankId : null,
+				bankAccountId: mode === "Online / Bank" || mode === "Cheque" ? bankId : null,
 				chequeNumber: mode === "Cheque" ? chequeNumber.trim() : null,
 				chequeBank: mode === "Cheque" ? chequeBank.trim() : null,
 				chequeDueDate: mode === "Cheque" ? chequeDueDate : null,
@@ -244,7 +244,7 @@ export function EditReceiptDialog({
 							</div>
 						</div>
 
-						{mode === "Online / Bank" && (
+						{(mode === "Online / Bank" || mode === "Cheque") && (
 							<div className="space-y-1">
 								<label className="text-[11px] font-semibold text-foreground">Bank Account</label>
 								<select

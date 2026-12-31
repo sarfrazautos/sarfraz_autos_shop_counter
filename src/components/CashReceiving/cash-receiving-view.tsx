@@ -349,9 +349,18 @@ const COLLECTOR_STORAGE_KEY = "sarfraz_cash_collected_by";
 			return;
 		}
 
+		const usesBank = paymentMode === "Online / Bank" || paymentMode === "Cheque";
+		if (usesBank && bankAccounts.length > 0 && !selectedBankId) {
+			setNotice({
+				type: "error",
+				text: `Please select a bank account for ${paymentMode === "Cheque" ? "cheque" : "online / bank"} transactions.`,
+			});
+			return;
+		}
+
 		const selectedBank = bankAccounts.find((b) => b.id === selectedBankId);
 		const bankTag =
-			paymentMode === "Online / Bank" && selectedBank
+			usesBank && selectedBank
 				? ` [${selectedBank.bankName} - ${selectedBank.accountNumber}]`
 				: "";
 		const finalCollector = collectorName.trim() || "Counter Cashier";
@@ -371,7 +380,7 @@ const COLLECTOR_STORAGE_KEY = "sarfraz_cash_collected_by";
 						transactionType: "PAYMENT",
 						amount: amtNum,
 						paymentMode,
-						bankAccountId: paymentMode === "Online / Bank" ? selectedBankId || undefined : undefined,
+						bankAccountId: usesBank ? selectedBankId || undefined : undefined,
 						chequeNumber: paymentMode === "Cheque" ? chequeNumber.trim() : undefined,
 						chequeBank: paymentMode === "Cheque" ? chequeBank.trim() || undefined : undefined,
 						chequeDueDate: paymentMode === "Cheque" ? chequeDueDate || undefined : undefined,
@@ -440,7 +449,7 @@ const COLLECTOR_STORAGE_KEY = "sarfraz_cash_collected_by";
 				paymentMethod: paymentMode,
 				description: desc,
 				collectorName: finalCollector,
-				bankAccountId: paymentMode === "Online / Bank" ? selectedBankId || undefined : undefined,
+				bankAccountId: usesBank ? selectedBankId || undefined : undefined,
 				chequeNumber: paymentMode === "Cheque" ? chequeNumber.trim() : undefined,
 				chequeBank: paymentMode === "Cheque" ? chequeBank.trim() || undefined : undefined,
 				chequeDueDate: paymentMode === "Cheque" ? chequeDueDate || undefined : undefined,
@@ -718,8 +727,8 @@ const COLLECTOR_STORAGE_KEY = "sarfraz_cash_collected_by";
 						</div>
 					</div>
 
-					{/* Bank Account selector for Online / Bank */}
-					{paymentMode === "Online / Bank" && (
+					{/* Bank Account selector for Online / Bank and Cheque */}
+					{(paymentMode === "Online / Bank" || paymentMode === "Cheque") && (
 						<div className="space-y-1.5">
 							<label className="text-xs font-semibold text-foreground">
 								{direction === "IN" ? "Receiving Bank Account" : "Paying From Bank Account (Deducts Balance)"}
@@ -729,6 +738,7 @@ const COLLECTOR_STORAGE_KEY = "sarfraz_cash_collected_by";
 								onChange={(e) => setSelectedBankId(e.target.value)}
 								className="w-full h-9 px-2.5 rounded-lg border text-xs bg-background font-semibold"
 							>
+								<option value="">Select bank account...</option>
 								{bankAccounts.map((b) => (
 									<option key={b.id} value={b.id}>
 										{b.bankName} — {b.accountTitle} ({b.accountNumber})

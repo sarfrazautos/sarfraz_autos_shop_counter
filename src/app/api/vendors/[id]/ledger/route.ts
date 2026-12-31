@@ -150,7 +150,8 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     const cleanAmount = Number(amount.toFixed(2));
     const currentBal = parseFloat(vendor.currentBalance || '0');
     const isReduction = transactionType === 'PAYMENT' || transactionType === 'CREDIT_NOTE';
-    const isBankPayment = modeFromVendorPaymentMode(paymentMode) === 'Online / Bank';
+    const normalizedMode = modeFromVendorPaymentMode(paymentMode);
+    const isBankPayment = normalizedMode === 'Online / Bank' || normalizedMode === 'Cheque';
 
     const delta = isReduction ? -cleanAmount : cleanAmount;
     const txId = `VTX-${crypto.randomUUID().slice(0, 12)}`;

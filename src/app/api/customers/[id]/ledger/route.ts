@@ -271,7 +271,11 @@ export async function POST(
         transactionDate: effectiveTxDate,
       });
 
-      if (transactionType === 'Bank Transfer' && bankAccountId && parsedAmount > 0) {
+      if (
+        (transactionType === 'Bank Transfer' || transactionType === 'Cheque Receipt') &&
+        bankAccountId &&
+        parsedAmount > 0
+      ) {
         await recordBankTransaction(tx, {
           bankAccountId,
           sourceType: 'Cash Receiving',
@@ -280,13 +284,19 @@ export async function POST(
           partyName: customer.name,
           description: description
             ? `Customer Receipt (${customer.name}): ${description}`
+            : transactionType === 'Cheque Receipt'
+            ? `Customer Cheque Recovery — ${customer.name}`
             : `Customer Bank Recovery — ${customer.name}`,
           inflowAmount: parsedAmount,
           outflowAmount: 0,
           createdByUserId: authCheck.user.email,
           transactionDate: effectiveTxDate,
         });
-      } else if (transactionType === 'Online Payout' && bankAccountId && parsedAmount > 0) {
+      } else if (
+        (transactionType === 'Online Payout' || transactionType === 'Cheque Payout') &&
+        bankAccountId &&
+        parsedAmount > 0
+      ) {
         await recordBankTransaction(tx, {
           bankAccountId,
           sourceType: 'Customer Refund',
@@ -295,6 +305,8 @@ export async function POST(
           partyName: customer.name,
           description: description
             ? `Customer Payout (${customer.name}): ${description}`
+            : transactionType === 'Cheque Payout'
+            ? `Customer Cheque Payout — ${customer.name}`
             : `Customer Online Payout — ${customer.name}`,
           inflowAmount: 0,
           outflowAmount: parsedAmount,

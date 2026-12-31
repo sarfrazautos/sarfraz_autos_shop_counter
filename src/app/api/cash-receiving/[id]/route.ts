@@ -197,7 +197,7 @@ async function updateCustomerReceipt(args: {
   const mode: PaymentMode = modeFromReceiptType(nextType);
   const finalType = nextType;
 
-  const wantsBank = mode === 'Online / Bank';
+  const wantsBank = mode === 'Online / Bank' || mode === 'Cheque';
   const wantsCheque = mode === 'Cheque';
   const meta = parseReceiptDescription(customerTx.description);
 
@@ -209,7 +209,7 @@ async function updateCustomerReceipt(args: {
       : null;
 
     if (wantsBank && !bankAccountId) {
-      throw new Error('Select the bank account this online receipt was deposited into.');
+      throw new Error('Select the bank account for this online / cheque receipt.');
     }
 
     let bankLabel: string | null = null;
@@ -345,7 +345,7 @@ async function updateVendorPayout(args: {
   }
 
   const mode: PaymentMode = input.paymentMode ?? modeFromVendorPaymentMode(vendorTx.paymentMode);
-  const wantsBank = mode === 'Online / Bank';
+  const wantsBank = mode === 'Online / Bank' || mode === 'Cheque';
   const wantsCheque = mode === 'Cheque';
   const meta = parseReceiptDescription(vendorTx.description);
 
@@ -356,7 +356,7 @@ async function updateVendorPayout(args: {
       ? await resolveBankAccountId(tx, txId, input.bankAccountId ?? null)
       : null;
     if (wantsBank && !bankAccountId) {
-      throw new Error('Select the bank account this payout was debited from.');
+      throw new Error('Select the bank account this bank / cheque payout was debited from.');
     }
 
     let bankLabel: string | null = null;
