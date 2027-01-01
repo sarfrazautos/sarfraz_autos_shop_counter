@@ -1,6 +1,7 @@
+import { financialChange } from '@/lib/financial-history';
 import { requireAdmin } from '@/lib/session';
 import { NextRequest, NextResponse } from 'next/server';
-import { db, getTxDb } from '@/db';
+import { db } from '@/db';
 import {
   products,
   productPriceHistory,
@@ -161,7 +162,7 @@ export async function PUT(
     const { id } = await params;
     const body = await req.json();
 
-    return await getTxDb().transaction(async (db) => {
+    return await financialChange('Product', id, authCheck.user.email, async (db) => {
       await db.select({ id: products.id }).from(products).where(eq(products.id, id)).for('update');
       const existing = await db.query.products.findFirst({
         where: eq(products.id, id),
@@ -258,7 +259,7 @@ export async function DELETE(
     if (authCheck.errorResponse) return authCheck.errorResponse;
 
     const { id } = await params;
-    await db.delete(products).where(eq(products.id, id));
+    await financialChange('Product', id, authCheck.user.email, tx => tx.delete(products).where(eq(products.id, id)));
     return NextResponse.json({
       success: true,
       message: 'Product deleted successfully',

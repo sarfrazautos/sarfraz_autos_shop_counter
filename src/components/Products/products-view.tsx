@@ -171,8 +171,10 @@ export function ProductsView() {
 	};
 
 	const handleConfirmBulkDelete = async () => {
+		const reason = window.prompt("Enter one reason for deleting the selected products.");
+		if (!reason?.trim()) return;
 		for (const id of selectedIds) {
-			await deleteProduct(id);
+			await deleteProduct(id, reason);
 		}
 		queryClient.invalidateQueries({ queryKey: queryKeys.products.all });
 		setSelectedIds([]);

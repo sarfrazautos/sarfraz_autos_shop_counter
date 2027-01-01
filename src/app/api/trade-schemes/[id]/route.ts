@@ -1,3 +1,4 @@
+import { financialChange } from '@/lib/financial-history';
 import { requireAdmin, requirePermission } from '@/lib/session';
 import { NextRequest, NextResponse } from 'next/server';
 import { db } from '@/db';
@@ -225,7 +226,8 @@ export async function PUT(
 
     if (remarks !== undefined) updatePayload.remarks = String(remarks);
 
-    await db.update(tradeSchemes).set(updatePayload).where(eq(tradeSchemes.id, id));
+    await financialChange('Trade scheme', id, authCheck.user.email, tx =>
+      tx.update(tradeSchemes).set(updatePayload).where(eq(tradeSchemes.id, id)));
 
     return NextResponse.json({
       success: true,
@@ -261,7 +263,7 @@ export async function DELETE(
       );
     }
 
-    await db.delete(tradeSchemes).where(eq(tradeSchemes.id, id));
+    await financialChange('Trade scheme', id, authCheck.user.email, tx => tx.delete(tradeSchemes).where(eq(tradeSchemes.id, id)));
 
     return NextResponse.json({
       success: true,

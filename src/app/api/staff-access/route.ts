@@ -1,3 +1,4 @@
+import { financialChange } from "@/lib/financial-history";
 import crypto from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
@@ -295,7 +296,8 @@ export async function PATCH(req: NextRequest) {
 			updates.isActive = isActive;
 		}
 
-		await db.update(staffAccounts).set(updates).where(eq(staffAccounts.id, id));
+		await financialChange("Staff", id, auth.user.email, tx =>
+			tx.update(staffAccounts).set(updates).where(eq(staffAccounts.id, id)));
 
 
 		return NextResponse.json({
@@ -324,10 +326,10 @@ export async function DELETE(req: NextRequest) {
 			);
 		}
 
-		const deleted = await db
+		const deleted = await financialChange("Staff", id, auth.user.email, tx => tx
 			.delete(staffAccounts)
 			.where(eq(staffAccounts.id, id))
-			.returning({ id: staffAccounts.id, email: staffAccounts.email });
+			.returning({ id: staffAccounts.id, email: staffAccounts.email }));
 
 		if (deleted.length === 0) {
 			return NextResponse.json(

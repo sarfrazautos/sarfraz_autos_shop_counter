@@ -1,3 +1,4 @@
+import { correctionFetch } from "@/lib/api/correction";
 import type { ProductItem } from '@/components/Products/types';
 export type { ProductItem };
 
@@ -106,11 +107,11 @@ export async function updateProduct(id: string, payload: Partial<ProductItem>): 
   return res.json();
 }
 
-export async function deleteProduct(id: string): Promise<{ success: boolean; message?: string }> {
-  const res = await fetch(`/api/products/${encodeURIComponent(id)}`, {
+export async function deleteProduct(id: string, reason?: string): Promise<{ success: boolean; message?: string }> {
+  const res = await correctionFetch(`/api/products/${encodeURIComponent(id)}`, {
     method: 'DELETE',
     headers: { 'Content-Type': 'application/json' },
-  });
+  }, reason);
 
   if (!res.ok) {
     const errorData = await res.json().catch(() => ({}));

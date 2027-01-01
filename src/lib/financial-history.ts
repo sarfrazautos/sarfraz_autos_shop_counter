@@ -12,6 +12,9 @@ const sources = {
   'Supplier payment': ['vendor_ledger_transactions'],
   Customer: ['customers'],
   Supplier: ['vendors'],
+  Product: ['products'],
+  'Trade scheme': ['trade_schemes'],
+  Staff: ['staff_accounts'],
   Bank: ['bank_accounts'],
   Courier: ['couriers'],
 } as const;
@@ -27,6 +30,7 @@ async function capture(tx: ShopTx, kind: Source, key: string, before: boolean) {
   const row = rows[0];
   const id = String(row.id);
   const details: Record<string, unknown> = { ...row };
+  if (kind === 'Staff') delete details.password_hash;
   if (children && link) {
     details.items = (await tx.execute(sql`select * from ${sql.identifier(children)} where ${sql.identifier(link)} = ${id} order by id`)).rows;
   }
@@ -51,9 +55,15 @@ export async function financialChange<T>(kind: Source, key: string, actor: strin
     if (!before) return result;
     const after = await capture(tx, kind, before.id, false);
     if (JSON.stringify(before.details) === JSON.stringify(after?.details)) return result;
+    if (!after && !reason) throw new Error("Deletion requires a reason.");
     const previous = before.details.order_status;
     const next = after?.details.order_status;
-    const action = !after ? 'Deleted' : next === previous ? 'Edited'
+    const action = !after ? 'Deleted'
+      : ['Staff','Bank','Courier'].includes(kind) && before.details.is_active !== after.details.is_active
+        ? after.details.is_active ? 'Reactivated' : 'Deactivated'
+      : ['Supplier','Trade scheme'].includes(kind) && before.details.status !== after.details.status
+        ? after.details.status === 'Active' ? 'Reactivated' : 'Deactivated'
+      : next === previous ? 'Edited'
       : next === 'Cancelled' ? 'Cancelled' : previous === 'Cancelled' ? 'Restored' : 'Edited';
     await tx.insert(financialAuditLogs).values({
       recordType: kind, recordId: before.id, actor, action, reason,

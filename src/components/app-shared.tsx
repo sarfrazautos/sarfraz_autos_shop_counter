@@ -155,6 +155,11 @@ export const navGroups: SidebarNavGroup[] = [
 				icon: <TrendingUp className="size-4" />,
 			},
 			{
+				title: "Deleted Records & History",
+				path: "/dashboard/history",
+				icon: <Clock className="size-4" />,
+			},
+			{
 				title: "Business Balance Sheet",
 				path: "/dashboard/reports/balance-sheet",
 				icon: <Scale className="size-4" />,
@@ -263,7 +268,7 @@ export function filterNavGroupsForSession(session?: AdminSessionUser | null): Si
 		.map((group) => {
 			const filteredItems = group.items
 				.map((item) => {
-					if (item.path === "/dashboard/reports/profit") return null;
+					if (item.path === "/dashboard/reports/profit" || item.path === "/dashboard/history") return null;
 					if (item.path && allowedPaths.has(item.path)) {
 						return item;
 					}

@@ -16,6 +16,7 @@ import {
 	Loader2,
 	Lock,
 } from "lucide-react";
+import { correctionFetch } from "@/lib/api/correction";
 import { Checkbox } from "@/components/ui/checkbox";
 import { SCHEME_OVERRIDE } from "@/lib/scheme-permission";
 import { Button } from "@/components/ui/button";
@@ -349,7 +350,7 @@ export function StaffAccessView() {
 	const handleDeleteAccess = async (acc: StaffAccountRow) => {
 		if (!confirm(`Revoke and delete login access for ${acc.memberName}?`)) return;
 		try {
-			const res = await fetch(`/api/staff-access?id=${encodeURIComponent(acc.id)}`, {
+			const res = await correctionFetch(`/api/staff-access?id=${encodeURIComponent(acc.id)}`, {
 				method: "DELETE",
 			});
 			const data = await res.json();

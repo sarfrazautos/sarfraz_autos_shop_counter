@@ -1,3 +1,5 @@
+import { correctionFetch } from "@/lib/api/correction";
+
 export interface TradeSchemeItem {
   id: string;
   productId: string;
@@ -104,7 +106,7 @@ export async function updateTradeScheme(id: string, payload: any): Promise<{ suc
 }
 
 export async function deleteTradeScheme(id: string): Promise<{ success: boolean; message?: string }> {
-  const res = await fetch(`/api/trade-schemes/${encodeURIComponent(id)}`, {
+  const res = await correctionFetch(`/api/trade-schemes/${encodeURIComponent(id)}`, {
     method: 'DELETE',
     headers: { 'Content-Type': 'application/json' },
   });

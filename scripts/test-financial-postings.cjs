@@ -25,7 +25,7 @@ const get = async (sql) => (await pg.query(sql)).rows;
 // Minimal table fixtures derived from the application schema, with synthetic opening balances.
 async function setup() {
     const dialect = new PgDialect();
-    for (const name of ["staffAccounts", "teamMembers", "bankAccounts", "bankTransactions", "cashRegisterSessions", "cashRegisterEntries", "paymentClaims", "idempotencyKeys", "customerLedgerTransactions", "customers", "orders", "orderItems", "branches", "products", "notifications", "tradeSchemes", "saleReturns", "saleReturnItems", "financialAuditLogs", "vendors", "vendorLedgerTransactions"]) {
+    for (const name of ["closingHistory", "staffAccounts", "teamMembers", "bankAccounts", "bankTransactions", "cashRegisterSessions", "cashRegisterEntries", "paymentClaims", "idempotencyKeys", "customerLedgerTransactions", "customers", "orders", "orderItems", "branches", "products", "notifications", "tradeSchemes", "saleReturns", "saleReturnItems", "financialAuditLogs", "vendors", "vendorLedgerTransactions"]) {
         const t = getTableConfig(schema[name]);
         const cols = t.columns.map(c => {
             let d = c.default;
@@ -241,6 +241,54 @@ async function run() {
     check(+(await totals())[0].stock,beforeBonus-12-10-11);
     modules["@/lib/session"].requirePermission = session;
     await expectStatus(sale,bonusBill(),200);
+    const history = load("@/app/api/history/route");
+    const readHistory = async query => (await history.GET({nextUrl:new URL("http://isolated.test/?"+query)})).json();
+    modules["@/lib/session"].requireAdmin = async () => ({errorResponse:new Response(null,{status:403})});
+    check((await history.GET({})).status,403);
+    check((await history.POST({})).status,403);
+    modules["@/lib/session"].requireAdmin = session;
+    const baseline = await totals();
+    const log = (recordType, recordId, beforeData) => ({recordType,recordId,beforeData,actor:"admin",action:"Deleted"});
+    const [empty, owing, used, saleLog, part, supplier] = await db.insert(schema.financialAuditLogs).values([
+        log("Customer","archive-test",{id:"archive-test",name:"Test Archive",phone:"8800",current_balance:"0",opening_balance:"0"}),
+        log("Customer","owing",{id:"owing",name:"Owing",phone:"8801",current_balance:"10",opening_balance:"0"}),
+        log("Customer","used",{id:"used",name:"Duplicate",phone:"555",current_balance:"0",opening_balance:"0"}),
+        log("Sale","bill-test",{invoice_number:"ABC-456",total_amount:100}),
+        log("Product","new-part",{id:"new-part",sku:"new-part",name:"Demo part",total_stock:0}),
+        log("Supplier","new-vendor",{id:"new-vendor",name:"Demo supplier",phone:"8802",current_balance:0,opening_balance:0})
+    ]).returning();
+    await db.insert(schema.closingHistory).values({sessionId:"close",registerDate:"2025-03-01",event:"Closed",actor:"admin",snapshot:{}});
+    check((await readHistory("tab=activity&q=Daily%20closing")).rows.length,1);
+    check((await readHistory("tab=activity&q=staff")).rows.some(e=>JSON.stringify(e).includes("password_hash")),false);
+    check((await readHistory("tab=archive&q=Test%20Archive")).rows[0].canRestore,true);
+    check((await readHistory("tab=financial&q=abc-456")).rows[0].canRestore,false);
+    check((await readHistory("tab=archive&q=abc-456")).rows.length,0);
+    check((await readHistory("tab=financial&to=2000-01-01")).rows.length,0);
+    check((await history.GET({nextUrl:new URL("http://isolated.test/?page=-1")})).status,400);
+    const restore = (entry,status,reason="Test restoration") => expectStatus("history",{id:entry.id,reason},status);
+    await restore(empty,400," ");
+    for(const entry of [owing,used,saleLog]) await restore(entry,409);
+    for(const entry of [empty,part,supplier]) await restore(entry,200);
+    await restore(empty,409);
+    check((await readHistory("tab=archive&q=Test%20Archive")).rows.length,0);
+    check((await readHistory("tab=activity&q=Test%20Archive")).rows.length,2);
+    check(await get("select name from customers where id='archive-test'"),[{name:"Test Archive"}]);
+    check(await totals(),baseline);
+    const removePart = () => load("@/lib/financial-history").financialChange("Product","new-part","admin",
+        tx => tx.execute(require("drizzle-orm").sql`delete from products where id='new-part'`));
+    await assert.rejects(removePart(), /requires a reason/);
+    check((await get("select id from products where id='new-part'")).length,1);
+    modules["next/headers"].headers = async () => new Headers({"x-correction-reason":"Duplicate%20item"});
+    await removePart();
+    check((await readHistory("tab=archive&q=new-part")).rows[0].reason,"Duplicate item");
+    check((await access.PATCH({json:async()=>({id:staff.id,isActive:false})})).status,200);
+    const archivedStaff = (await readHistory("tab=archive&q=staff@example.invalid")).rows[0];
+    check([archivedStaff.action,archivedStaff.canRestore,JSON.stringify(archivedStaff).includes("password_hash")],["Deactivated",false,false]);
+    await db.insert(schema.financialAuditLogs).values(Array.from({length:21},(_,i)=>log("Sale","sample-page-"+i,{})));
+    const firstPage = await readHistory("tab=financial&q=sample-page");
+    const secondPage = await readHistory("tab=financial&q=sample-page&page=2");
+    check([firstPage.more,firstPage.rows.length,secondPage.more,secondPage.rows.length],[true,20,false,1]);
+    check(await totals(),baseline);
     console.log(checks + " isolated checks passed");
 }
 run().catch(error => { console.error(error); process.exitCode = 1; }).finally(() => pg.close());
