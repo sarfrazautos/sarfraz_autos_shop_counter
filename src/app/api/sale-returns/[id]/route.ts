@@ -98,7 +98,7 @@ export async function PATCH(
 		const prevWasReplacement = isReplacementClaimRecord(existing.returnType, existing.refundMode, existing.reason);
 		const nextIsReplacement = nextRefundMode === 'Stock Replacement';
 		if (data.deductReplacementStock && !nextIsReplacement) throw new ReturnError('Choose a replacement or a refund.');
-		const nextBankAccountId = nextRefundMode === 'Bank Refund' ? data.bankAccountId ?? existing.bankAccountId : null;
+		const nextBankAccountId = nextRefundMode === 'Bank Refund' ? data.bankAccountId : null;
 		if (nextRefundMode === 'Bank Refund' && !nextBankAccountId) throw new ReturnError('Select a bank for this refund.');
 		if (!existing.orderId && existing.invoiceNumber) throw new ReturnError('Check the missing original invoice before editing.');
 		const effectiveReturnDate = data.returnDate ? parseBackDateInput(data.returnDate) : existing.returnDate;
@@ -155,6 +155,9 @@ export async function PATCH(
 				id: `SRI-${existing.id}-${crypto.randomUUID().slice(0, 6)}-${idx + 1}`,
 				returnId: existing.id,
 				productId: prod.id,
+				replacementUnitCost: nextIsReplacement
+					? (prevWasReplacement ? existing.items.find(i => i.productId === prod.id)?.replacementUnitCost : prod.costPrice)
+					: null,
 				productName: prod.name,
 				sku: prod.sku,
 				bikeModel: prod.bikeModel,

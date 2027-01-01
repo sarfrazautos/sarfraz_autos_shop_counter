@@ -137,8 +137,9 @@ export function OrderView() {
 
 	// Mutations
 	const statusMutation = useMutation({
-		mutationFn: ({ id, status }: { id: string; status: OrderStatus }) =>
-			updateOrderStatus(id, status),
+		mutationFn: ({ id, status, version }: { id: string; status: OrderStatus; version?: string }) =>
+			updateOrderStatus(id, status, version),
+		onError: error => window.alert(error.message),
 		onSuccess: () => {
 			queryClient.invalidateQueries({ queryKey: queryKeys.orders.all });
 			queryClient.invalidateQueries({ queryKey: queryKeys.reports.all });
@@ -147,7 +148,8 @@ export function OrderView() {
 	});
 
 	const deleteMutation = useMutation({
-		mutationFn: (id: string) => cancelOrder(id),
+		mutationFn: (order: OrderRecord) => cancelOrder(order.id, order.editVersion),
+		onError: error => window.alert(error.message),
 		onSuccess: () => {
 			queryClient.invalidateQueries({ queryKey: queryKeys.orders.all });
 			queryClient.invalidateQueries({ queryKey: queryKeys.customers.all });
@@ -173,7 +175,7 @@ export function OrderView() {
 	};
 
 	const handleStatusChange = (orderId: string, newStatus: OrderStatus) => {
-		statusMutation.mutate({ id: orderId, status: newStatus });
+		statusMutation.mutate({ id: orderId, status: newStatus, version: ordersList.find(o => o.id === orderId)?.editVersion });
 	};
 
 	const handleDeleteOrder = (order: OrderRecord) => {
@@ -182,7 +184,7 @@ export function OrderView() {
 
 	const handleConfirmDelete = () => {
 		if (deleteTargetOrder) {
-			deleteMutation.mutate(deleteTargetOrder.id);
+			deleteMutation.mutate(deleteTargetOrder);
 			setDeleteTargetOrder(null);
 		}
 	};

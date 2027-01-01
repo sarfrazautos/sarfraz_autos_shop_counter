@@ -1,3 +1,4 @@
+import { amountIssue } from "@/lib/payment-checks";
 import { financialChange } from '@/lib/financial-history';
 import { checkOpenDays, ClosedDay } from '@/lib/security/idempotency';
 import { SHOP_LABEL } from '@/lib/branch-config';
@@ -373,6 +374,8 @@ export async function PATCH(
 		const computedDiscount = rawComputedDiscount;
 
 		const netTotal = Math.max(0, Number((subtotal - computedDiscount).toFixed(2)));
+		if (paidAmount && amountIssue(paidAmount))
+			return NextResponse.json({ success: false, error: amountIssue(paidAmount) }, { status: 400 });
 		const cleanPaid = Math.max(0, Number(paidAmount.toFixed(2)));
 		if (cleanPaid > netTotal) {
 			return NextResponse.json(

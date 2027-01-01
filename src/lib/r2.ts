@@ -1,4 +1,5 @@
-import { S3Client, PutObjectCommand, ListObjectsV2Command } from '@aws-sdk/client-s3';
+import { createHash } from "node:crypto";
+import { S3Client, GetObjectCommand, PutObjectCommand, ListObjectsV2Command } from '@aws-sdk/client-s3';
 
 export interface R2Config {
 	accountId: string;
@@ -43,6 +44,21 @@ export function getR2Client(config: R2Config): S3Client {
 		cachedKey = key;
 	}
 	return cachedClient;
+}
+
+export async function paymentSlipDigest(url?: string | null) {
+	const config = getR2Config();
+	if (!config || !url?.startsWith(config.publicUrl + '/')) return false;
+	const key = url.slice(config.publicUrl.length + 1);
+	if (!/^(?:payment-slips|slips)\/[a-f0-9-]{36}\.(?:jpg|png|webp|pdf)$/.test(key)) return false;
+	try {
+		const result = await getR2Client(config).send(new GetObjectCommand({ Bucket: config.bucketName, Key: key }));
+		if (!result.Body || !result.ContentLength || result.ContentLength > 20 * 1024 * 1024) return false;
+		const bytes = await result.Body.transformToByteArray();
+		return bytes.length === result.ContentLength && createHash("sha256").update(bytes).digest("hex");
+	} catch {
+		return false;
+	}
 }
 
 export function isPublicUploadFolder(folder: string) {

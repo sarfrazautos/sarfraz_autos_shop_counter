@@ -1,4 +1,5 @@
 "use client";
+import { purchasePaymentIssue } from "@/lib/payment-checks";
 import { submitOnce } from "@/lib/api/submit-once";
 
 import React, { useState, useEffect } from "react";
@@ -98,7 +99,6 @@ export function PurchaseEntryForm({ editPurchaseId }: PurchaseEntryFormProps = {
 					.then((bRes) => {
 						if (bRes.success && Array.isArray(bRes.data)) {
 							setBankAccounts(bRes.data);
-							if (bRes.data.length > 0) setBankAccountId(bRes.data[0].id);
 						}
 					})
 					.catch(() => {});
@@ -492,6 +492,11 @@ export function PurchaseEntryForm({ editPurchaseId }: PurchaseEntryFormProps = {
 	const totalBillPKR = Math.max(0, Number((grossSubtotal - discountValue).toFixed(2)));
 
 	// Submit Manual Purchase
+	const paymentIssue = purchasePaymentIssue(paidAmount, totalBillPKR,
+		!isEditMode && paidAmount > 0 ? paymentMode : "Cash",
+		!isEditMode && paidAmount > 0 && paymentMode === "Online / Bank"
+			? bankAccounts.find(b => b.id === bankAccountId && b.isActive)?.id : null);
+
 	const handleSubmitManualPurchase = async () => {
 		if (items.length === 0) {
 			const msg = "Please add at least one spare part.";
@@ -521,10 +526,10 @@ export function PurchaseEntryForm({ editPurchaseId }: PurchaseEntryFormProps = {
 			toast.error(msg);
 			return;
 		}
-		if (!isEditMode && paidAmount > 0 && paymentMode === "Online / Bank" && !bankAccountId) {
-			const msg = "Please select a bank account for Online / Bank payment.";
-			setError(msg);
-			toast.error(msg);
+		if (isSubmitting) return;
+		if (paymentIssue) {
+			setError(paymentIssue);
+			toast.error(paymentIssue);
 			return;
 		}
 
@@ -580,6 +585,8 @@ export function PurchaseEntryForm({ editPurchaseId }: PurchaseEntryFormProps = {
 				balanceDue: Number(data.purchase.balanceDue ?? Math.max(0, totalBillPKR - (paidAmount || 0))),
 				totalUnits: totalDelivered,
 			});
+			setBankAccountId("");
+			setPaidAmount(0);
 			setItems([]);
 		} catch (err: any) {
 			setError(err.message || "Failed to submit purchase");
@@ -1044,7 +1051,7 @@ export function PurchaseEntryForm({ editPurchaseId }: PurchaseEntryFormProps = {
 										<label className="text-[11px] font-semibold text-foreground">Supplier / Vendor *</label>
 										<select
 											value={selectedVendorId}
-											onChange={(e) => setSelectedVendorId(e.target.value)}
+											onChange={e => { setBankAccountId(""); setSelectedVendorId(e.target.value); }}
 											className="w-full h-9 px-2 rounded-lg border text-xs bg-background focus:outline-none focus:ring-1 focus:ring-primary"
 										>
 											{vendors.map((v) => (
@@ -1172,9 +1179,14 @@ export function PurchaseEntryForm({ editPurchaseId }: PurchaseEntryFormProps = {
 										</label>
 										<Input
 											type="number"
+											min="0" step="0.01"
 											placeholder="0 (Unpaid on Credit)"
 											value={paidAmount || ""}
-											onChange={(e) => setPaidAmount(parseFloat(e.target.value) || 0)}
+											onChange={e => {
+												const paid = Number(e.target.value);
+												if (!paid) setBankAccountId("");
+												setPaidAmount(paid);
+											}}
 											className="h-9 text-xs font-mono font-bold"
 										/>
 									</div>
@@ -1187,7 +1199,10 @@ export function PurchaseEntryForm({ editPurchaseId }: PurchaseEntryFormProps = {
 												</label>
 												<select
 													value={paymentMode}
-													onChange={(e) => setPaymentMode(e.target.value as "Cash" | "Online / Bank")}
+													onChange={(e) => {
+														setBankAccountId("");
+														setPaymentMode(e.target.value as "Cash" | "Online / Bank");
+													}}
 													className="w-full h-9 px-2 rounded-lg border text-xs bg-background focus:outline-none"
 												>
 													<option value="Cash">Cash</option>
@@ -1218,10 +1233,11 @@ export function PurchaseEntryForm({ editPurchaseId }: PurchaseEntryFormProps = {
 								</div>
 
 								<div className="flex flex-col gap-2 pt-2">
+									{paymentIssue && <p role="status" className="text-xs text-amber-700">{paymentIssue}</p>}
 									<Button
 										type="button"
 										size="sm"
-										disabled={isSubmitting || items.length === 0}
+										disabled={isSubmitting || !selectedVendorId || items.length === 0 || !!paymentIssue}
 										onClick={handleSubmitManualPurchase}
 										className="w-full text-xs font-bold gap-2 cursor-pointer bg-primary text-primary-foreground shadow-sm h-10"
 									>
@@ -1237,7 +1253,7 @@ export function PurchaseEntryForm({ editPurchaseId }: PurchaseEntryFormProps = {
 											type="button"
 											variant="ghost"
 											size="sm"
-											onClick={() => setItems([])}
+											onClick={() => { setItems([]); setBankAccountId(""); setPaidAmount(0); }}
 											className="w-full text-xs cursor-pointer text-muted-foreground hover:text-rose-600"
 										>
 											Clear Items

@@ -1,3 +1,4 @@
+import { BankUnavailable } from "@/lib/bank-ledger";
 import { createHash } from 'node:crypto';
 import { NextRequest, NextResponse } from 'next/server';
 import { and, eq, inArray, lt, sql } from 'drizzle-orm';
@@ -42,6 +43,12 @@ export async function previousSave(req: NextRequest, body: unknown, actor: strin
   return replay(db, digest([actor, req.nextUrl.pathname, token]), digest(body));
 }
 
+class RejectedSave extends Error {
+  constructor(readonly response: NextResponse) {
+    super("Save rejected");
+  }
+}
+
 export async function saveOnce(req: NextRequest, body: unknown, actor: string, dates: Date[],
   write: (tx: ShopTx) => Promise<NextResponse>, register = false) {
   const token = req.headers.get('idempotency-key')?.trim();
@@ -58,13 +65,15 @@ export async function saveOnce(req: NextRequest, body: unknown, actor: string, d
       if (register) await tx.execute(sql`select pg_advisory_xact_lock(914027)`);
       else if (dates.length) await checkOpenDays(tx, ...dates);
       const response = await write(tx);
-      if (!response.ok) return response;
+      if (!response.ok) throw new RejectedSave(response);
       const record = { key, scope, responseJson: await response.clone().json(), expiresAt: new Date(Date.now() + 86400000) };
       await tx.insert(idempotencyKeys).values(record).onConflictDoUpdate({ target: idempotencyKeys.key, set: record });
       if (key.startsWith('00')) await tx.delete(idempotencyKeys).where(lt(idempotencyKeys.expiresAt, new Date()));
       return response;
     });
   } catch (error) {
+    if (error instanceof BankUnavailable) return NextResponse.json({ success: false, error: error.message }, { status: 409 });
+    if (error instanceof RejectedSave) return error.response;
     if (error instanceof ClosedDay) return error.response();
     throw error;
   }

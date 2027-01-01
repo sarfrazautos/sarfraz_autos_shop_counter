@@ -1,4 +1,5 @@
 "use client";
+import { amountIssue, receiptIssue } from "@/lib/payment-checks";
 import { correctionFetch } from "@/lib/api/correction";
 
 import { useState, useMemo, useEffect, useRef } from "react";
@@ -329,6 +330,7 @@ export function LedgerView() {
 			notes?: string;
 			collector?: string;
 			bankAccountId?: string;
+			proofUrl?: string;
 			transactionDate?: string;
 		}) =>
 			addLedgerTransaction(payload.customerId, {
@@ -338,6 +340,7 @@ export function LedgerView() {
 				collectorName: payload.collector,
 				paymentMethod: payload.type,
 				bankAccountId: payload.bankAccountId,
+				proofUrl: payload.proofUrl,
 				transactionDate: payload.transactionDate,
 			}),
 		onSuccess: () => {
@@ -366,7 +369,7 @@ export function LedgerView() {
 	// Recovery payment modal state
 	const { data: session } = useSession();
 	const [isRecoveryOpen, setIsRecoveryOpen] = useState(false);
-	const [recoveryAmount, setRecoveryAmount] = useState<number>(10000);
+	const [recoveryAmount, setRecoveryAmount] = useState(0);
 	const [recoveryDate, setRecoveryDate] = useState<string>("");
 	const [teamStaff, setTeamStaff] = useState<{ id: string; name: string; role: string }[]>([]);
 	const [recoveryCollector, setRecoveryCollector] = useState("");
@@ -383,9 +386,6 @@ export function LedgerView() {
 			.then((res) => {
 				if (res.success && Array.isArray(res.data)) {
 					setBankAccounts(res.data);
-					if (res.data.length > 0) {
-						setSelectedBankId(res.data[0].id);
-					}
 				}
 			})
 			.catch(console.error);
@@ -474,16 +474,41 @@ export function LedgerView() {
 		return Math.max(0, Math.min(100, Math.round((currentAccount.currentBalance / currentAccount.creditLimit) * 100)));
 	}, [currentAccount]);
 
-	// Record Recovery Handler
+	const [proof, setProof] = useState("");
+	const [uploading, setUploading] = useState(false);
+	const proofVersion = useRef(0);
+	useEffect(() => {
+		proofVersion.current++;
+		setProof("");
+		setUploading(false);
+		setSelectedBankId("");
+	}, [isRecoveryOpen, recoveryMode, currentAccount.id]);
+
+	const uploadProof = async (file: File) => {
+		const version = ++proofVersion.current;
+		setProof("");
+		setUploading(true);
+		try {
+			const data = new FormData();
+			data.append("file", file);
+			data.append("folder", "payment-slips");
+			const response = await fetch("/api/upload", { method: "POST", body: data });
+			const result = await response.json();
+			if (!response.ok || !result.url) throw new Error(result.error || "Upload failed.");
+			if (version === proofVersion.current) setProof(result.url);
+		} catch (error) {
+			if (version === proofVersion.current) alert(error instanceof Error ? error.message : "Upload failed.");
+		} finally {
+			if (version === proofVersion.current) setUploading(false);
+		}
+	};
+	const recoveryIssue = !hasSelectedAccount ? "Choose a customer." : uploading ? "Uploading slip…"
+		: !recoveryDate ? "Choose a payment date."
+		: recoveryMode === "Bank Transfer" ? receiptIssue(recoveryAmount, bankAccounts.find(b => b.id === selectedBankId)?.id, true, proof)
+		: amountIssue(recoveryAmount);
+
 	const handleSaveRecovery = async () => {
-		if (recoveryAmount <= 0) {
-			alert("Please enter a valid recovery amount.");
-			return;
-		}
-		if (recoveryMode === "Bank Transfer" && !selectedBankId) {
-			alert("Please select a bank account for this Bank Transfer.");
-			return;
-		}
+		if (recoveryIssue || recoveryMutation.isPending) return;
 
 		const selectedBank = bankAccounts.find((b) => b.id === selectedBankId);
 		const bankTag =
@@ -502,6 +527,7 @@ export function LedgerView() {
 				notes: `${baseNotes}${bankTag}`,
 				collector: recoveryCollector,
 				bankAccountId: recoveryMode === "Bank Transfer" ? selectedBankId || undefined : undefined,
+				proofUrl: recoveryMode === "Bank Transfer" ? proof : undefined,
 				transactionDate: recoveryDate || undefined,
 			});
 
@@ -519,6 +545,7 @@ export function LedgerView() {
 			});
 			setIsRecoveryOpen(false);
 			setRecoveryNotes("");
+			setRecoveryAmount(0);
 			showNotice(`Recorded Rs. ${recoveryAmount.toLocaleString()} payment from ${currentAccount.name}`);
 		} catch (err: any) {
 			alert(err?.message || "Failed to record payment. Please try again.");
@@ -1644,6 +1671,7 @@ export function LedgerView() {
 										onChange={(e) => setSelectedBankId(e.target.value)}
 										className="w-full h-9 px-2.5 text-xs font-semibold rounded-lg border border-sky-400/50 bg-background text-foreground focus:outline-none focus:ring-1 focus:ring-sky-500 cursor-pointer"
 									>
+										<option value="">Select receiving bank...</option>
 										{bankAccounts.map((b) => (
 											<option key={b.id} value={b.id}>
 												{b.bankName} — {b.accountNumber} ({b.accountTitle})
@@ -1651,6 +1679,16 @@ export function LedgerView() {
 										))}
 									</select>
 								)}
+								<label className="block text-xs">
+									Payment slip (public by link) {proof && "— uploaded"}
+									<input type="file" className="block w-full mt-1" accept="image/jpeg,image/png,image/webp,application/pdf"
+										disabled={uploading || recoveryMutation.isPending}
+										onChange={e => {
+											const file = e.target.files?.[0];
+											e.target.value = "";
+											if (file) void uploadProof(file);
+										}} />
+								</label>
 							</div>
 						)}
 
@@ -1702,9 +1740,9 @@ export function LedgerView() {
 								</label>
 								<Input
 									type="number"
-									min={1}
-									value={recoveryAmount}
-									onChange={(e) => setRecoveryAmount(Math.max(0, parseInt(e.target.value) || 0))}
+									min={0.01} step="0.01"
+									value={recoveryAmount || ""}
+									onChange={(e) => setRecoveryAmount(Number(e.target.value))}
 									className="font-mono font-bold text-sm h-9"
 								/>
 							</div>
@@ -1744,9 +1782,10 @@ export function LedgerView() {
 						>
 							Cancel
 						</Button>
+						{recoveryIssue && <p role="status" className="text-xs text-amber-700">{recoveryIssue}</p>}
 						<Button
 							size="sm"
-							disabled={recoveryMutation.isPending}
+							disabled={recoveryMutation.isPending || !!recoveryIssue}
 							onClick={handleSaveRecovery}
 							className="bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs cursor-pointer"
 						>

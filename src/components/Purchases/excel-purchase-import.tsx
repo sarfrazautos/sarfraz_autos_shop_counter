@@ -1,4 +1,5 @@
 "use client";
+import { purchasePaymentIssue } from "@/lib/payment-checks";
 import { submitOnce } from "@/lib/api/submit-once";
 
 import React, { useState, useRef, useEffect } from "react";
@@ -201,7 +202,6 @@ export function ExcelPurchaseImport({
 			.then((res) => {
 				if (res.success && Array.isArray(res.data)) {
 					setBankAccounts(res.data);
-					if (res.data.length > 0) setBankAccountId(res.data[0].id);
 				}
 			})
 			.catch(() => {});
@@ -315,6 +315,8 @@ export function ExcelPurchaseImport({
 			};
 		});
 
+		setBankAccountId("");
+		setPaidAmount(0);
 		setRows(mapped);
 		setDraftInputs({});
 		toast.success(`Parsed ${mapped.length} items from ${uploadedName}`);
@@ -697,6 +699,11 @@ export function ExcelPurchaseImport({
 		toast.success(`Bill discount set to Rs. ${flat.toLocaleString()} to match the file total.`);
 	};
 
+	const paymentIssue = purchasePaymentIssue(paidAmount, totalBillAmount,
+		paidAmount > 0 ? paymentMode : "Cash",
+		paidAmount > 0 && paymentMode === "Online / Bank"
+			? bankAccounts.find(b => b.id === bankAccountId && b.isActive)?.id : null);
+
 	const handleImportToDatabase = async () => {
 		if (rows.length === 0) {
 			const msg = "No items to import. Please upload a PDF or Excel file first.";
@@ -724,10 +731,10 @@ export function ExcelPurchaseImport({
 			toast.error(msg);
 			return;
 		}
-		if (paidAmount > 0 && paymentMode === "Online / Bank" && !bankAccountId) {
-			const msg = "Please select a bank account for Online / Bank payment.";
-			setErrorMessage(msg);
-			toast.error(msg);
+		if (isSubmitting || isParsing) return;
+		if (paymentIssue) {
+			setErrorMessage(paymentIssue);
+			toast.error(paymentIssue);
 			return;
 		}
 
@@ -791,6 +798,8 @@ export function ExcelPurchaseImport({
 				balanceDue: serverDue,
 				totalUnits: totalDeliveredQty,
 			});
+			setBankAccountId("");
+			setPaidAmount(0);
 			setRows([]);
 			setFileName(null);
 		} catch (err: any) {
@@ -923,7 +932,7 @@ export function ExcelPurchaseImport({
 							</label>
 							<select
 								value={selectedVendorId}
-								onChange={(e) => setSelectedVendorId(e.target.value)}
+								onChange={e => { setBankAccountId(""); setSelectedVendorId(e.target.value); }}
 								className="w-full h-9 px-2 rounded-lg border text-xs bg-background focus:outline-none focus:ring-1 focus:ring-primary"
 							>
 								{vendors.map((v) => (
@@ -983,13 +992,15 @@ export function ExcelPurchaseImport({
 								Amount Paid to Vendor (PKR)
 							</label>
 							<Input
-								type="text"
+								type="number"
+								min="0" step="0.01"
 								inputMode="decimal"
 								placeholder="0 (Unpaid on Credit)"
-								value={paidAmount > 0 ? String(paidAmount) : ""}
-								onChange={(e) => {
-									const cleaned = e.target.value.replace(/[^0-9.]/g, "");
-									setPaidAmount(cleaned === "" ? 0 : parseFloat(cleaned) || 0);
+								value={paidAmount || ""}
+								onChange={e => {
+									const paid = Number(e.target.value);
+									if (!paid) setBankAccountId("");
+									setPaidAmount(paid);
 								}}
 								className="h-9 text-xs font-mono font-bold"
 							/>
@@ -1002,7 +1013,10 @@ export function ExcelPurchaseImport({
 									</label>
 									<select
 										value={paymentMode}
-										onChange={(e) => setPaymentMode(e.target.value as "Cash" | "Online / Bank")}
+										onChange={(e) => {
+											setBankAccountId("");
+											setPaymentMode(e.target.value as "Cash" | "Online / Bank");
+										}}
 										className="w-full h-9 px-2 rounded-lg border text-xs bg-background focus:outline-none focus:ring-1 focus:ring-primary"
 									>
 										<option value="Cash">Cash</option>
@@ -1507,6 +1521,8 @@ export function ExcelPurchaseImport({
 								variant="ghost"
 								size="sm"
 								onClick={() => {
+									setBankAccountId("");
+									setPaidAmount(0);
 									setRows([]);
 									setFileName(null);
 									setBillTotals({});
@@ -1515,10 +1531,11 @@ export function ExcelPurchaseImport({
 							>
 								Clear Table
 							</Button>
+							{paymentIssue && <p role="status" className="text-xs text-amber-700">{paymentIssue}</p>}
 							<Button
 								type="button"
 								size="sm"
-								disabled={isSubmitting || rows.length === 0}
+								disabled={isSubmitting || isParsing || !selectedVendorId || rows.length === 0 || !!paymentIssue}
 								onClick={handleImportToDatabase}
 								className="text-xs font-bold gap-2 cursor-pointer bg-primary text-primary-foreground shadow-sm h-9 px-4"
 							>

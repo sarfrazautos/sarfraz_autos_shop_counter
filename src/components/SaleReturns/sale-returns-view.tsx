@@ -251,6 +251,7 @@ export function SaleReturnsView() {
 			setDeductReplacementStock(false);
 			setInvoiceLookup(ord.invoiceNumber || key);
 			setIsCod(ord.paymentMethod === "COD / Courier");
+			setSelectedBankId("");
 			setCourierAction("");
 			setLinkedOrderId(ord.id);
 			setLinkedInvoiceNo(ord.invoiceNumber);
@@ -384,7 +385,6 @@ export function SaleReturnsView() {
 			.then((bRes) => {
 				if (!cancelled && bRes.success && Array.isArray(bRes.data)) {
 					setBankAccounts(bRes.data);
-					if (bRes.data.length > 0) setSelectedBankId(bRes.data[0].id);
 				}
 			})
 			.catch(() => {});
@@ -567,8 +567,10 @@ export function SaleReturnsView() {
 			.slice(0, 8);
 	}, [products, editProductSearch]);
 
+	const missingEditBank = editRefundMode === "Bank Refund" && !bankAccounts.some(b => b.isActive && b.id === editBankAccountId);
 	const handleSaveEditReturn = async (e: React.FormEvent) => {
 		e.preventDefault();
+		if (missingEditBank) return toast.error("Choose an active refund bank.");
 		if (!editingReturn) return;
 		if (editItems.length === 0) {
 			toast.error("Sale return must have at least one item.");
@@ -659,8 +661,15 @@ export function SaleReturnsView() {
 		}
 	};
 
+	useEffect(() => {
+		setSelectedBankId("");
+	}, [linkedOrderId, customerId, refundMode, courierAction]);
+
+	const missingBank = refundMode === "Bank Refund" && (!isCod || courierAction === "Shop refund")
+		&& !bankAccounts.some(b => b.isActive && b.id === selectedBankId);
 	const handleSubmitReturn = async (e: React.FormEvent) => {
 		e.preventDefault();
+		if (missingBank) return toast.error("Choose an active refund bank.");
 		if (cart.length === 0) {
 			toast.error("Please add at least one returned item.");
 			return;
@@ -725,6 +734,7 @@ export function SaleReturnsView() {
 			setReason("");
 			setDiscountInput("");
 			setIsCod(false);
+			setSelectedBankId("");
 			setCourierAction("");
 			setLinkedOrderId(null);
 			setLinkedInvoiceNo(null);
@@ -1400,9 +1410,8 @@ export function SaleReturnsView() {
 								</strong>
 							</div>
 						</div>
-						<Button
-							type="submit"
-							disabled={isSubmitting || cart.length === 0}
+						{missingBank && <p role="status" className="text-xs text-amber-700">Choose an active refund bank.</p>}
+						<Button type="submit" disabled={isSubmitting || cart.length === 0 || missingBank || (isCod && refundMode !== "Stock Replacement" && !courierAction)}
 							className="w-full h-10 text-xs font-bold gap-2 cursor-pointer"
 						>
 							{isSubmitting ? <Loader2 className="size-3.5 animate-spin" /> : <RotateCcw className="size-3.5" />}
@@ -1753,6 +1762,7 @@ export function SaleReturnsView() {
 											| "Cash Refund"
 											| "Bank Refund"
 											| "Stock Replacement";
+										setEditBankAccountId("");
 										setEditRefundMode(nextMode);
 										setEditDeductReplacementStock(nextMode === "Stock Replacement");
 									}}
@@ -1971,7 +1981,8 @@ export function SaleReturnsView() {
 							<Button type="button" variant="outline" size="sm" onClick={() => setEditingReturn(null)}>
 								Cancel
 							</Button>
-							<Button type="submit" size="sm" disabled={isSavingEdit} className="gap-1.5 cursor-pointer">
+							{missingEditBank && <p role="status" className="text-xs text-amber-700">Choose an active refund bank.</p>}
+							<Button type="submit" size="sm" disabled={isSavingEdit || missingEditBank} className="gap-1.5 cursor-pointer">
 								{isSavingEdit && <Loader2 className="size-3.5 animate-spin" />}
 								Save Changes
 							</Button>

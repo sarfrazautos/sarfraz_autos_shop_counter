@@ -4,6 +4,23 @@ import type { getTxDb } from '@/db';
 
 type TxClient = Parameters<Parameters<ReturnType<typeof getTxDb>['transaction']>[0]>[0];
 
+// The caller holds the customer lock and has applied this entry's delta to the account.
+export async function positionNewEntry(tx: TxClient, id: string) {
+	await tx.execute(sql`
+		with later as (
+			select b.id, b.debit_amount - b.credit_amount movement, n.debit_amount - n.credit_amount delta
+			from customer_ledger_transactions b join customer_ledger_transactions n on b.customer_id = n.customer_id
+			where n.id = ${id} and b.transaction_type <> 'Opening Balance'
+			  and (b.transaction_date,b.id) > (n.transaction_date,n.id)
+		), deltas as (
+			select id, delta from later where delta <> 0
+			union all select ${id}::varchar, -sum(movement) from later having sum(movement) <> 0
+		)
+		update customer_ledger_transactions b set running_balance = b.running_balance + d.delta
+		from deltas d where b.id = d.id
+	`);
+}
+
 function roundMoney(val: number): number {
 	return Math.round((val + Number.EPSILON) * 100) / 100;
 }

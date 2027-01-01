@@ -17,6 +17,7 @@ export interface OrderItem {
 }
 
 export interface OrderRecord {
+	editVersion?: string;
 	id: string; // e.g. "#SA-56143"
 	invoiceNumber: string; // e.g. "SA-64276"
 	customerId?: string | null;

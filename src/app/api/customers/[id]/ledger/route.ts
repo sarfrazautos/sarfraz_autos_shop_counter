@@ -1,3 +1,5 @@
+import { claimPayment, paymentKeys, PaymentConflict } from '@/lib/payment-claims';
+import { amountIssue, receiptIssue } from "@/lib/payment-checks";
 import { financialChange } from '@/lib/financial-history';
 import { checkOpenDays, ClosedDay } from '@/lib/security/idempotency';
 import { previousSave, saveOnce } from '@/lib/security/idempotency';
@@ -11,7 +13,7 @@ import { sql, and, asc, eq, desc } from 'drizzle-orm';
 import { parseBackDateInput } from '@/lib/date-utils';
 import { isAllowedBlobUrl } from '@/lib/purchases/purchase-validation';
 import { recordBankTransaction, reverseBankTransactionsByReference } from '@/lib/bank-ledger';
-import { rebuildCustomerLedgerBalances } from '@/lib/customers/recalculate-customer-ledger';
+import { positionNewEntry, rebuildCustomerLedgerBalances } from '@/lib/customers/recalculate-customer-ledger';
 
 const customerLedgerPostSchema = z.object({
   transactionType: z
@@ -29,7 +31,7 @@ const customerLedgerPostSchema = z.object({
   amount: z.coerce.number().finite().positive('A valid transaction amount greater than zero is required').max(100_000_000),
   description: z.string().trim().max(500).optional(),
   collectorName: z.string().trim().max(100).default('Counter Cashier'),
-  paymentMethod: z.string().trim().max(50).default('Cash'),
+  paymentMethod: z.string().trim().max(50).optional(),
   bankAccountId: z.string().trim().max(50).nullable().optional(),
   chequeNumber: z.string().trim().max(80).nullable().optional(),
   chequeBank: z.string().trim().max(120).nullable().optional(),
@@ -189,8 +191,19 @@ export async function POST(
       transactionDate,
     } = parsed.data;
 
-    if (['Bank Transfer', 'Cheque Receipt', 'Online Payout', 'Cheque Payout'].includes(transactionType) && !bankAccountId)
-      return NextResponse.json({ success: false, error: 'Choose the bank account.' }, { status: 400 });
+    const bankMode = ['Bank Transfer', 'Online Payout'].includes(transactionType);
+    const cheque = transactionType.includes('Cheque');
+    const mode = bankMode ? 'Online / Bank' : cheque ? 'Cheque' : 'Cash';
+    if ((paymentMethod && paymentMethod !== mode && paymentMethod !== transactionType) ||
+        (bankAccountId && !bankMode && !cheque) || (chequeNumber && !cheque))
+      return NextResponse.json({ success: false, error: 'Payment method and bank details do not match.' }, { status: 400 });
+    if (amountIssue(amount)) return NextResponse.json({ success: false, error: amountIssue(amount) }, { status: 400 });
+    if (bankMode || cheque) {
+      const issue = receiptIssue(amount, bankAccountId, transactionType === 'Bank Transfer', proofUrl,
+        transactionType.includes('Cheque') ? chequeNumber || '' : undefined);
+      if (issue) return NextResponse.json({ success: false, error: issue }, { status: 400 });
+    }
+    const keys = await paymentKeys(proofUrl, bankAccountId, transactionType.includes('Cheque') ? chequeNumber : null);
     const parsedAmount = Number(amount.toFixed(2));
 
     if (customerId === 'walkin') {
@@ -240,6 +253,7 @@ export async function POST(
     const delta = isCredit ? -parsedAmount : parsedAmount;
 
     return await saveOnce(req, body, authCheck.user.email, [effectiveTxDate], async (tx) => {
+      await claimPayment(tx, txId, keys);
       await tx.execute(sql`SELECT id FROM customers WHERE id = ${customerId} FOR UPDATE`);
 
       const updatedCust = await tx
@@ -247,10 +261,8 @@ export async function POST(
         .set({
           currentBalance: sql`${customers.currentBalance} + ${delta.toFixed(2)}::numeric`,
           lastPaymentDate: isCredit
-            ? !customer.lastPaymentDate || effectiveTxDate > customer.lastPaymentDate
-              ? effectiveTxDate
-              : customer.lastPaymentDate
-            : customer.lastPaymentDate,
+            ? sql`greatest(${customers.lastPaymentDate}, ${effectiveTxDate.toISOString()}::timestamp)`
+            : undefined,
         })
         .where(eq(customers.id, customerId))
         .returning({ currentBalance: customers.currentBalance });
@@ -269,7 +281,7 @@ export async function POST(
         customerId,
         voucherNumber,
         transactionType,
-        description: `${description || `${transactionType} via ${paymentMethod}`}${chequeTag} [by ${authCheck.user.email}]`,
+        description: `${description || `${transactionType} via ${mode}`}${chequeTag} [by ${authCheck.user.email}]`,
         debitAmount: debitAmount.toFixed(2),
         creditAmount: creditAmount.toFixed(2),
         runningBalance: newBalance.toFixed(2),
@@ -322,9 +334,7 @@ export async function POST(
         });
       }
 
-      if (transactionDate) {
-        newBalance = await rebuildCustomerLedgerBalances(tx, customerId);
-      }
+      await positionNewEntry(tx, txId);
 
       return NextResponse.json({
         success: true,
@@ -337,6 +347,7 @@ export async function POST(
       });
     });
   } catch (error) {
+    if (error instanceof PaymentConflict) return NextResponse.json({ success: false, error: error.message }, { status: 409 });
     console.error('POST /api/customers/[id]/ledger error:', error);
     return NextResponse.json(
       { success: false, error: 'Failed to record ledger transaction' },

@@ -1,4 +1,5 @@
 "use client";
+import { amountIssue, receiptIssue } from "@/lib/payment-checks";
 import { correctionFetch } from "@/lib/api/correction";
 import { submitOnce } from "@/lib/api/submit-once";
 
@@ -109,7 +110,8 @@ export function CashReceivingView() {
 		uploadVersion.current++;
 		setIsUploadingSlip(false);
 		setSlipUrl("");
-	}, [direction, payoutPartyType, selectedVendorId, selectedCustomer?.id]);
+		setSelectedBankId("");
+	}, [direction, payoutPartyType, selectedVendorId, selectedCustomer?.id, paymentMode]);
 
 	const [receipts, setReceipts] = useState<ReceiptRow[]>([]);
 	const [editingReceipt, setEditingReceipt] = useState<ReceiptRow | null>(null);
@@ -203,7 +205,6 @@ export function CashReceivingView() {
 			.then((res) => {
 				if (res.success && Array.isArray(res.data)) {
 					setBankAccounts(res.data);
-					if (res.data.length > 0) setSelectedBankId(res.data[0].id);
 				}
 			})
 			.catch(console.error);
@@ -267,6 +268,7 @@ const COLLECTOR_STORAGE_KEY = "sarfraz_cash_collected_by";
 
 	const handleUploadSlip = async (file: File) => {
 		const version = ++uploadVersion.current;
+		setSlipUrl("");
 		setIsUploadingSlip(true);
 		try {
 			const fd = new FormData();
@@ -344,29 +346,20 @@ const COLLECTOR_STORAGE_KEY = "sarfraz_cash_collected_by";
 		win.document.close();
 	};
 
+	const partyReady = direction === "OUT" && payoutPartyType === "Vendor"
+		? vendorsList.some(v => v.id === selectedVendorId) : selectedCustomer?.id && selectedCustomer.id !== "walkin";
+	const paymentIssue = isUploadingSlip ? "Wait for the slip to finish uploading." : !partyReady ? "Choose a customer or vendor."
+		: paymentMode === "Cash" ? amountIssue(Number(amount))
+		: receiptIssue(Number(amount), bankAccounts.find(b => b.id === selectedBankId)?.id,
+			direction === "IN" && paymentMode === "Online / Bank", slipUrl, paymentMode === "Cheque" ? chequeNumber : undefined);
+
 	const handleSubmit = async (e: React.FormEvent) => {
 		e.preventDefault();
-		if (isUploadingSlip || isSubmitting) return;
+		if (isSubmitting) return;
+		if (paymentIssue) return setNotice({ type: "error", text: paymentIssue });
 		setNotice(null);
-
-		const amtNum = parseFloat(amount) || 0;
-		if (amtNum <= 0) {
-			setNotice({ type: "error", text: "Please enter a valid amount greater than 0." });
-			return;
-		}
-		if (paymentMode === "Cheque" && !chequeNumber.trim()) {
-			setNotice({ type: "error", text: "Please enter a Cheque Number." });
-			return;
-		}
-
-		const usesBank = paymentMode === "Online / Bank" || paymentMode === "Cheque";
-		if (usesBank && bankAccounts.length > 0 && !selectedBankId) {
-			setNotice({
-				type: "error",
-				text: `Please select a bank account for ${paymentMode === "Cheque" ? "cheque" : "online / bank"} transactions.`,
-			});
-			return;
-		}
+		const amtNum = Number(amount);
+		const usesBank = paymentMode !== "Cash";
 
 		const selectedBank = bankAccounts.find((b) => b.id === selectedBankId);
 		const bankTag =
@@ -409,6 +402,7 @@ const COLLECTOR_STORAGE_KEY = "sarfraz_cash_collected_by";
 				);
 				setAmount("");
 				setNotes("");
+				setSelectedBankId("");
 				setSlipUrl("");
 				setChequeNumber("");
 				setChequeBank("");
@@ -483,6 +477,7 @@ const COLLECTOR_STORAGE_KEY = "sarfraz_cash_collected_by";
 			setSelectedCustomer((prev) => (prev ? { ...prev, currentBalance: newBal } : null));
 			setAmount("");
 			setNotes("");
+			setSelectedBankId("");
 			setSlipUrl("");
 			setChequeNumber("");
 			setChequeBank("");
@@ -906,10 +901,10 @@ const COLLECTOR_STORAGE_KEY = "sarfraz_cash_collected_by";
 							</a>
 						)}
 					</div>
-
+					{paymentIssue && <p role="status" className="text-xs text-amber-700">{paymentIssue}</p>}
 					<Button
 						type="submit"
-						disabled={isSubmitting || isUploadingSlip}
+						disabled={isSubmitting || !!paymentIssue}
 						className="w-full h-9 text-xs font-semibold gap-2 cursor-pointer"
 					>
 						{isSubmitting ? (

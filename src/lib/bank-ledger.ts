@@ -1,9 +1,11 @@
 import crypto from 'node:crypto';
-import { asc, eq, sql } from 'drizzle-orm';
+import { and, asc, eq, sql } from 'drizzle-orm';
 import { bankAccounts, bankTransactions } from '@/schema';
 import type { getTxDb } from '@/db';
 
 type TxClient = Parameters<Parameters<ReturnType<typeof getTxDb>['transaction']>[0]>[0];
+
+export class BankUnavailable extends Error {}
 
 export interface RecordBankTxParams {
 	bankAccountId: string;
@@ -25,7 +27,9 @@ export interface RecordBankTxParams {
 export async function recordBankTransaction(tx: TxClient, params: RecordBankTxParams) {
 	const inflow = Number((params.inflowAmount || 0).toFixed(2));
 	const outflow = Number((params.outflowAmount || 0).toFixed(2));
-	if (inflow <= 0 && outflow <= 0) return null;
+	if (!Number.isFinite(inflow) || !Number.isFinite(outflow) || inflow < 0 || outflow < 0 || (inflow > 0) === (outflow > 0)) {
+		throw new Error("A bank entry must have exactly one positive amount.");
+	}
 
 	const netDelta = Number((inflow - outflow).toFixed(2));
 
@@ -37,11 +41,11 @@ export async function recordBankTransaction(tx: TxClient, params: RecordBankTxPa
 			currentBalance: sql`${bankAccounts.currentBalance} + ${netDelta.toFixed(2)}::numeric`,
 			updatedAt: new Date(),
 		})
-		.where(eq(bankAccounts.id, params.bankAccountId))
+		.where(and(eq(bankAccounts.id, params.bankAccountId), eq(bankAccounts.isActive, true)))
 		.returning({ currentBalance: bankAccounts.currentBalance });
 
 	if (updated.length === 0) {
-		throw new Error(`Bank account not found: ${params.bankAccountId}`);
+		throw new BankUnavailable("The selected bank is unavailable. Refresh and choose an active account.");
 	}
 
 	const postBalance = Number(updated[0].currentBalance ?? 0);
@@ -63,10 +67,18 @@ export async function recordBankTransaction(tx: TxClient, params: RecordBankTxPa
 		createdAt: new Date(),
 	});
 
-	if (params.transactionDate) {
-		const finalBal = await rebuildBankAccountBalance(tx, params.bankAccountId);
-		return { id: txId, runningBalance: finalBal };
-	}
+	// Only a backdated posting changes later running totals. Preserve the account's starting balance.
+	await tx.execute(sql`
+		with later as (
+			update bank_transactions b set running_balance = b.running_balance + ${netDelta.toFixed(2)}::numeric
+			from bank_transactions n
+			where n.id = ${txId} and b.bank_account_id = n.bank_account_id
+			  and (b.transaction_date,b.created_at,b.id) > (n.transaction_date,n.created_at,n.id)
+			returning b.inflow_amount - b.outflow_amount as movement
+		)
+		update bank_transactions set running_balance = running_balance - (select sum(movement) from later)
+		where id = ${txId} and exists (select 1 from later)
+	`);
 
 	return { id: txId, runningBalance: postBalance };
 }

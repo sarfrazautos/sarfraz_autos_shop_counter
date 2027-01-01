@@ -1,3 +1,5 @@
+import { claimPayment, paymentKeys, PaymentConflict } from "@/lib/payment-claims";
+import { amountIssue, bankReferenceIssue, reasonIssue } from "@/lib/payment-checks";
 import { closingHistory, financialAuditLogs } from '@/schema';
 import { previousSave, saveOnce, type ShopTx } from '@/lib/security/idempotency';
 import { SHOP_LABEL } from '@/lib/branch-config';
@@ -480,16 +482,15 @@ export async function POST(req: NextRequest) {
         if (session?.status === 'Closed') return NextResponse.json({ success: false, error: 'Reopen this register before adding an entry.' }, { status: 409 });
         if (!session && (!/^\d+(?:\.\d{1,2})?$/.test(String(body.openingCash)) && paymentSource !== 'Online / Bank'))
           return NextResponse.json({ success: false, error: 'Confirm the opening cash before recording the first entry.' }, { status: 400 });
-        const amt = Math.max(0, parseFloat(String(amount)) || 0);
-        if (amt <= 0 || !description.trim()) {
-          return NextResponse.json(
-            { success: false, error: 'Amount (> 0) and description are required' },
-            { status: 400 }
-          );
-        }
+        if (!['EXPENSE', 'CASH_IN', 'CASH_OUT'].includes(entryType) || !['Cash', 'Online / Bank'].includes(paymentSource)
+            || (paymentSource === 'Cash' && bankAccountId) || typeof description !== 'string')
+          return NextResponse.json({ success: false, error: 'Check entry type, payment method and bank.' }, { status: 400 });
+        const amt = Number(amount);
+        const issue = amountIssue(amt) || reasonIssue(description);
+        if (issue) return NextResponse.json({ success: false, error: issue }, { status: 400 });
 
         if (paymentSource === 'Online / Bank') {
-          if (!bankAccountId) {
+          if (typeof bankAccountId !== "string" || !bankAccountId.trim()) {
             return NextResponse.json(
               { success: false, error: 'Please select a bank account for online / bank expense.' },
               { status: 400 }
@@ -497,15 +498,19 @@ export async function POST(req: NextRequest) {
           }
           const effectiveDate = parseBackDateInput(registerDate);
           const isInflow = entryType === 'CASH_IN';
-          const refId = `BEXP-${crypto.randomUUID().slice(0, 10).toUpperCase()}`;
+          const issue = bankReferenceIssue(body.referenceNumber);
+          if (issue) return NextResponse.json({ success: false, error: issue }, { status: 400 });
+          const refId = `BEXP-${crypto.randomUUID()}`;
+          const keys = await paymentKeys(null, bankAccountId.trim(), body.referenceNumber);
+          await claimPayment(db, refId, keys);
 
           await recordBankTransaction(db, {
-            bankAccountId: String(bankAccountId),
+            bankAccountId: bankAccountId.trim(),
             sourceType: 'Manual Adjustment',
             referenceId: refId,
             voucherNumber: refId,
-            partyName: isInflow ? 'Bank Deposit' : 'Shop Expense (Bank)',
-            description: `${isInflow ? 'Deposit' : 'Expense'}: ${description.trim()} [${branchId}]`,
+            partyName: isInflow ? 'Bank Deposit' : entryType === 'CASH_OUT' ? 'Bank Withdrawal' : 'Shop Expense (Bank)',
+            description: `${isInflow ? 'Deposit' : entryType === 'CASH_OUT' ? 'Withdrawal' : 'Expense'}: ${description.trim()} [Ref ${body.referenceNumber.trim()}] [${branchId}]`,
             inflowAmount: isInflow ? amt : 0,
             outflowAmount: isInflow ? 0 : amt,
             createdByUserId: authCheck.user.email || userName,
@@ -514,7 +519,7 @@ export async function POST(req: NextRequest) {
 
           return NextResponse.json({
             success: true,
-            message: `Bank ${isInflow ? 'deposit' : 'expense'} of Rs. ${amt.toLocaleString()} recorded in bank ledger (cash drawer unchanged).`,
+            message: `Bank ${isInflow ? 'deposit' : entryType === 'CASH_OUT' ? 'withdrawal' : 'expense'} of Rs. ${amt.toLocaleString()} recorded in bank ledger (cash drawer unchanged).`,
           });
         }
 
@@ -664,6 +669,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ success: false, error: 'Invalid action' }, { status: 400 });
     }, true);
   } catch (error: any) {
+    if (error instanceof PaymentConflict) return NextResponse.json({ success: false, error: error.message }, { status: 409 });
     console.error('POST /api/cash-register error:', error);
     return NextResponse.json(
       { success: false, error: 'Failed to update cash register' },

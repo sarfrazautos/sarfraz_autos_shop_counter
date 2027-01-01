@@ -1,3 +1,5 @@
+import { claimPayment, paymentKeys, PaymentConflict } from '@/lib/payment-claims';
+import { saleIssue, salePaymentMismatch } from "@/lib/payment-checks";
 import { financialChange } from '@/lib/financial-history';
 import { protectPayment } from '@/lib/courier-accounting';
 import { checkOpenDays, ClosedDay } from '@/lib/security/idempotency';
@@ -26,6 +28,7 @@ import { recordBankTransaction, reverseBankTransactionsByReference } from '@/lib
 import { rebuildCustomerLedgerBalances } from '@/lib/customers/recalculate-customer-ledger';
 
 const patchOrderSchema = z.object({
+  editVersion: z.string().min(1, "Reload the invoice before editing.").max(20),
   customerId: z.string().trim().max(50).optional(),
   orderType: z.enum(['Wholesale', 'Retail']).optional(),
   orderStatus: z.string().trim().max(40).optional(),
@@ -70,6 +73,7 @@ export async function GET(
     const cleanId = id.replace(/^#/, '');
 
     const order = await db.query.orders.findFirst({
+      extras: { editVersion: sql<string>`xmin::text`.as("edit_version") },
       where: (table, { or, eq }) => or(eq(table.id, cleanId), eq(table.invoiceNumber, cleanId)),
       with: {
         items: true,
@@ -178,6 +182,7 @@ export async function GET(
 
     const formatted: OrderRecord = {
       id: `#${o.invoiceNumber}`,
+      editVersion: o.editVersion,
       invoiceNumber: o.invoiceNumber,
       customerId: o.customerId || null,
       customerName: o.customerName,
@@ -263,16 +268,24 @@ export async function PATCH(
     const nextStatus = patch.orderStatus ?? patch.status ?? existing.orderStatus;
     const isNowCancelled = nextStatus === 'Cancelled';
     const nextPaymentMethod = patch.paymentMethod ?? existing.paymentMethod;
+    const mismatchIssue = salePaymentMismatch(nextPaymentMethod, patch.cashReceived, patch.onlineReceived, patch.bankAccountId);
+    if (!isNowCancelled && mismatchIssue)
+      return NextResponse.json({ success: false, error: mismatchIssue }, { status: 400 });
+    const keys = !isNowCancelled && ['Online Transfer', 'Split (Cash + Online)'].includes(nextPaymentMethod)
+      ? await paymentKeys(patch.paymentProofUrl === undefined ? existing.paymentProofUrl : patch.paymentProofUrl) : [];
     if (!isNowCancelled && nextPaymentMethod === 'COD / Courier' && !existing.courierId)
       return NextResponse.json({ success: false, error: 'A courier is required.' }, { status: 400 });
     const isCodCourier = nextPaymentMethod === 'COD / Courier' && Boolean(existing.courierId);
 
     await financialChange('Sale', existing.id, authCheck.user.email, async (tx) => {
       await checkOpenDays(tx, existing.createdAt);
-      const lockCheck = await tx.execute(sql`SELECT id FROM orders WHERE id = ${existing.id} FOR UPDATE`);
+      const lockCheck = await tx.execute(sql`SELECT id, xmin::text AS version FROM orders WHERE id = ${existing.id} FOR UPDATE`);
       if (!lockCheck.rows || lockCheck.rows.length === 0) {
         throw new Error('BAD_INPUT:Order was already deleted.');
       }
+      if ((lockCheck.rows[0] as { version: string }).version !== patch.editVersion)
+        throw new Error("CONFLICT:Another user changed this invoice. Reload and review it before saving.");
+      await claimPayment(tx, existing.id, keys);
       const latest = await tx.query.orders.findFirst({ where: eq(orders.id, existing.id), with: { items: true } });
       if (!latest || recordSnapshot(latest) !== recordSnapshot(existing))
         throw new Error('BAD_INPUT:Invoice changed. Refresh before trying again.');
@@ -372,6 +385,8 @@ export async function PATCH(
             id: `OI-${existing.id}-${crypto.randomUUID().slice(0, 6)}-${idx + 1}`,
             orderId: existing.id,
             productId: dbProd.id,
+            saleUnitCost: existing.items.find(line => line.productId === dbProd.id)?.saleUnitCost
+              ?? (existing.items.some(line => line.productId === dbProd.id) ? null : dbProd.costPrice),
             productName: dbProd.name,
             sku: dbProd.sku,
             bikeModel: dbProd.bikeModel,
@@ -440,7 +455,12 @@ export async function PATCH(
       const cleanCash = isCreditOrCod || isOnlineOnly ? 0 : rawCash;
       const cleanOnline = isCreditOrCod || isCashOnly ? 0 : rawOnline;
       const totalPaid = Number((cleanCash + cleanOnline).toFixed(2));
-      if (!isNowCancelled && cleanOnline > computedTotal) throw new Error('BAD_INPUT:Online payment exceeds the bill.');
+      if (!isNowCancelled) {
+        const issue = saleIssue(nextPaymentMethod, cleanCash, cleanOnline, computedTotal,
+          patch.bankAccountId === undefined ? existing.bankAccountId : patch.bankAccountId,
+          patch.paymentProofUrl === undefined ? existing.paymentProofUrl : patch.paymentProofUrl);
+        if (issue) throw new Error('BAD_INPUT:' + issue);
+      }
       if (!isNowCancelled && cleanOnline > 0 && !(patch.bankAccountId !== undefined ? patch.bankAccountId : existing.bankAccountId))
         throw new Error('BAD_INPUT:Choose the receiving bank.');
       const computedChange = totalPaid > computedTotal ? Number((totalPaid - computedTotal).toFixed(2)) : 0;
@@ -495,8 +515,8 @@ export async function PATCH(
           remarks: patch.remarks !== undefined ? patch.remarks : existing.remarks,
           paymentProofUrl:
             patch.paymentProofUrl !== undefined ? patch.paymentProofUrl : existing.paymentProofUrl,
-          bankAccountId: patch.bankAccountId !== undefined ? patch.bankAccountId : existing.bankAccountId,
-          bankAccountName: patch.bankAccountName !== undefined ? patch.bankAccountName : existing.bankAccountName,
+          bankAccountId: cleanOnline > 0 ? patch.bankAccountId ?? existing.bankAccountId : null,
+          bankAccountName: cleanOnline > 0 ? patch.bankAccountName ?? existing.bankAccountName : null,
         })
         .where(eq(orders.id, existing.id));
 
@@ -655,6 +675,7 @@ export async function PATCH(
       message: `Order #${existing.invoiceNumber} successfully updated`,
     });
   } catch (error) {
+    if (error instanceof PaymentConflict) return NextResponse.json({ success: false, error: error.message }, { status: 409 });
     if (error instanceof ClosedDay) return error.response();
     if (error instanceof Error && error.message.startsWith('BAD_INPUT:')) {
       return NextResponse.json({ success: false, error: error.message.replace('BAD_INPUT:', '') }, { status: 400 });
@@ -705,10 +726,12 @@ export async function DELETE(
 
     await financialChange('Sale', order.id, authCheck.user.email, async (tx) => {
       await checkOpenDays(tx, order.createdAt);
-      const lockCheck = await tx.execute(sql`SELECT id, order_status FROM orders WHERE id = ${order.id} FOR UPDATE`);
+      const lockCheck = await tx.execute(sql`SELECT id, order_status, xmin::text AS version FROM orders WHERE id = ${order.id} FOR UPDATE`);
       if (!lockCheck.rows || lockCheck.rows.length === 0) {
         throw new Error('ORDER_ALREADY_DELETED');
       }
+      if ((lockCheck.rows[0] as { version: string }).version !== req.headers.get("x-invoice-version"))
+        throw new Error("BAD_INPUT:This invoice changed. Reload and review it before deleting.");
       const latest = await tx.query.orders.findFirst({ where: eq(orders.id, order.id), with: { items: true, branch: true } });
       if (!latest || recordSnapshot(latest) !== recordSnapshot(order))
         throw new Error('BAD_INPUT:Invoice changed. Refresh before trying again.');

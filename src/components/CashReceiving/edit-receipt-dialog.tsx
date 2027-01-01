@@ -1,5 +1,6 @@
 "use client";
 
+import { amountIssue, receiptIssue } from "@/lib/payment-checks";
 import React, { useState } from "react";
 import {
 	Dialog,
@@ -107,7 +108,13 @@ export function EditReceiptDialog({
 	const isCustomerPayout = !isVendor && receipt.direction === "OUT";
 	const difference = isCustomerPayout ? rawDiff : Number((-rawDiff).toFixed(2));
 
+	const paymentIssue = isUploading ? "Wait for the slip to finish uploading." : mode === "Cash" ? amountIssue(amountNumber)
+		: receiptIssue(amountNumber, bankAccounts.find(b => b.id === bankId)?.id,
+			!isVendor && receipt.direction === "IN" && mode === "Online / Bank", slipUrl, mode === "Cheque" ? chequeNumber : undefined);
+
 	const handleUpload = async (file: File) => {
+		if (isUploading || isSaving) return;
+		setSlipUrl("");
 		setIsUploading(true);
 		try {
 			const formData = new FormData();
@@ -126,21 +133,8 @@ export function EditReceiptDialog({
 
 	const handleSave = async (e: React.FormEvent) => {
 		e.preventDefault();
-		if (isSaving || isUploading) return;
+		if (isSaving || paymentIssue) return;
 		setError(null);
-
-		if (!Number.isFinite(amountNumber) || amountNumber <= 0) {
-			setError("Enter an amount greater than zero.");
-			return;
-		}
-		if (mode === "Cheque" && !chequeNumber.trim()) {
-			setError("Cheque number is required for a cheque receipt.");
-			return;
-		}
-		if ((mode === "Online / Bank" || mode === "Cheque") && !bankId) {
-			setError("Select the bank account for an online / cheque receipt.");
-			return;
-		}
 
 		const nextType = isVendor
 			? "PAYMENT"
@@ -417,10 +411,11 @@ export function EditReceiptDialog({
 						>
 							Cancel
 						</Button>
+						{paymentIssue && <p role="status" className="text-xs text-amber-700">{paymentIssue}</p>}
 						<Button
 							type="submit"
 							size="sm"
-							disabled={isSaving || isUploading}
+							disabled={isSaving || !!paymentIssue}
 							className="h-8 text-xs font-bold gap-1.5 cursor-pointer"
 						>
 							{isSaving ? <Loader2 className="size-3.5 animate-spin" /> : <Save className="size-3.5" />}

@@ -1,3 +1,6 @@
+import { claimPayment, paymentKeys, PaymentConflict } from '@/lib/payment-claims';
+import { supplierPaymentIssue } from "@/lib/payment-checks";
+import { receiptIssue } from "@/lib/payment-checks";
 import { financialChange } from '@/lib/financial-history';
 import { checkOpenDays, ClosedDay } from '@/lib/security/idempotency';
 import { requireAdmin } from '@/lib/session';
@@ -125,6 +128,7 @@ export async function PATCH(
 
     return NextResponse.json({ success: false, error: 'Receipt not found' }, { status: 404 });
   } catch (error: unknown) {
+    if (error instanceof PaymentConflict) return NextResponse.json({ success: false, error: error.message }, { status: 409 });
     if (error instanceof ClosedDay) return error.response();
     console.error('PATCH /api/cash-receiving/[id] error:', error);
     const message = error instanceof Error ? error.message : 'Failed to update receipt';
@@ -198,13 +202,23 @@ async function updateCustomerReceipt(args: {
 
   const isOut = isOutflowType(nextType);
   const mode: PaymentMode = modeFromReceiptType(nextType);
+  if ((input.paymentMode && input.paymentMode !== mode) || (mode === "Cash" && input.bankAccountId))
+    return NextResponse.json({ success: false, error: 'Check the payment method.' }, { status: 400 });
   const finalType = nextType;
 
   const wantsBank = mode === 'Online / Bank' || mode === 'Cheque';
   const wantsCheque = mode === 'Cheque';
   const meta = parseReceiptDescription(customerTx.description);
-
+  if (wantsBank) {
+    const issue = receiptIssue(input.amount, input.bankAccountId,
+      !isOut && !wantsCheque, input.proofUrl === undefined ? customerTx.proofUrl : input.proofUrl,
+      wantsCheque ? (input.chequeNumber ?? meta.chequeNumber ?? '') : undefined);
+    if (issue) return NextResponse.json({ success: false, error: issue }, { status: 400 });
+  }
+  const keys = await paymentKeys(input.proofUrl === undefined ? customerTx.proofUrl : input.proofUrl,
+    input.bankAccountId, wantsCheque ? input.chequeNumber ?? meta.chequeNumber : null);
   const result = await financialChange('Customer entry', txId, actorEmail, async (tx) => {
+    await claimPayment(tx, txId, keys);
     await checkOpenDays(tx, customerTx.transactionDate, effectiveDate);
     await tx.execute(sql`SELECT id FROM customers WHERE id = ${customerTx.customerId} FOR UPDATE`);
 
@@ -353,7 +367,13 @@ async function updateVendorPayout(args: {
   const wantsCheque = mode === 'Cheque';
   const meta = parseReceiptDescription(vendorTx.description);
 
+  const issue = supplierPaymentIssue(input.amount, mode, input.bankAccountId, input.chequeNumber ?? meta.chequeNumber);
+  if (issue) return NextResponse.json({ success: false, error: issue }, { status: 400 });
+
+  const keys = await paymentKeys(input.proofUrl === undefined ? vendorTx.proofAttachmentUrl : input.proofUrl,
+    input.bankAccountId, wantsCheque ? input.chequeNumber ?? meta.chequeNumber : vendorTx.referenceNumber);
   const result = await financialChange('Supplier payment', txId, actorEmail, async (tx) => {
+    await claimPayment(tx, txId, keys);
     await checkOpenDays(tx, vendorTx.transactionDate, effectiveDate);
     await tx.execute(sql`SELECT id FROM vendors WHERE id = ${vendorTx.vendorId} FOR UPDATE`);
 

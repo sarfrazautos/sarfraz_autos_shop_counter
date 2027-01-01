@@ -265,6 +265,7 @@ export async function POST(req: NextRequest) {
 				id: `SRI-${returnId}-${idx + 1}`,
 				returnId,
 				productId: prod.id,
+				replacementUnitCost: isReplacementClaim ? prod.costPrice : null,
 				productName: prod.name,
 				sku: prod.sku,
 				bikeModel: prod.bikeModel,

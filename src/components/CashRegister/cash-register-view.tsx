@@ -1,4 +1,5 @@
 "use client";
+import { amountIssue, bankReferenceIssue, reasonIssue } from "@/lib/payment-checks";
 import { submitOnce } from "@/lib/api/submit-once";
 
 import React, { useState, useEffect } from "react";
@@ -151,9 +152,13 @@ export function CashRegisterView() {
 	const [paymentSource, setPaymentSource] = useState<"Cash" | "Online / Bank">("Cash");
 	const [selectedBankId, setSelectedBankId] = useState<string>("");
 	const [entryAmount, setEntryAmount] = useState<string>("");
+	const [referenceNumber, setReferenceNumber] = useState("");
 	const [entryDesc, setEntryDesc] = useState<string>("");
 	const [countedInput, setCountedInput] = useState<string>("");
 	const [closeNotes, setCloseNotes] = useState<string>("");
+	const entryIssue = amountIssue(Number(entryAmount)) || reasonIssue(entryDesc)
+		|| (paymentSource === "Online / Bank" && !data?.bankAccounts?.some(b => b.id === selectedBankId) ? "Select an active bank." : "")
+		|| (paymentSource === "Online / Bank" ? bankReferenceIssue(referenceNumber) : "");
 
 	const [isSaving, setIsSaving] = useState(false);
 	const [downloadingPdfKey, setDownloadingPdfKey] = useState<string | null>(null);
@@ -172,9 +177,6 @@ export function CashRegisterView() {
 			if (json.success && json.data) {
 				setCloseNotes(json.data.session?.status === "Closed" ? json.data.session.notes || "" : "");
 				setData(json.data);
-				if (Array.isArray(json.data.bankAccounts) && json.data.bankAccounts.length > 0 && !selectedBankId) {
-					setSelectedBankId(json.data.bankAccounts[0].id);
-				}
 				setOpeningInput(String(json.data.summary.openingCash ?? 0));
 				setCountedInput(
 					json.data.session?.actualCountedCash !== null &&
@@ -778,7 +780,7 @@ export function CashRegisterView() {
 								{paymentSource === "Online / Bank" && (
 									<select
 										value={selectedBankId}
-										onChange={(e) => setSelectedBankId(e.target.value)}
+										onChange={(e) => { setSelectedBankId(e.target.value); setReferenceNumber(""); }}
 										className="h-9 px-2.5 rounded-lg border text-xs bg-background font-semibold"
 									>
 										<option value="">Select bank account...</option>
@@ -815,10 +817,12 @@ export function CashRegisterView() {
 									className="h-9 text-xs sm:col-span-2"
 								/>
 							</div>
-
+							{paymentSource === "Online / Bank" && <Input aria-label="Bank reference" placeholder="Bank transaction ID or unique voucher number"
+								disabled={isClosed || isSaving} maxLength={100} value={referenceNumber} onChange={e => setReferenceNumber(e.target.value)} />}
+							{entryIssue && <p role="status" className="text-xs text-amber-700">{entryIssue}</p>}
 							<Button
 								type="button"
-								disabled={isSaving || (isClosed)}
+								disabled={isSaving || isClosed || !!entryIssue}
 								onClick={async () => {
 									const ok = await postAction({
 										action: "add_entry",
@@ -828,10 +832,13 @@ export function CashRegisterView() {
 										bankAccountId: paymentSource === "Online / Bank" ? selectedBankId || undefined : undefined,
 										amount: parseFloat(entryAmount) || 0,
 										description: entryDesc,
+										referenceNumber: paymentSource === "Online / Bank" ? referenceNumber.trim() : undefined,
 									});
 									if (ok) {
 										setEntryAmount("");
 										setEntryDesc("");
+										setReferenceNumber("");
+										setSelectedBankId("");
 									}
 								}}
 								className="w-full h-9 text-xs font-bold cursor-pointer"

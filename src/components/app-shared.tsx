@@ -150,6 +150,11 @@ export const navGroups: SidebarNavGroup[] = [
 				icon: <Clock className="size-4" />,
 			},
 			{
+				title: "Profit & Loss",
+				path: "/dashboard/reports/profit",
+				icon: <TrendingUp className="size-4" />,
+			},
+			{
 				title: "Business Balance Sheet",
 				path: "/dashboard/reports/balance-sheet",
 				icon: <Scale className="size-4" />,
@@ -247,17 +252,18 @@ export const navLinks: SidebarNavItem[] = [
 ];
 
 export function filterNavGroupsForSession(session?: AdminSessionUser | null): SidebarNavGroup[] {
-	if (!session || session.userType === "admin") {
+	if (session?.userType === "admin") {
 		return navGroups;
 	}
 	const allowedPaths = new Set(
-		(session.allowedPages || []).map((key) => `/dashboard/${key}`)
+		(session?.allowedPages || []).map((key) => `/dashboard/${key}`)
 	);
 
 	return navGroups
 		.map((group) => {
 			const filteredItems = group.items
 				.map((item) => {
+					if (item.path === "/dashboard/reports/profit") return null;
 					if (item.path && allowedPaths.has(item.path)) {
 						return item;
 					}

@@ -65,7 +65,11 @@ export function OrderEditForm({ orderId }: { orderId: string }) {
 		queryFn: () => fetchOrderById(orderId),
 	});
 
-	const order = data?.data;
+	const [draftSource, setDraftSource] = useState<{ id: string; invoice: NonNullable<typeof data>["data"] } | null>(null);
+	const order = draftSource?.id === orderId ? draftSource.invoice : data?.data;
+	useEffect(() => {
+		if (data?.data && draftSource?.id !== orderId) setDraftSource({ id: orderId, invoice: data.data });
+	}, [data, orderId, draftSource]);
 
 	const [customerId, setCustomerId] = useState("walkin");
 	const [customerName, setCustomerName] = useState("");
@@ -342,6 +346,7 @@ export function OrderEditForm({ orderId }: { orderId: string }) {
 
 		try {
 			await updateOrder(order.id, {
+				editVersion: order.editVersion,
 				customerId,
 				customerName: customerName.trim() || "Walk-in Retail Customer",
 				customerPhone: customerPhone.trim(),

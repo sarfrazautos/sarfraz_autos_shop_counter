@@ -1,3 +1,4 @@
+import { purchasePaymentIssue } from "@/lib/payment-checks";
 import { previousSave, saveOnce } from '@/lib/security/idempotency';
 import { SHOP_LABEL } from '@/lib/branch-config';
 import crypto from 'node:crypto';
@@ -310,19 +311,8 @@ export async function POST(req: NextRequest) {
 
     const netTotal = Math.max(0, Number((subtotal - computedDiscount).toFixed(2)));
     const paid = Number(paidAmount.toFixed(2));
-    if (paid > netTotal) {
-      return NextResponse.json(
-        { error: `Paid amount (Rs. ${paid.toLocaleString()}) cannot exceed net bill total (Rs. ${netTotal.toLocaleString()}).` },
-        { status: 400 }
-      );
-    }
-
-    if (paid > 0 && paymentMode === 'Online / Bank' && !bankAccountId) {
-      return NextResponse.json(
-        { error: 'Please select a bank account for Online / Bank payment.' },
-        { status: 400 }
-      );
-    }
+    const issue = purchasePaymentIssue(paidAmount, netTotal, paymentMode, bankAccountId);
+    if (issue) return NextResponse.json({ error: issue }, { status: 400 });
 
     const balanceDue = Math.max(0, Number((netTotal - paid).toFixed(2)));
     const paymentStatus = balanceDue <= 0 ? 'Paid' : paid > 0 ? 'Partial' : 'Unpaid';
@@ -351,8 +341,7 @@ export async function POST(req: NextRequest) {
         : '';
 
     const immediateVtxId = paid > 0 ? `VTX-${crypto.randomUUID().slice(0, 12)}` : null;
-    const effectivePayMode =
-      paymentMode === 'Online / Bank' || bankAccountId ? 'Online / Bank' : 'Cash';
+    const effectivePayMode = paymentMode;
 
     // 4. Execute all writes atomically in a single DB transaction with vendor row lock
     return await saveOnce(req, body, authCheck.user.email, [effectivePurchaseDate], async (tx) => {
@@ -469,7 +458,7 @@ export async function POST(req: NextRequest) {
 
       await rebuildVendorLedgerBalances(tx, vendorId);
 
-      if (paid > 0 && bankAccountId && immediateVtxId) {
+      if (paid > 0 && paymentMode === 'Online / Bank' && bankAccountId && immediateVtxId) {
         await recordBankTransaction(tx, {
           bankAccountId,
           sourceType: 'Vendor Payout',

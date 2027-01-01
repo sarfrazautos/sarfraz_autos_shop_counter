@@ -214,6 +214,7 @@ export const orders = pgTable(
 export const orderItems = pgTable(
   'order_items',
   {
+    saleUnitCost: numeric('sale_unit_cost', { precision: 10, scale: 2 }),
     id: varchar('id', { length: 100 }).primaryKey(),
     orderId: varchar('order_id', { length: 50 })
       .notNull()
@@ -973,6 +974,7 @@ export const saleReturns = pgTable(
 export const saleReturnItems = pgTable(
   'sale_return_items',
   {
+    replacementUnitCost: numeric('replacement_unit_cost', { precision: 10, scale: 2 }),
     id: varchar('id', { length: 100 }).primaryKey(),
     returnId: varchar('return_id', { length: 50 })
       .notNull()
@@ -1147,6 +1149,12 @@ export const reorderQueueRelations = relations(reorderQueue, ({ one }) => ({
 // --------------------------------------------------------------------------
 // 20. PERSISTENT IDEMPOTENCY KEYS & RIDER DEVICE TOKENS
 // --------------------------------------------------------------------------
+export const paymentClaims = pgTable("payment_claims", {
+  fingerprint: text("fingerprint").primaryKey(),
+  ownerId: text("owner_id").notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
 export const idempotencyKeys = pgTable(
   'idempotency_keys',
   {

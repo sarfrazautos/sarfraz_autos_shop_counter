@@ -101,12 +101,13 @@ export async function updateOrder(
 export async function updateOrderStatus(
   id: string,
   status: OrderStatus,
+  editVersion: string | undefined,
   remarks?: string
 ): Promise<{ success: boolean; message?: string }> {
   const res = await correctionFetch(`/api/orders/${encodeURIComponent(id)}`, {
     method: 'PATCH',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ status, remarks }),
+    body: JSON.stringify({ status, remarks, editVersion }),
   });
 
   if (!res.ok) {
@@ -117,10 +118,10 @@ export async function updateOrderStatus(
   return res.json();
 }
 
-export async function cancelOrder(id: string): Promise<{ success: boolean; message?: string }> {
+export async function cancelOrder(id: string, editVersion?: string): Promise<{ success: boolean; message?: string }> {
   const res = await correctionFetch(`/api/orders/${encodeURIComponent(id)}`, {
     method: 'DELETE',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', 'x-invoice-version': editVersion ?? '' },
   });
 
   if (!res.ok) {

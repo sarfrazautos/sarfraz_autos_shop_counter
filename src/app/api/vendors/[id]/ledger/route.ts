@@ -1,3 +1,5 @@
+import { claimPayment, paymentKeys, PaymentConflict } from '@/lib/payment-claims';
+import { supplierPaymentIssue } from "@/lib/payment-checks";
 import { previousSave, saveOnce } from '@/lib/security/idempotency';
 import crypto from 'node:crypto';
 import { requireAdmin } from '@/lib/session';
@@ -148,8 +150,10 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     const isBankPayment = normalizedMode === 'Online / Bank' || normalizedMode === 'Cheque';
 
     const delta = isReduction ? -cleanAmount : cleanAmount;
-    if (transactionType === 'PAYMENT' && isBankPayment && !bankAccountId)
-      return NextResponse.json({ success: false, error: 'Choose the bank account.' }, { status: 400 });
+    if (transactionType === 'PAYMENT') {
+      const issue = supplierPaymentIssue(amount, paymentMode, bankAccountId, chequeNumber || referenceNumber);
+      if (issue) return NextResponse.json({ success: false, error: issue }, { status: 400 });
+    }
     const txId = `VTX-${crypto.randomUUID().slice(0, 12)}`;
     const effectiveTxDate = parseBackDateInput(transactionDate);
     const chequeParts = [
@@ -165,7 +169,9 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     const finalRefNumber = referenceNumber?.trim() || chequeNumber?.trim() || null;
 
     let overBalanceError: string | null = null;
+    const keys = transactionType === 'PAYMENT' ? await paymentKeys(proofAttachmentUrl, bankAccountId, finalRefNumber) : [];
     return await saveOnce(req, body, authCheck.user.email, [effectiveTxDate], async (tx) => {
+      await claimPayment(tx, txId, keys);
       await tx.execute(sql`SELECT id FROM vendors WHERE id = ${id} FOR UPDATE`);
       const [lockedVendor] = await tx
         .select({ currentBalance: vendors.currentBalance })
@@ -246,6 +252,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
       return NextResponse.json(responsePayload);
     });
   } catch (error: any) {
+    if (error instanceof PaymentConflict) return NextResponse.json({ success: false, error: error.message }, { status: 409 });
     if (error instanceof PaymentLimit) return NextResponse.json({ success: false, error: error.message }, { status: 400 });
     console.error('Error creating vendor ledger transaction:', error);
     return NextResponse.json({ error: 'Failed to record transaction' }, { status: 500 });

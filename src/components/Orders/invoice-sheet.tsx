@@ -1,5 +1,6 @@
 "use client";
 
+import { InvoiceProfit } from "@/components/Reports/profit";
 import { useEffect, useRef, useState } from "react";
 import Image from "next/image";
 import {
@@ -924,6 +925,7 @@ ${pages
 
 				{/* Scrollable Receipt Body (On-screen preview matching legacy box receipt) */}
 				<div className="flex-1 overflow-y-auto p-4 sm:p-5 bg-muted/15 flex flex-col items-center print:p-0 print:m-0 print:bg-white">
+					{isOpen && order.status === "Completed" && <InvoiceProfit invoice={order.invoiceNumber} />}
 					<div ref={printAreaRef} className="w-full max-w-[340px] flex flex-col items-center">
 						{pages.map((pageRows, pIdx) => (
 							<div key={pIdx} className="w-full">

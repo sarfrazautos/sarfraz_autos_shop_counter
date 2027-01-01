@@ -1,4 +1,5 @@
 "use client";
+import { supplierPaymentIssue } from "@/lib/payment-checks";
 import { submitOnce } from "@/lib/api/submit-once";
 
 import React, { useState, useEffect } from "react";
@@ -201,6 +202,10 @@ export function VendorLedgerModal({ vendor, isOpen, onClose, onPaymentRecorded }
 		const todayPkt = new Date(Date.now() + 5 * 60 * 60 * 1000).toISOString().split("T")[0];
 		setPaymentDate(todayPkt);
 		if (isOpen && vendor) {
+			setBankAccountId("");
+			setPayAmount(0);
+			setRefNumber("");
+			setDescription("");
 			setCurrentBalance(vendor.currentBalance || 0);
 			setShowPaymentForm(false);
 			setTransactions([]);
@@ -210,7 +215,6 @@ export function VendorLedgerModal({ vendor, isOpen, onClose, onPaymentRecorded }
 					.then((res) => {
 						if (res.success && Array.isArray(res.data)) {
 							setBankAccounts(res.data);
-							if (res.data.length > 0) setBankAccountId(res.data[0].id);
 						}
 					})
 					.catch(() => {});
@@ -220,14 +224,14 @@ export function VendorLedgerModal({ vendor, isOpen, onClose, onPaymentRecorded }
 
 	if (!isOpen || !vendor) return null;
 
+	const needsBank = paymentMode === "Bank Transfer" || paymentMode === "Cheque";
+	const paymentIssue = supplierPaymentIssue(payAmount, paymentMode,
+		bankAccounts.find(b => b.id === bankAccountId && b.isActive)?.id, refNumber);
+
 	const handleRecordPayment = async (e: React.FormEvent) => {
 		e.preventDefault();
-		if (!payAmount || payAmount <= 0) return;
-		const needsBank = paymentMode === "Bank Transfer" || paymentMode === "Cheque";
-		if (needsBank && !bankAccountId) {
-			toast.error("Please select a bank account for bank/cheque payments.");
-			return;
-		}
+		if (isSubmittingPayment) return;
+		if (paymentIssue) return toast.error(paymentIssue);
 
 		setIsSubmittingPayment(true);
 		try {
@@ -242,6 +246,7 @@ export function VendorLedgerModal({ vendor, isOpen, onClose, onPaymentRecorded }
 					paymentMode,
 					bankAccountId: needsBank ? bankAccountId || null : null,
 					referenceNumber: refNumber,
+					chequeNumber: paymentMode === "Cheque" ? refNumber.trim() : undefined,
 					description: description || `Payment to ${vendor.name} via ${paymentMode}`,
 					transactionDate: paymentDate || undefined,
 				}),
@@ -252,6 +257,7 @@ export function VendorLedgerModal({ vendor, isOpen, onClose, onPaymentRecorded }
 				alert(json.error || "Failed to record vendor payment");
 				return;
 			}
+			setBankAccountId("");
 			setPayAmount(0);
 			setRefNumber("");
 			setDescription("");
@@ -334,7 +340,7 @@ export function VendorLedgerModal({ vendor, isOpen, onClose, onPaymentRecorded }
 						<Button
 							type="button"
 							size="sm"
-							onClick={() => setShowPaymentForm(!showPaymentForm)}
+							onClick={() => { setBankAccountId(""); setShowPaymentForm(!showPaymentForm); }}
 							className="gap-1.5 text-xs font-bold cursor-pointer"
 						>
 							<CreditCard className="size-3.5" />
@@ -360,6 +366,8 @@ export function VendorLedgerModal({ vendor, isOpen, onClose, onPaymentRecorded }
 								</label>
 								<Input
 									type="number"
+									min="0.01"
+									step="0.01"
 									placeholder="0"
 									value={payAmount || ""}
 									onChange={(e) => setPayAmount(parseFloat(e.target.value) || 0)}
@@ -385,7 +393,11 @@ export function VendorLedgerModal({ vendor, isOpen, onClose, onPaymentRecorded }
 								</label>
 								<select
 									value={paymentMode}
-									onChange={(e) => setPaymentMode(e.target.value)}
+									onChange={(e) => {
+										setPaymentMode(e.target.value);
+										setBankAccountId("");
+										setRefNumber("");
+									}}
 									className="w-full h-8 px-2 rounded-md border text-xs bg-background focus:outline-none"
 								>
 									<option value="Cash">Cash on Hand</option>
@@ -414,7 +426,7 @@ export function VendorLedgerModal({ vendor, isOpen, onClose, onPaymentRecorded }
 							)}
 							<div>
 								<label className="text-[11px] font-semibold text-muted-foreground block mb-1">
-									Ref / Cheque #
+									{paymentMode === "Cheque" ? "Cheque number *" : "Reference"}
 								</label>
 								<Input
 									placeholder="e.g. TR-9821 / CHQ-104"
@@ -424,6 +436,7 @@ export function VendorLedgerModal({ vendor, isOpen, onClose, onPaymentRecorded }
 								/>
 							</div>
 						</div>
+						{paymentIssue && <p role="status" className="text-xs text-amber-700">{paymentIssue}</p>}
 						<div className="flex items-center justify-between gap-2 pt-1">
 							<Input
 								placeholder="Payment remarks or note (optional)..."
@@ -434,7 +447,7 @@ export function VendorLedgerModal({ vendor, isOpen, onClose, onPaymentRecorded }
 							<Button
 								type="submit"
 								size="sm"
-								disabled={isSubmittingPayment || !payAmount}
+								disabled={isSubmittingPayment || !!paymentIssue}
 								className="h-8 text-xs font-bold gap-1 cursor-pointer bg-emerald-600 hover:bg-emerald-700 text-white shrink-0"
 							>
 								{isSubmittingPayment && <Loader2 className="size-3 animate-spin" />}

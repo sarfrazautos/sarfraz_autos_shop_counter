@@ -1,5 +1,6 @@
 "use client";
 
+import { amountIssue, bankReferenceIssue, reasonIssue } from "@/lib/payment-checks";
 import React, { useState, useEffect, useCallback } from "react";
 import {
 	Dialog,
@@ -50,6 +51,7 @@ export function BankLedgerModal({ account, onClose, onBalanceUpdated }: BankLedg
 	const [entryType, setEntryType] = useState<"Deposit" | "Withdrawal">("Deposit");
 	const [entryAmount, setEntryAmount] = useState("");
 	const [entryParty, setEntryParty] = useState("");
+	const [referenceNumber, setReferenceNumber] = useState("");
 	const [entryDesc, setEntryDesc] = useState("");
 	const [entryDate, setEntryDate] = useState("");
 	const [isSubmitting, setIsSubmitting] = useState(false);
@@ -109,19 +111,13 @@ export function BankLedgerModal({ account, onClose, onBalanceUpdated }: BankLedg
 			cancelled = true;
 		};
 	}, [account, fromDate, toDate, search]);
+	const entryIssue = amountIssue(Number(entryAmount)) || reasonIssue(entryDesc) || bankReferenceIssue(referenceNumber);
 
 	const handleSubmitEntry = async (e: React.FormEvent) => {
 		e.preventDefault();
-		if (!account) return;
-		const amt = parseFloat(entryAmount);
-		if (!Number.isFinite(amt) || amt <= 0) {
-			toast.error("Enter a valid amount greater than 0.");
-			return;
-		}
-		if (!entryDesc.trim()) {
-			toast.error("Please enter a description.");
-			return;
-		}
+		if (!account || isSubmitting) return;
+		if (entryIssue) return toast.error(entryIssue);
+		const amt = Number(entryAmount);
 
 		setIsSubmitting(true);
 		try {
@@ -130,12 +126,14 @@ export function BankLedgerModal({ account, onClose, onBalanceUpdated }: BankLedg
 				amount: amt,
 				partyName: entryParty.trim() || undefined,
 				description: entryDesc.trim(),
+				referenceNumber: referenceNumber.trim(),
 				transactionDate: entryDate || undefined,
 			});
 			toast.success(res.message || "Bank entry recorded!");
 			setEntryAmount("");
 			setEntryParty("");
 			setEntryDesc("");
+			setReferenceNumber("");
 			setShowEntryForm(false);
 			await loadLedger();
 			onBalanceUpdated?.();
@@ -245,11 +243,16 @@ export function BankLedgerModal({ account, onClose, onBalanceUpdated }: BankLedg
 								/>
 							</div>
 							<div className="sm:col-span-3 space-y-1">
+								<label className="text-[10px] font-bold uppercase text-muted-foreground">Bank reference *</label>
+								<Input value={referenceNumber} maxLength={100} placeholder="Transaction ID or voucher #" className="h-8 text-xs"
+									onChange={e => setReferenceNumber(e.target.value)} />
+							</div>
+							<div className="sm:col-span-3 space-y-1">
 								<label className="text-[10px] font-bold uppercase text-muted-foreground">Description *</label>
 								<Input
 									value={entryDesc}
 									onChange={(e) => setEntryDesc(e.target.value)}
-									placeholder="Reason or reference..."
+									placeholder="Reason for adjustment..."
 									className="h-8 text-xs"
 									required
 								/>
@@ -264,10 +267,11 @@ export function BankLedgerModal({ account, onClose, onBalanceUpdated }: BankLedg
 								/>
 							</div>
 							<div className="sm:col-span-12 flex justify-end">
+								{entryIssue && <p role="status" className="text-xs mr-2 text-amber-700">{entryIssue}</p>}
 								<Button
 									type="submit"
 									size="sm"
-									disabled={isSubmitting}
+									disabled={isSubmitting || !!entryIssue}
 									className="h-8 text-xs font-bold cursor-pointer"
 								>
 									{isSubmitting ? <Loader2 className="size-3.5 animate-spin mr-1" /> : null}

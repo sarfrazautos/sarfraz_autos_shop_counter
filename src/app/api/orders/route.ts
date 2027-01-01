@@ -1,3 +1,5 @@
+import { claimPayment, paymentKeys, PaymentConflict } from '@/lib/payment-claims';
+import { saleIssue, salePaymentMismatch } from "@/lib/payment-checks";
 import { previousSave, saveOnce } from '@/lib/security/idempotency';
 import { SHOP_LABEL } from '@/lib/branch-config';
 import crypto from 'node:crypto';
@@ -20,7 +22,7 @@ import { sql, and, eq, ilike, desc, inArray } from 'drizzle-orm';
 import { parseBackDateInput } from '@/lib/date-utils';
 import { createOrderSchema } from '@/lib/orders/order-validation';
 import { recordBankTransaction } from '@/lib/bank-ledger';
-import { rebuildCustomerLedgerBalances } from '@/lib/customers/recalculate-customer-ledger';
+import { positionNewEntry } from '@/lib/customers/recalculate-customer-ledger';
 
 export async function GET(req: NextRequest) {
   try {
@@ -69,6 +71,7 @@ export async function GET(req: NextRequest) {
 
     // Fetch 12 orders with items and branch
     const orderRows = await db.query.orders.findMany({
+      extras: { editVersion: sql<string>`xmin::text`.as("edit_version") },
       where: whereClause,
       limit: pageSize,
       offset: offset,
@@ -176,6 +179,7 @@ export async function GET(req: NextRequest) {
 
       return {
         id: `#${o.invoiceNumber}`,
+      editVersion: o.editVersion,
         invoiceNumber: o.invoiceNumber,
         customerId: o.customerId || null,
         customerName: o.customerName,
@@ -450,13 +454,17 @@ export async function POST(req: NextRequest) {
     const isCreditOrCod = paymentMethod === 'Credit / Khata' || paymentMethod === 'On Credit / COD' || isCodCourier;
     const isCashOnly = paymentMethod === 'Cash on Counter' || paymentMethod === 'Cash';
     const isOnlineOnly = paymentMethod === 'Online Transfer';
+    const mismatchIssue = salePaymentMismatch(paymentMethod, cashReceived, onlineReceived, bankAccountId);
+    if (mismatchIssue) return NextResponse.json({ success: false, error: mismatchIssue }, { status: 400 });
     const cleanCash = isCreditOrCod || isOnlineOnly ? 0 : Number(cashReceived.toFixed(2));
     const cleanOnline = isCreditOrCod || isCashOnly ? 0 : Number(onlineReceived.toFixed(2));
     const totalPaid = Number((cleanCash + cleanOnline).toFixed(2));
-
+    const issue = saleIssue(paymentMethod, cleanCash, cleanOnline, computedTotal, bankAccountId, paymentProofUrl);
+    if (issue) return NextResponse.json({ success: false, error: issue }, { status: 400 });
     if (cleanOnline > computedTotal || (cleanOnline > 0 && !bankAccountId)) {
       return NextResponse.json({ success: false, error: cleanOnline > computedTotal ? 'Online payment exceeds the bill.' : 'Choose the receiving bank.' }, { status: 400 });
     }
+    const keys = cleanOnline > 0 ? await paymentKeys(paymentProofUrl) : [];
     const mismatch = itemRecords.find((line, i) =>
       (items[i].unitRate !== undefined && Number(line.unitRate) !== items[i].unitRate) ||
       line.freeQuantity !== items[i].freeQuantity);
@@ -495,6 +503,7 @@ export async function POST(req: NextRequest) {
 
     // 6. Execute all writes atomically in a real ACID transaction (allows minus stock)
     return await saveOnce(req, body, authCheck.user.email, [effectiveOrderDate], async (tx) => {
+      await claimPayment(tx, orderId, keys);
       for (const [prodId, needed] of stockNeededByProduct.entries()) {
         await tx
           .update(products)
@@ -538,7 +547,11 @@ export async function POST(req: NextRequest) {
         createdAt: effectiveOrderDate,
       });
 
-      await tx.insert(orderItems).values(itemRecords);
+      const costs = await tx.select({ id: products.id, cost: products.costPrice }).from(products).where(inArray(products.id, productIds));
+      const costById = new Map(costs.map(p => [p.id, p.cost]));
+      await tx.insert(orderItems).values(itemRecords.map(line => ({
+        ...line, saleUnitCost: costById.get(line.productId) ?? null,
+      })));
 
       if (cleanOnline > 0 && bankAccountId) {
         await recordBankTransaction(tx, {
@@ -587,22 +600,17 @@ export async function POST(req: NextRequest) {
           transactionDate: effectiveOrderDate,
         });
       } else if (existingCust) {
-        let postCustBal = Number(existingCust.currentBalance ?? 0);
-        if (computedNetBalanceAdded > 0) {
-          const updatedCust = await tx
-            .update(customers)
-            .set({
-              currentBalance: sql`${customers.currentBalance} + ${computedNetBalanceAdded.toFixed(2)}::numeric`,
-            })
-            .where(eq(customers.id, existingCust.id))
-            .returning({ currentBalance: customers.currentBalance });
-
-          postCustBal = Number(updatedCust[0]?.currentBalance ?? 0);
-        }
-
         const ledgerCredit = isCodCourier ? computedTotal : effectivePaidOnOrder;
+        const [updated] = await tx.update(customers).set({
+          currentBalance: sql`${customers.currentBalance} + ${computedNetBalanceAdded.toFixed(2)}::numeric`,
+          lastPaymentDate: ledgerCredit > 0
+            ? sql`greatest(${customers.lastPaymentDate}, ${effectiveOrderDate.toISOString()}::timestamp)`
+            : undefined,
+        }).where(eq(customers.id, existingCust.id)).returning({ currentBalance: customers.currentBalance });
+        const postCustBal = Number(updated.currentBalance);
+        const ledgerId = `CLT-${crypto.randomUUID().slice(0, 12)}`;
         await tx.insert(customerLedgerTransactions).values({
-          id: `CLT-${crypto.randomUUID().slice(0, 12)}`,
+          id: ledgerId,
           customerId: existingCust.id,
           orderId,
           voucherNumber: invoiceNumber,
@@ -616,9 +624,7 @@ export async function POST(req: NextRequest) {
           transactionDate: effectiveOrderDate,
         });
 
-        if (orderDate) {
-          await rebuildCustomerLedgerBalances(tx, existingCust.id);
-        }
+        await positionNewEntry(tx, ledgerId);
       }
 
       if (courierRec && computedCourierNet > 0) {
@@ -684,6 +690,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json(responsePayload);
     });
   } catch (error) {
+    if (error instanceof PaymentConflict) return NextResponse.json({ success: false, error: error.message }, { status: 409 });
     if (error instanceof Error && error.message.startsWith('Insufficient stock for')) {
       return NextResponse.json({ success: false, error: error.message }, { status: 409 });
     }

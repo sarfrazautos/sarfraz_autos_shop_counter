@@ -130,6 +130,7 @@ export async function addBankLedgerEntry(
   bankAccountId: string,
   payload: {
     entryType: 'Deposit' | 'Withdrawal';
+    referenceNumber: string;
     amount: number;
     partyName?: string;
     description: string;

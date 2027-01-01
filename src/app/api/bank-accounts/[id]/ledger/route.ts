@@ -1,3 +1,5 @@
+import { claimPayment, paymentKeys, PaymentConflict } from "@/lib/payment-claims";
+import { amountIssue, bankReferenceIssue, reasonIssue } from "@/lib/payment-checks";
 import { previousSave, saveOnce } from '@/lib/security/idempotency';
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
@@ -11,6 +13,7 @@ import { recordBankTransaction } from '@/lib/bank-ledger';
 const manualBankTxSchema = z.object({
 	entryType: z.enum(['Deposit', 'Withdrawal']),
 	amount: z.coerce.number().finite().positive('Amount must be greater than 0').max(100_000_000),
+	referenceNumber: z.string().trim().min(1, "Enter a bank reference.").max(100),
 	partyName: z.string().trim().max(200).optional(),
 	description: z.string().trim().min(2, 'Description is required').max(500),
 	transactionDate: z.string().trim().max(30).nullable().optional(),
@@ -142,17 +145,22 @@ export async function POST(
 			return NextResponse.json({ success: false, error: 'Bank account not found' }, { status: 404 });
 		}
 
-		const { entryType, amount, partyName, description, transactionDate } = parsed.data;
+		const { entryType, amount, partyName, description, transactionDate, referenceNumber } = parsed.data;
 		const effectiveDate = parseBackDateInput(transactionDate);
-		const voucherNumber = `BNK-${Date.now().toString().slice(-6)}`;
+		const issue = amountIssue(amount) || reasonIssue(description) || bankReferenceIssue(referenceNumber);
+		if (issue) return NextResponse.json({ success: false, error: issue }, { status: 400 });
+		const voucherNumber = `BNK-${crypto.randomUUID()}`;
+		const keys = await paymentKeys(null, bankAccountId, referenceNumber);
 
 		return await saveOnce(req, body, authCheck.user.email, [effectiveDate], async (tx) => {
+			await claimPayment(tx, voucherNumber, keys);
 			const result = await recordBankTransaction(tx, {
+				referenceId: voucherNumber,
 				bankAccountId,
 				sourceType: 'Manual Adjustment',
 				voucherNumber,
 				partyName: partyName || account.accountTitle,
-				description: `${entryType}: ${description}`,
+				description: `${entryType}: ${description} [Ref ${referenceNumber}]`,
 				inflowAmount: entryType === 'Deposit' ? amount : 0,
 				outflowAmount: entryType === 'Withdrawal' ? amount : 0,
 				createdByUserId: authCheck.user.email,
@@ -170,6 +178,7 @@ export async function POST(
 			});
 		});
 	} catch (error) {
+		if (error instanceof PaymentConflict) return NextResponse.json({ success: false, error: error.message }, { status: 409 });
 		console.error('POST /api/bank-accounts/[id]/ledger error:', error);
 		return NextResponse.json(
 			{ success: false, error: 'Failed to record bank entry' },

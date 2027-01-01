@@ -1,4 +1,5 @@
 "use client";
+import { supplierPaymentIssue } from "@/lib/payment-checks";
 import { submitOnce } from "@/lib/api/submit-once";
 
 import React, { useState, useEffect, useMemo } from "react";
@@ -95,7 +96,6 @@ export function VendorLedgerView() {
 			.then((res) => {
 				if (res.success && Array.isArray(res.data)) {
 					setBankAccounts(res.data);
-					if (res.data.length > 0) setBankAccountId(res.data[0].id);
 				}
 			})
 			.catch(() => {});
@@ -148,6 +148,10 @@ export function VendorLedgerView() {
 	};
 
 	useEffect(() => {
+		setBankAccountId("");
+		setPayAmount(0);
+		setRefNumber("");
+		setDescription("");
 		if (selectedVendorId) {
 			setLastPayment(null);
 			fetchVendorLedger(selectedVendorId);
@@ -164,18 +168,15 @@ export function VendorLedgerView() {
 		[transactions]
 	);
 
+	const needsBank = paymentMode === "Bank Transfer" || paymentMode === "Cheque";
+	const paymentIssue = supplierPaymentIssue(payAmount, paymentMode,
+		bankAccounts.find(b => b.id === bankAccountId && b.isActive)?.id, refNumber);
+
 	const handleRecordPayment = async (e: React.FormEvent) => {
 		e.preventDefault();
 		if (!selectedVendor) return;
-		if (!payAmount || payAmount <= 0) {
-			toast.error("Please enter a valid payment amount.");
-			return;
-		}
-		const needsBank = paymentMode === "Bank Transfer" || paymentMode === "Cheque";
-		if (needsBank && !bankAccountId) {
-			toast.error("Please select a bank account for bank/cheque payments.");
-			return;
-		}
+		if (isSubmittingPay) return;
+		if (paymentIssue) return toast.error(paymentIssue);
 
 		setIsSubmittingPay(true);
 		try {
@@ -190,6 +191,7 @@ export function VendorLedgerView() {
 					paymentMode,
 					bankAccountId: needsBank ? bankAccountId || null : null,
 					referenceNumber: refNumber,
+					chequeNumber: paymentMode === "Cheque" ? refNumber.trim() : undefined,
 					description: description || `Payment to ${selectedVendor.name} via ${paymentMode}`,
 					transactionDate: paymentDate || undefined,
 				}),
@@ -207,6 +209,7 @@ export function VendorLedgerView() {
 				refNumber: refNumber || undefined,
 				balanceAfter: Number(data.updatedBalance ?? selectedVendor.currentBalance - payAmount),
 			});
+			setBankAccountId("");
 			setPayAmount(0);
 			setRefNumber("");
 			setDescription("");
@@ -421,7 +424,7 @@ export function VendorLedgerView() {
 						<Button
 							type="button"
 							size="sm"
-							onClick={() => setShowPayForm((prev) => !prev)}
+							onClick={() => { setBankAccountId(""); setShowPayForm(prev => !prev); }}
 							className="h-8 text-xs font-bold gap-1.5 cursor-pointer"
 						>
 							<CreditCard className="size-3.5" />
@@ -490,14 +493,12 @@ export function VendorLedgerView() {
 								Payment Amount (Rs.) *
 							</label>
 							<Input
-								type="text"
-								inputMode="decimal"
+								type="number"
+								min="0.01"
+								step="0.01"
 								placeholder="0"
-								value={payAmount > 0 ? String(payAmount) : ""}
-								onChange={(e) => {
-									const cleaned = e.target.value.replace(/[^0-9.]/g, "");
-									setPayAmount(cleaned === "" ? 0 : parseFloat(cleaned) || 0);
-								}}
+								value={payAmount || ""}
+								onChange={e => setPayAmount(Number(e.target.value))}
 								className="h-8 text-xs font-mono font-bold"
 								required
 							/>
@@ -519,7 +520,11 @@ export function VendorLedgerView() {
 							</label>
 							<select
 								value={paymentMode}
-								onChange={(e) => setPaymentMode(e.target.value)}
+								onChange={(e) => {
+									setPaymentMode(e.target.value);
+									setBankAccountId("");
+									setRefNumber("");
+								}}
 								className="w-full h-8 px-2 rounded-md border text-xs bg-background focus:outline-none"
 							>
 								<option value="Cash">Cash on Hand</option>
@@ -548,7 +553,7 @@ export function VendorLedgerView() {
 						)}
 						<div>
 							<label className="text-[11px] font-semibold text-muted-foreground block mb-1">
-								Ref / Cheque #
+								{paymentMode === "Cheque" ? "Cheque number *" : "Reference"}
 							</label>
 							<Input
 								placeholder="e.g. TR-9821 / CHQ-104"
@@ -558,6 +563,7 @@ export function VendorLedgerView() {
 							/>
 						</div>
 					</div>
+					{paymentIssue && <p role="status" className="text-xs text-amber-700">{paymentIssue}</p>}
 					<div className="flex items-center justify-between gap-2 pt-1">
 						<Input
 							placeholder="Payment remarks or note (optional)..."
@@ -568,7 +574,7 @@ export function VendorLedgerView() {
 						<Button
 							type="submit"
 							size="sm"
-							disabled={isSubmittingPay || !payAmount}
+							disabled={isSubmittingPay || !!paymentIssue}
 							className="h-8 text-xs font-bold gap-1 cursor-pointer bg-emerald-600 hover:bg-emerald-700 text-white shrink-0"
 						>
 							{isSubmittingPay && <Loader2 className="size-3 animate-spin" />}

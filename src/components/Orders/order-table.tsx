@@ -1,5 +1,6 @@
 "use client";
 
+import { useBillProfits, ProfitValue } from "@/components/Reports/profit";
 import { useState } from "react";
 import Link from "next/link";
 import { Badge } from "@/components/ui/badge";
@@ -62,6 +63,7 @@ export function OrderTable({
 	isStaff = false,
 	canProcessReturn = true,
 }: OrderTableProps) {
+	const profits = useBillProfits(orders.filter(o => o.status === "Completed").map(o => o.invoiceNumber));
 	const [selectedProofOrder, setSelectedProofOrder] = useState<OrderRecord | null>(null);
 
 	const STATUS_META: Record<
@@ -302,6 +304,7 @@ export function OrderTable({
 												<span className="font-bold font-mono text-xs text-foreground">
 													Rs. {(order.netBill ?? order.totalAmount).toLocaleString()}
 												</span>
+												{order.status === "Completed" && <ProfitValue query={profits} invoice={order.invoiceNumber} />}
 												{order.bankAccountName && (
 													<span
 														className="inline-flex items-center gap-1 text-[9.5px] font-semibold text-sky-700 dark:text-sky-300 bg-sky-50 dark:bg-sky-950/40 px-1.5 py-0.5 rounded border border-sky-200 dark:border-sky-800 mt-0.5 max-w-[140px] truncate"

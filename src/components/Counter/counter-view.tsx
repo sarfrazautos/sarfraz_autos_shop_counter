@@ -1,5 +1,6 @@
 "use client";
 
+import { saleIssue } from "@/lib/payment-checks";
 import { useState, useEffect, useMemo, useRef } from "react";
 import Image from "next/image";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
@@ -462,7 +463,11 @@ export function CounterView() {
 		setPaymentSlipUrl(null);
 		setPreviewSlipModalOpen(false);
 	};
-	useEffect(() => { clearSlip(); }, [customer.id]);
+	useEffect(() => {
+		clearSlip();
+		setSelectedBankAccountId(null);
+		setSelectedBankAccountName(null);
+	}, [customer.id]);
 	const fileInputRef = useRef<HTMLInputElement | null>(null);
 	const [errorNotice, setErrorNotice] = useState<string | null>(null);
 
@@ -476,8 +481,6 @@ export function CounterView() {
 			.then((res) => {
 				if (res.success && Array.isArray(res.data) && res.data.length > 0) {
 					setBankAccounts(res.data);
-					setSelectedBankAccountId(res.data[0].id);
-					setSelectedBankAccountName(`${res.data[0].bankName} - ${res.data[0].accountNumber}`);
 				}
 			})
 			.catch((err) => console.error("Failed to load bank accounts:", err));
@@ -762,10 +765,8 @@ export function CounterView() {
 		setCashReceived(0);
 		setOnlineReceived(0);
 		setRegisterPaymentMode("cash");
-		if (bankAccounts.length > 0) {
-			setSelectedBankAccountId(bankAccounts[0].id);
-			setSelectedBankAccountName(`${bankAccounts[0].bankName} - ${bankAccounts[0].accountNumber}`);
-		}
+		setSelectedBankAccountId(null);
+		setSelectedBankAccountName(null);
 		clearSlip();
 		const pktNow = new Date(Date.now() + 5 * 60 * 60 * 1000);
 		setOrderDate(pktNow.toISOString().split("T")[0]);
@@ -952,6 +953,12 @@ export function CounterView() {
 		return 0;
 	}, [registerPaymentMode, cashReceived, onlineReceived]);
 
+	const saleMethod = { cash: "Cash on Counter", online: "Online Transfer", split: "Split (Cash + Online)", credit: "Credit / Khata", cod: "COD / Courier" }[registerPaymentMode];
+	const paymentIssue = isUploadingSlip ? "Wait for the slip to finish uploading."
+		: registerPaymentMode === "cod" && !couriers.some(c => c.id === selectedCourierId) ? "Choose a courier."
+		: saleIssue(saleMethod, cashReceived, onlineReceived, netBill, bankAccounts.find(b => b.id === selectedBankAccountId)?.id, paymentSlipUrl)
+			|| (customer.id === "walkin" && registerPaymentMode !== "cod" && Number(totalReceived.toFixed(2)) < Number(netBill.toFixed(2)) ? "Walk-in customers must pay the full bill." : "");
+
 	const changeReturn = useMemo(() => {
 		return totalReceived - netBill;
 	}, [totalReceived, netBill]);
@@ -965,6 +972,7 @@ export function CounterView() {
 		if (isSubmittingOrder) return;
 		const version = ++uploadVersion.current;
 		uploadBusy.current = true;
+		setPaymentSlipUrl(null);
 		setIsUploadingSlip(true);
 		try {
 			const formData = new FormData();
@@ -1028,7 +1036,7 @@ export function CounterView() {
 
 	// Generate Printable Invoice
 	const handleCreateInvoice = async (action: "print" | "save") => {
-		if (uploadBusy.current) return showErrorNotice("Wait for the payment slip to finish uploading.");
+		if (uploadBusy.current || paymentIssue) return showErrorNotice(paymentIssue || "Wait for the upload.");
 		if (cart.length === 0 || isSubmittingOrder) {
 			if (cart.length === 0) {
 				showErrorNotice("Cart is empty. Please add spare parts before issuing an invoice.");
@@ -1046,10 +1054,6 @@ export function CounterView() {
 			return;
 		}
 
-		if (customer.id === "walkin" && registerPaymentMode !== "cod" && Number(totalReceived.toFixed(2)) < Number(netBill.toFixed(2))) {
-			showErrorNotice("Walk-in customers must pay the full bill.");
-			return;
-		}
 		// Validation: Split payment reconciliation check
 		if (registerPaymentMode === "split") {
 			const splitDiff = (cashReceived + onlineReceived) - netBill;
@@ -1068,13 +1072,6 @@ export function CounterView() {
 			}
 		}
 
-		// Validation: Cash mode requires entering received cash amount (prevent saving with 0)
-		if (registerPaymentMode === "cash" && netBill > 0 && cashReceived <= 0) {
-			showErrorNotice(
-				`Payment amount is missing or less than the bill (Net Bill: Rs. ${netBill.toLocaleString()}, Entered: Rs. 0). Please enter the Cash Received amount (or click Exact), or switch Payment Method to Khata.`
-			);
-			return;
-		}
 
 		setIsSubmittingOrder(true);
 		try {
@@ -1194,16 +1191,7 @@ export function CounterView() {
 				branchId: activeBranchId,
 				orderDate: orderDate || undefined,
 				orderType: customer.type.includes("Wholesale") ? "Wholesale" : "Retail",
-				paymentMethod:
-					registerPaymentMode === "online"
-						? "Online Transfer"
-						: registerPaymentMode === "split"
-						? "Split (Cash + Online)"
-						: registerPaymentMode === "cod"
-						? "COD / Courier"
-						: registerPaymentMode === "credit"
-						? "Credit / Khata"
-						: "Cash on Counter",
+				paymentMethod: saleMethod,
 				courierId: registerPaymentMode === "cod" ? selectedCourierId || null : null,
 				courierName: registerPaymentMode === "cod" ? selectedCourierObj?.name || null : null,
 				courierDeductionPercent: registerPaymentMode === "cod" ? courierDeductionPct : 0,
@@ -2938,6 +2926,7 @@ export function CounterView() {
 											}}
 											className="w-full h-8 px-2 text-xs font-semibold rounded-lg border border-sky-400/50 bg-background text-foreground focus:outline-none focus:ring-1 focus:ring-sky-500 cursor-pointer"
 										>
+											{bankAccounts.length > 0 && <option value="">Choose a receiving bank</option>}
 											{bankAccounts.length === 0 ? (
 												<option value="">No active bank accounts found</option>
 											) : (
@@ -2985,7 +2974,7 @@ export function CounterView() {
 												<div className="min-w-0">
 													<div className="flex items-center gap-1.5">
 														<Badge className="bg-emerald-600 text-white text-[10px] px-1.5 py-0 h-4 font-bold">
-															Verified Slip
+															Uploaded Slip
 														</Badge>
 														<span className="text-[11px] font-bold text-foreground truncate">
 															WhatsApp Receipt Attached
@@ -3109,9 +3098,10 @@ export function CounterView() {
 									</span>
 								</div>
 							)}
+							{cart.length > 0 && paymentIssue && <p role="status" className="text-xs text-amber-700">{paymentIssue}</p>}
 							<Button
 								onClick={() => handleCreateInvoice("print")}
-								disabled={cart.length === 0 || isSubmittingOrder || isUploadingSlip}
+								disabled={!cart.length || cart.some(i => !i.quantity || i.quantity <= 0) || isSubmittingOrder || !!paymentIssue}
 								className="w-full h-10 gap-2 cursor-pointer font-normal"
 							>
 								{isSubmittingOrder ? (

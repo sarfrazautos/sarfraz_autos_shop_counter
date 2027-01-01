@@ -1,5 +1,6 @@
 "use client";
 
+import { saleIssue } from "@/lib/payment-checks";
 import { useState, useEffect, useMemo, useRef } from "react";
 import Link from "next/link";
 import {
@@ -378,6 +379,7 @@ export function OrderEditDialog({
 		}
 
 		const version = ++uploadVersion.current;
+		setPaymentSlipUrl(null);
 		setIsUploadingSlip(true);
 		try {
 			const formData = new FormData();
@@ -433,9 +435,13 @@ export function OrderEditDialog({
 		return () => window.removeEventListener("paste", handlePaste);
 	}, [isOpen]);
 
+	const paymentIssue = isUploadingSlip ? "Wait for the slip to finish uploading." : orderStatus === "Cancelled" ? ""
+		: saleIssue(paymentMethod, cashReceived, onlineReceived, netBill, bankAccounts.find(b => b.id === selectedBankAccountId)?.id, paymentSlipUrl)
+			|| (selectedCustomerId === "walkin" && paymentMethod !== "COD / Courier" && Number(balanceDue.toFixed(2)) > 0 ? "Walk-in customers must pay the full bill." : "");
+
 	const handleSubmit = async (e: React.FormEvent) => {
 		e.preventDefault();
-		if (isUploadingSlip) return window.alert("Wait for the upload to finish.");
+		if (isSubmitting || paymentIssue) return;
 		if (!order) return;
 
 		setIsSubmitting(true);
@@ -443,6 +449,7 @@ export function OrderEditDialog({
 
 		try {
 			await updateOrder(order.id, {
+				editVersion: order.editVersion,
 				customerId: selectedCustomerId,
 				customerName: customerName.trim() || "Walk-in Retail Customer",
 				customerPhone: customerPhone.trim(),
@@ -1221,7 +1228,7 @@ export function OrderEditDialog({
 													<div className="min-w-0">
 														<div className="flex items-center gap-1.5">
 															<Badge className="bg-emerald-600 text-white text-[10px] px-1.5 py-0 h-4 font-bold">
-																Verified Slip
+																Uploaded Slip
 															</Badge>
 															<span className="text-xs font-bold text-foreground truncate">
 																WhatsApp Payment Proof Attached
@@ -1316,9 +1323,10 @@ export function OrderEditDialog({
 								>
 									Cancel
 								</Button>
+								{paymentIssue && <p role="status" className="text-xs text-amber-700">{paymentIssue}</p>}
 								<Button
 									type="submit"
-									disabled={isSubmitting || items.length === 0}
+									disabled={isSubmitting || items.length === 0 || !!paymentIssue}
 									className="text-xs cursor-pointer h-9 px-5 gap-2 font-semibold"
 								>
 									{isSubmitting ? (
