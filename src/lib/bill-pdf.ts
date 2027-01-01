@@ -319,6 +319,10 @@ export async function downloadSaleInvoicePdf(
 		value: fmtMoney(totalPaidOnOrder),
 		color: [4, 120, 87],
 	});
+	if (!isCancelledOrder && totalPaidOnOrder > order.netBill)
+		summaryLines.push({ label: "Of which paid toward old dues", value: fmtMoney(totalPaidOnOrder - order.netBill) });
+	if (!isCancelledOrder && effectiveChange > 0)
+		summaryLines.push({ label: "Change returned", value: fmtMoney(effectiveChange) });
 	if (openingBal !== 0) {
 		summaryLines.push({
 			label: "Previous Balance",

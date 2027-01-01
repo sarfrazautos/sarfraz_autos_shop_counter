@@ -179,6 +179,8 @@ export function OrderTable({
 			`Customer: ${order.customerName} (${order.customerCity})\n` +
 			`Total Bill: Rs. ${order.netBill.toLocaleString()}\n` +
 			`Paid: Rs. ${totalPaid.toLocaleString()}\n` +
+			(!isCancelled && totalPaid > order.netBill ? `Of which paid toward old dues: Rs. ${(totalPaid - order.netBill).toLocaleString()}\n` : "") +
+			(!isCancelled && order.changeReturned ? `Change returned: Rs. ${order.changeReturned.toLocaleString()}\n` : "") +
 			`Balance Due: Rs. ${cumBal.toLocaleString()}\n` +
 			`_Thank you for your business!_`;
 

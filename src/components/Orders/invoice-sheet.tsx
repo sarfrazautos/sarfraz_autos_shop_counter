@@ -208,6 +208,12 @@ export function InvoiceSheet({ order, isOpen, onClose }: InvoiceSheetProps) {
 			? openingBal
 			: openingBal + order.netBill - totalPaidOnOrder;
 
+	const appliedToDues = isCancelledOrder || isCodOrder ? 0 : Math.max(0, Number((totalPaidOnOrder - order.netBill).toFixed(2)));
+	const paymentDetails = [
+		{ amount: appliedToDues, en: "Of which paid toward old dues", ur: "سابقہ بقایا کی ادائیگی" },
+		{ amount: isCancelledOrder ? 0 : effectiveChange, en: "Change returned", ur: "واپس کی گئی رقم" },
+	].filter(line => line.amount > 0);
+
 	// Calculate pagination pages
 	const pages = chunkBillRows(billRows, splitMode === "auto", 10, 12);
 	const totalPages = pages.length;
@@ -647,6 +653,7 @@ ${pages
         </td>
       </tr>
 
+      ${paymentDetails.map(line => `<tr><td class="num-cell" style="text-align:right">${line.amount.toLocaleString()}</td><td colspan="2">${isUrdu ? line.ur : line.en}</td></tr>`).join("")}
       ${
 				openingBal !== 0
 					? `
@@ -749,6 +756,7 @@ ${pages
 				(shippingCharges > 0 ? `*کرایہ / فٹنگ:* +روپے ${shippingCharges.toLocaleString()}\n` : "") +
 				`*کل صافی بل:* روپے ${order.netBill.toLocaleString()}\n` +
 				`*نقد وصولی:* روپے ${totalPaidOnOrder.toLocaleString()}\n` +
+				paymentDetails.map(line => `*${line.ur}:* روپے ${line.amount.toLocaleString()}\n`).join("") +
 				(openingBal !== 0 ? `*سابقہ بقایا:* روپے ${openingBal.toLocaleString()}\n` : "") +
 				`*کل بقایا واجب الادا:* روپے ${cumulativeFinalBalance.toLocaleString()}\n` +
 				`━━━━━━━━━━━━━━━━━━━━\n` +
@@ -769,6 +777,7 @@ ${pages
 				(shippingCharges > 0 ? `*Delivery / Fitting:* +Rs. ${shippingCharges.toLocaleString()}\n` : "") +
 				`*Net Bill:* Rs. ${order.netBill.toLocaleString()}\n` +
 				`*Cash Received:* Rs. ${totalPaidOnOrder.toLocaleString()}\n` +
+				paymentDetails.map(line => `*${line.en}:* Rs. ${line.amount.toLocaleString()}\n`).join("") +
 				(openingBal !== 0 ? `*Opening Balance:* Rs. ${openingBal.toLocaleString()}\n` : "") +
 				`*Final Balance Due:* Rs. ${cumulativeFinalBalance.toLocaleString()}\n` +
 				`━━━━━━━━━━━━━━━━━━━━\n` +
@@ -1135,6 +1144,10 @@ ${pages
 														</td>
 													</tr>
 
+													{paymentDetails.map(line => <tr key={line.en}>
+														<td className="border border-black p-1 text-right font-mono">{line.amount.toLocaleString()}</td>
+														<td colSpan={2} className="border border-black p-1 text-[10px]">{language === "ur" ? line.ur : line.en}</td>
+													</tr>)}
 													{/* Opening Balance if applicable */}
 													{openingBal !== 0 && (
 														<tr className="border-b border-black">

@@ -1,5 +1,6 @@
 "use client";
 
+import { allocateCash } from "@/lib/orders/cash-allocation";
 import { saleIssue } from "@/lib/payment-checks";
 import { useState, useEffect, useMemo, useRef } from "react";
 import Image from "next/image";
@@ -959,9 +960,13 @@ export function CounterView() {
 		: saleIssue(saleMethod, cashReceived, onlineReceived, netBill, bankAccounts.find(b => b.id === selectedBankAccountId)?.id, paymentSlipUrl)
 			|| (customer.id === "walkin" && registerPaymentMode !== "cod" && Number(totalReceived.toFixed(2)) < Number(netBill.toFixed(2)) ? "Walk-in customers must pay the full bill." : "");
 
-	const changeReturn = useMemo(() => {
-		return totalReceived - netBill;
-	}, [totalReceived, netBill]);
+	const previousDues = customer.id && customer.id !== "walkin" ? customer.currentBalance ?? customer.openingBalance ?? 0 : 0;
+	const allocation = allocateCash(netBill,
+		registerPaymentMode === "cash" || registerPaymentMode === "split" ? cashReceived : 0,
+		registerPaymentMode === "online" || registerPaymentMode === "split" ? onlineReceived : 0, previousDues);
+	const balanceChange = registerPaymentMode === "cod" ? 0 : allocation.balanceChange;
+	const remainingDues = Number((previousDues + balanceChange).toFixed(2));
+	const changeReturn = balanceChange > 0 ? -balanceChange : allocation.change;
 
 	const handleUploadSlipFile = async (file: File) => {
 		if (!file.type.startsWith("image/")) {
@@ -1136,7 +1141,7 @@ export function CounterView() {
 				cashReceived: registerPaymentMode === "online" || registerPaymentMode === "credit" || registerPaymentMode === "cod" ? 0 : cashReceived,
 				onlineReceived: registerPaymentMode === "online" ? onlineReceived : registerPaymentMode === "split" ? onlineReceived : 0,
 				netBill: netBill,
-				finalBalance: registerPaymentMode === "cod" ? 0 : changeReturn < 0 ? Math.abs(changeReturn) : 0,
+				finalBalance: balanceChange,
 				discountAmount: discountValue,
 				openingBalance: customer.currentBalance ?? customer.openingBalance ?? 0,
 				status: "Completed",
@@ -1223,12 +1228,12 @@ export function CounterView() {
 				discountAmount: discountValue,
 				shippingCharges: shippingOrFitting,
 				totalAmount: netBill,
-				cashReceived: registerPaymentMode === "online" ? 0 : registerPaymentMode === "credit" ? 0 : cashReceived,
+				cashReceived: registerPaymentMode === "cash" || registerPaymentMode === "split" ? cashReceived : 0,
 				onlineReceived: registerPaymentMode === "online" ? onlineReceived : registerPaymentMode === "split" ? onlineReceived : 0,
 				bankAccountId: (registerPaymentMode === "online" || registerPaymentMode === "split") ? selectedBankAccountId : null,
 				bankAccountName: (registerPaymentMode === "online" || registerPaymentMode === "split") ? selectedBankAccountName : null,
 				changeReturned: changeReturn > 0 ? changeReturn : 0,
-				netBalanceAdded: changeReturn < 0 ? Math.abs(changeReturn) : 0,
+				netBalanceAdded: balanceChange,
 				remarks: schemeRemarks,
 				collectorName: session?.user?.name || "Counter Cashier",
 				createdByUserId: session?.user?.email || "admin@sarfrazautos-counter.com",
@@ -1245,6 +1250,7 @@ export function CounterView() {
 				shippingCharges: savedOrderRes.data.shippingCharges,
 				cashReceived: savedOrderRes.data.cashReceived,
 				onlineReceived: savedOrderRes.data.onlineReceived,
+				openingBalance: savedOrderRes.data.openingBalance ?? previousDues,
 				finalBalance: savedOrderRes.data.netBalanceAdded ?? 0,
 				id: `#${finalInvoiceNo}`,
 				invoiceNumber: finalInvoiceNo,
@@ -1267,9 +1273,9 @@ export function CounterView() {
 			// Automatically clear entire counter page: cart, customer, search, and amounts become zero
 			resetCounter();
 
-			if (action === "print") {
-				setIsInvoiceOpen(true);
-				showFlashNotice(`Order ${finalOrderRecord.invoiceNumber} recorded! Counter cleared for next bill.`);
+			if (action === "print") setIsInvoiceOpen(true);
+			if (allocation.applied > 0 || savedOrderRes.data.appliedToDues) {
+				showFlashNotice(`Order ${finalOrderRecord.invoiceNumber} saved. Previous dues paid: Rs. ${savedOrderRes.data.appliedToDues ?? 0}. Return Rs. ${finalOrderRecord.changeReturned ?? 0}.`);
 			} else {
 				showFlashNotice(`Order ${finalOrderRecord.invoiceNumber} recorded successfully! Counter cleared for next bill.`);
 			}
@@ -3053,7 +3059,7 @@ export function CounterView() {
 											{changeReturn >= 0 ? "Change Due (Return to Customer):" : "Remaining Bill Due (Credit):"}
 										</span>
 										<span className="text-[10px] opacity-80">
-											{changeReturn >= 0 ? "Hand over change" : "Will post to Khata balance"}
+											{allocation.applied > 0 ? `Rs. ${allocation.applied.toLocaleString()} applied to previous dues` : changeReturn > 0 ? "Hand over change" : changeReturn < 0 ? "Will post to Khata balance" : "No change due"}
 										</span>
 									</div>
 									<span className="font-mono font-black text-xl">
@@ -3070,14 +3076,14 @@ export function CounterView() {
 													Net Cumulative Khata Dues
 												</span>
 												<span className="text-[11px] text-neutral-300">
-													Previous Rs. {(customer.currentBalance || 0).toLocaleString()} {changeReturn < 0 ? `+ Rs. ${Math.abs(changeReturn).toLocaleString()}` : ""}
+													Previous Rs. {previousDues.toLocaleString()} {balanceChange !== 0 ? `${balanceChange > 0 ? "+" : "-"} Rs. ${Math.abs(balanceChange).toLocaleString()}` : ""}
 												</span>
 											</div>
 											<span className="font-mono font-black text-amber-400 text-base">
-												Rs. {((customer.currentBalance || 0) + (changeReturn < 0 ? Math.abs(changeReturn) : 0)).toLocaleString()}
+												Rs. {remainingDues.toLocaleString()}
 											</span>
 										</div>
-										{customer.creditLimit && ((customer.currentBalance || 0) + (changeReturn < 0 ? Math.abs(changeReturn) : 0)) > customer.creditLimit && (
+										{customer.creditLimit && remainingDues > customer.creditLimit && (
 											<div className="text-[10px] text-rose-300 font-semibold bg-rose-500/20 px-2 py-0.5 rounded border border-rose-500/40 flex items-center justify-between">
 												<span>⚠️ Exceeds Assigned Credit Limit</span>
 												<span>Limit: Rs. {customer.creditLimit.toLocaleString()}</span>

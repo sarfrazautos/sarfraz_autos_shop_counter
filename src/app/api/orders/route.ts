@@ -1,3 +1,4 @@
+import { allocateCash } from '@/lib/orders/cash-allocation';
 import { claimPayment, paymentKeys, PaymentConflict } from '@/lib/payment-claims';
 import { saleIssue, salePaymentMismatch } from "@/lib/payment-checks";
 import { previousSave, saveOnce } from '@/lib/security/idempotency';
@@ -469,22 +470,11 @@ export async function POST(req: NextRequest) {
       (items[i].unitRate !== undefined && Number(line.unitRate) !== items[i].unitRate) ||
       line.freeQuantity !== items[i].freeQuantity);
     if (mismatch) return NextResponse.json({ success: false, error: 'Price or offer changed for ' + mismatch.productName + '. Refresh and check the bill before collecting payment.' }, { status: 409 });
-    const computedChange = totalPaid > computedTotal ? Number((totalPaid - computedTotal).toFixed(2)) : 0;
-    let computedNetBalanceAdded =
-      isCodCourier
-        ? 0
-        : totalPaid < computedTotal
-        ? Number((computedTotal - totalPaid).toFixed(2))
-        : 0;
-
-    if (targetCustomerId === 'walkin' && !isCodCourier) {
-      if (computedNetBalanceAdded > 0) {
+    if (targetCustomerId === 'walkin' && !isCodCourier && totalPaid < computedTotal) {
         return NextResponse.json(
           { success: false, error: 'Walk-in customers must pay the full order amount.' },
           { status: 400 }
         );
-      }
-      computedNetBalanceAdded = 0;
     }
 
     // Courier validation if COD
@@ -514,6 +504,32 @@ export async function POST(req: NextRequest) {
           })
           .where(eq(products.id, prodId));
       }
+
+      const ledgerId = `CLT-${crypto.randomUUID().slice(0, 12)}`;
+      let openingBalance = 0;
+      let availableDues = 0;
+      if (targetCustomerId !== 'walkin') {
+        const [locked] = await tx.select({ balance: customers.currentBalance }).from(customers)
+          .where(eq(customers.id, targetCustomerId)).for('update');
+        if (!locked) throw new Error('Customer no longer exists.');
+        // For backdated bills, avoid using debts incurred later or already collected.
+        const later = await tx.execute(sql`
+          select coalesce(sum(movement),0) movement, greatest(0,max(running)) reserve
+          from (
+            select debit_amount-credit_amount movement,
+              sum(debit_amount-credit_amount) over (order by transaction_date desc,id desc) running
+            from customer_ledger_transactions
+            where customer_id = ${targetCustomerId} and transaction_type <> 'Opening Balance'
+              and (transaction_date,id) > (${effectiveOrderDate.toISOString()}::timestamp,${ledgerId})
+          ) movements
+        `);
+        const { movement, reserve } = later.rows[0];
+        openingBalance = Number((Number(locked.balance) - Number(movement)).toFixed(2));
+        availableDues = Number(locked.balance) - Number(reserve);
+      }
+      const allocation = allocateCash(computedTotal, cleanCash, cleanOnline, availableDues);
+      const computedChange = allocation.change;
+      const computedNetBalanceAdded = isCodCourier ? 0 : allocation.balanceChange;
 
       await tx.insert(orders).values({
         id: orderId,
@@ -568,7 +584,7 @@ export async function POST(req: NextRequest) {
         });
       }
 
-      const effectivePaidOnOrder = Math.min(totalPaid, computedTotal);
+      const effectivePaidOnOrder = allocation.credit;
 
       if (targetCustomerId === 'walkin') {
         await tx
@@ -608,7 +624,6 @@ export async function POST(req: NextRequest) {
             : undefined,
         }).where(eq(customers.id, existingCust.id)).returning({ currentBalance: customers.currentBalance });
         const postCustBal = Number(updated.currentBalance);
-        const ledgerId = `CLT-${crypto.randomUUID().slice(0, 12)}`;
         await tx.insert(customerLedgerTransactions).values({
           id: ledgerId,
           customerId: existingCust.id,
@@ -681,6 +696,8 @@ export async function POST(req: NextRequest) {
           discountAmount: cleanDiscount,
           shippingCharges: cleanShipping,
           totalAmount: computedTotal,
+          openingBalance,
+          appliedToDues: allocation.applied,
           changeReturned: computedChange,
           netBalanceAdded: computedNetBalanceAdded,
         },

@@ -7,7 +7,7 @@ const { PGlite } = require("@electric-sql/pglite"), { drizzle } = require("drizz
 const { getTableConfig, PgDialect } = require("drizzle-orm/pg-core");
 const pg = new PGlite();
 const session = async () => ({ user: { userType: "admin", email: "admin@example.invalid" } });
-const modules = { "@/lib/session": { requirePermission: session, requireAdmin: session, requireMasterAdmin: session }, "@/lib/r2": { paymentSlipDigest: async (url) => url.includes("missing") ? false : url.split("/").pop() } };
+const modules = { "next/headers": {headers:async()=>new Headers()}, "@/lib/session": { requirePermission: session, requireAdmin: session, requireMasterAdmin: session }, "@/lib/r2": { paymentSlipDigest: async (url) => url.includes("missing") ? false : url.split("/").pop() } };
 // Load the real route handlers with local test substitutes for identity and file storage.
 function load(key) {
     if (modules[key])
@@ -16,7 +16,7 @@ function load(key) {
         throw Error("No external database");
     const o = modules[key] = {}, file = "src/" + key.slice(2) + ".ts";
     const code = ts.transpileModule(fs.readFileSync(file, "utf8"), { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, esModuleInterop: true } }).outputText;
-    new Function("exports", "require", code)(o, k => k.startsWith("@/") ? load(k) : k.startsWith(".") ? load(path.posix.join(path.posix.dirname(key), k)) : require(k));
+    new Function("exports", "require", code)(o, k => modules[k] ?? (k.startsWith("@/") ? load(k) : k.startsWith(".") ? load(path.posix.join(path.posix.dirname(key), k)) : require(k)));
     return o;
 }
 const schema = load("@/schema"), db = drizzle(pg, { schema });
@@ -25,7 +25,7 @@ const get = async (sql) => (await pg.query(sql)).rows;
 // Minimal table fixtures derived from the application schema, with synthetic opening balances.
 async function setup() {
     const dialect = new PgDialect();
-    for (const name of ["bankAccounts", "bankTransactions", "cashRegisterSessions", "cashRegisterEntries", "paymentClaims", "idempotencyKeys", "customerLedgerTransactions", "customers", "orders", "orderItems", "branches", "products", "notifications", "tradeSchemes"]) {
+    for (const name of ["bankAccounts", "bankTransactions", "cashRegisterSessions", "cashRegisterEntries", "paymentClaims", "idempotencyKeys", "customerLedgerTransactions", "customers", "orders", "orderItems", "branches", "products", "notifications", "tradeSchemes", "saleReturns", "saleReturnItems", "financialAuditLogs", "vendors", "vendorLedgerTransactions"]) {
         const t = getTableConfig(schema[name]);
         const cols = t.columns.map(c => {
             let d = c.default;
@@ -143,6 +143,67 @@ async function run() {
         console.error = oldLog;
     }
     check(await totals(), beforeBad);
+    // New bill, prior dues, change, closing and profit use the same saved payment.
+    const date = '2025-03-10';
+    const cashSale = {items:[{productId:'p',quantity:9}], paymentMethod:'Cash on Counter', cashReceived:1000, orderDate:date};
+    const cases = [
+        ['large',50000,1000,0,49900],
+        ['small',50,1000,50,0],
+        ['zero',0,1000,100,0],
+        ['credit',-20,1000,100,-20],
+        ['short',50000,500,0,50400],
+        ['coins',0.28,1000,99.72,0],
+        ['exact',250,900,0,250],
+        ['walkin',0,1000,100,0]
+    ];
+    const invoices = {};
+    let expectedCash = 0;
+    for (const [customerId,opening,cashReceived,change,remaining] of cases) {
+        if (customerId !== "walkin") {
+            await db.insert(schema.customers).values({id:customerId,name:customerId,phone:customerId,currentBalance:String(opening),openingBalance:String(opening)});
+            await db.insert(schema.customerLedgerTransactions).values({id:'open-'+customerId,voucherNumber:'open-'+customerId,customerId,transactionType:'Opening Balance',debitAmount:String(opening),runningBalance:String(opening),transactionDate:new Date('2025-01-01')});
+        }
+        const req = {nextUrl:{pathname:'/api/orders'},headers:new Headers({'idempotency-key':'case-'+customerId}),json:async()=>({...cashSale,customerId,cashReceived})};
+        const response = await load('@/app/api/orders/route').POST(req);
+        const {data,error} = await response.json();
+        if (!response.ok) throw Error(error);
+        invoices[customerId] = data;
+        check([data.openingBalance,data.totalAmount,data.changeReturned,data.appliedToDues],[opening,900,change,Math.max(0,opening-remaining)]);
+        const [posted] = (await pg.query("select c.current_balance,l.debit_amount,l.credit_amount,l.running_balance from customer_ledger_transactions l join customers c on c.id=l.customer_id where l.order_id=$1",[data.orderId])).rows;
+        const retained = Number((cashReceived-change).toFixed(2));
+        check([+posted.current_balance,+posted.debit_amount,+posted.credit_amount,+posted.running_balance],[remaining,900,retained,remaining]);
+        expectedCash += retained;
+    }
+    await expectStatus(sale,{...cashSale,customerId:"large"},200,"case-large");
+    const report = await load("@/app/api/cash-register/route").GET({url:"http://isolated.test/?date="+date});
+    const summary = (await report.json()).data.summary;
+    check([summary.cashSales,summary.cashRecoveries],[expectedCash,0]);
+    const profit = await load("@/app/api/reports/profit/route").GET({nextUrl:new URL("http://isolated.test/?from="+date)});
+    const [day] = await profit.json();
+    check([+day.sales,+day.profit],[900*cases.length,450*cases.length]);
+    const first = invoices.large;
+    async function patchBill(patch) {
+        const [row] = (await pg.query("select xmin::text version from orders where id=$1",[first.orderId])).rows;
+        const res = await load("@/app/api/orders/[id]/route").PATCH({json:async()=>({editVersion:row.version,...patch})},{params:Promise.resolve({id:first.orderId})});
+        if (!res.ok) throw Error(JSON.stringify(await res.json()));
+        return +(await get("select current_balance from customers where id='large'"))[0].current_balance;
+    }
+    check(await patchBill({remarks:"same transaction"}),49900);
+    check(await patchBill({orderStatus:"Cancelled"}),50000);
+    check(await patchBill({orderStatus:"Completed"}),49900);
+    await pg.exec("update bank_accounts set is_active=true");
+    const splitDues = {...split, customerId:"large",orderDate:"2025-03-11",paymentProofUrl:slip(91),cashReceived:140};
+    await expectStatus(sale,splitDues,200);
+    check((await totals())[0].bank,"790.00");
+    check(+(await get("select current_balance from customers where id='large'"))[0].current_balance,49800);
+    const splitSummary = await load("@/app/api/cash-register/route").GET({url:"http://isolated.test/?date=2025-03-11"});
+    check((await splitSummary.json()).data.summary.cashSales,140);
+    await expectStatus(sale,{...cashSale,customerId:"short",orderDate:"2025-02-01",cashReceived:2000},200);
+    const [backdated] = await get("select change_returned,net_balance_added from orders where customer_id='short' and cash_received=2000");
+    check([+backdated.change_returned,+backdated.net_balance_added],[0,-1100]);
+    await expectStatus(sale,{...cashSale,customerId:"zero",orderDate:"2025-03-12",cashReceived:0,paymentMethod:"Credit / Khata"},200);
+    await expectStatus(sale,{...cashSale,customerId:"zero",orderDate:"2025-03-11"},200);
+    check(+(await get("select current_balance from customers where id='zero'"))[0].current_balance,900);
     console.log(checks + " isolated checks passed");
 }
 run().catch(error => { console.error(error); process.exitCode = 1; }).finally(() => pg.close());

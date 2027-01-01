@@ -1,3 +1,4 @@
+import { allocateCash } from '@/lib/orders/cash-allocation';
 import { claimPayment, paymentKeys, PaymentConflict } from '@/lib/payment-claims';
 import { saleIssue, salePaymentMismatch } from "@/lib/payment-checks";
 import { financialChange } from '@/lib/financial-history';
@@ -463,13 +464,21 @@ export async function PATCH(
       }
       if (!isNowCancelled && cleanOnline > 0 && !(patch.bankAccountId !== undefined ? patch.bankAccountId : existing.bankAccountId))
         throw new Error('BAD_INPUT:Choose the receiving bank.');
-      const computedChange = totalPaid > computedTotal ? Number((totalPaid - computedTotal).toFixed(2)) : 0;
+      // Never turn change already returned on an older bill into a new collection.
+      let previousCollection = existing.customerId === targetCustomerId && targetCustomerId !== 'walkin'
+        ? Math.max(0, -Number(existing.netBalanceAdded)) : 0;
+      if (wasCancelled && !isNowCancelled && existing.customerId === targetCustomerId && targetCustomerId !== 'walkin') {
+        const retained = Number(existing.cashReceived) + Number(existing.onlineReceived) - Number(existing.changeReturned);
+        const [customer] = await tx.select({ balance: customers.currentBalance }).from(customers)
+          .where(eq(customers.id, targetCustomerId)).for('update');
+        previousCollection = Math.max(0, Math.min(retained - Number(existing.totalAmount), Number(customer?.balance ?? 0)));
+      }
+      const allocation = allocateCash(computedTotal, cleanCash, cleanOnline, previousCollection);
+      const computedChange = allocation.change;
       let newNetBalance =
         isNowCancelled || isCodCourier
           ? 0
-          : totalPaid < computedTotal
-          ? Number((computedTotal - totalPaid).toFixed(2))
-          : 0;
+          : allocation.balanceChange;
 
       if (targetCustomerId === 'walkin' && !isCodCourier && !isNowCancelled) {
         if (newNetBalance > 0) {
@@ -521,7 +530,7 @@ export async function PATCH(
         .where(eq(orders.id, existing.id));
 
       // 3. Synchronize Customer Khata Ledger atomically (scoped to Sale Invoice)
-      const effectivePaidOnEdit = Math.min(cleanCash + cleanOnline, computedTotal);
+      const effectivePaidOnEdit = allocation.credit;
       const existingLedgerTx = await tx.query.customerLedgerTransactions.findFirst({
         where: and(
           eq(customerLedgerTransactions.orderId, existing.id),
