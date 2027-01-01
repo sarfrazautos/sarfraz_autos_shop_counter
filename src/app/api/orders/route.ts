@@ -71,7 +71,7 @@ export async function GET(req: NextRequest) {
 
     // Fetch 12 orders with items and branch
     const orderRows = await db.query.orders.findMany({
-      extras: { editVersion: sql<string>`xmin::text`.as("edit_version") },
+      extras: { editVersion: sql<string>`"orders"."xmin"::text`.as("edit_version") },
       where: whereClause,
       limit: pageSize,
       offset: offset,
