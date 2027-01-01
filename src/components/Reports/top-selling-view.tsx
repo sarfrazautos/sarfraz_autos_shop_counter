@@ -9,28 +9,11 @@ import {
 	type TopSellingSummary,
 	type TopOrderItem,
 } from "@/lib/api/reports/reports-api";
-import {
-	TrendingUp,
-	Calendar,
-	Filter,
-	RotateCw,
-	Printer,
-	SlidersHorizontal,
-	Sparkles,
-	Bike,
-	Layers,
-	ChevronRight,
-	ShoppingBag,
-} from "lucide-react";
+import { Printer, RotateCw, ChevronRight } from "lucide-react";
+import { Card } from "@/components/ui/card";
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Button } from "@/components/ui/button";
-import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
-import {
-	Tooltip,
-	TooltipContent,
-	TooltipProvider,
-	TooltipTrigger,
-} from "@/components/ui/tooltip";
 import {
 	Select,
 	SelectContent,
@@ -85,12 +68,14 @@ export function TopSellingView() {
 	const [selectedCategory, setSelectedCategory] = useState<string>("All Categories");
 	const [startDate, setStartDate] = useState<string>("");
 	const [endDate, setEndDate] = useState<string>("");
-	const [limit, setLimit] = useState<number>(50);
+	const [limit, setLimit] = useState(25);
+	const [view, setView] = useState("products");
 
 	// TanStack query
 	const {
 		data: reportResponse,
 		isLoading,
+		isError,
 		isFetching,
 		refetch,
 	} = useQuery({
@@ -136,254 +121,75 @@ export function TopSellingView() {
 	const currentPresetLabel =
 		TIME_PRESETS.find((p) => p.id === timeRange)?.label || "Selected Period";
 
-	const handlePrint = () => {
-		if (typeof window !== "undefined") {
-			window.print();
-		}
-	};
-
+	const period = timeRange === "custom" ? [startDate || "Start", endDate || "Today"].join(" – ") : currentPresetLabel;
 	return (
-		<div className="space-y-6">
-			{/* 1. TOP HEADER & BREADCRUMBS */}
-			<div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 border-b pb-5">
+		<main className="@container mx-auto w-full min-w-0 max-w-[1600px] space-y-5 pb-8">
+			<header className="flex flex-wrap items-center justify-between gap-3">
 				<div>
-					<div className="flex items-center gap-2 text-xs text-muted-foreground mb-1">
-						<Link href="/dashboard" className="hover:text-foreground">
-							Dashboard
-						</Link>
-						<ChevronRight className="size-3" />
-						<Link href="/dashboard/orders" className="hover:text-foreground">
-							Sales
-						</Link>
-						<ChevronRight className="size-3" />
-						<span className="text-foreground font-medium">Top Selling Analytics</span>
-					</div>
-					<div className="flex items-center gap-3">
-						<div className="size-10 rounded-xl bg-primary/10 text-primary flex items-center justify-center shrink-0 shadow-2xs">
-							<TrendingUp className="size-5" />
-						</div>
-						<div>
-							<h1 className="text-xl sm:text-2xl font-bold font-heading text-foreground flex items-center gap-2">
-								Most Selling Products & Orders
-								<Badge className="bg-primary/15 text-primary border-primary/20 text-xs">
-									Sales Insights
-								</Badge>
-							</h1>
-							<p className="text-xs text-muted-foreground mt-0.5">
-								Discover which products sell highest in volume, earn peak revenue, and see largest sealed customer invoices.
-							</p>
-						</div>
-					</div>
+					<nav aria-label="Breadcrumb" className="mb-1 flex items-center gap-1 text-xs text-muted-foreground print:hidden">
+						<Link href="/dashboard">Dashboard</Link><ChevronRight className="size-3" />
+						<Link href="/dashboard/orders">Sales</Link>
+					</nav>
+					<h1 className="text-2xl font-semibold tracking-tight">Top selling products</h1>
 				</div>
-
-				<div className="flex items-center gap-2 flex-wrap">
-					<TooltipProvider>
-						<Tooltip>
-							<TooltipTrigger
-								render={
-									<Button
-										variant="outline"
-										size="icon"
-										aria-label="Refresh"
-										onClick={() => refetch()}
-										disabled={isFetching}
-										className="size-9 cursor-pointer hover:bg-muted"
-									/>
-								}
-							>
-								<RotateCw className={`size-3.5 ${isFetching ? "animate-spin" : ""}`} />
-							</TooltipTrigger>
-							<TooltipContent className="text-xs">Refresh</TooltipContent>
-						</Tooltip>
-
-						<Tooltip>
-							<TooltipTrigger
-								render={
-									<Button
-										variant="outline"
-										size="icon"
-										aria-label="Print Report"
-										onClick={handlePrint}
-										className="size-9 cursor-pointer hover:bg-muted"
-									/>
-								}
-							>
-								<Printer className="size-3.5" />
-							</TooltipTrigger>
-							<TooltipContent className="text-xs">Print Report</TooltipContent>
-						</Tooltip>
-					</TooltipProvider>
+				<div className="flex gap-2 print:hidden">
+					<Button variant="outline" size="sm" disabled={isFetching} onClick={() => refetch()}>
+						<RotateCw className={isFetching ? "animate-spin" : ""} />Refresh
+					</Button>
+					<Button variant="outline" size="sm" onClick={() => window.print()}><Printer />Print</Button>
 				</div>
-			</div>
+			</header>
 
-			{/* 2. TIME RANGE PILLS & SECONDARY FILTERS */}
-			<div className="rounded-2xl border bg-card p-4 sm:p-5 shadow-xs space-y-4">
-				{/* Preset Time Range Pills */}
-				<div className="flex items-center justify-between flex-wrap gap-2 pb-3 border-b">
-					<div className="flex items-center gap-1.5 overflow-x-auto py-1 max-w-full">
-						<span className="text-xs font-bold uppercase tracking-wider text-muted-foreground mr-1.5 flex items-center gap-1">
-							<Calendar className="size-3.5" />
-							Period:
-						</span>
-						{TIME_PRESETS.map((preset) => {
-							const isActive = timeRange === preset.id;
-							return (
-								<button
-									key={preset.id}
-									type="button"
-									onClick={() => setTimeRange(preset.id)}
-									className={`px-3 py-1.5 text-xs font-bold rounded-xl transition-all cursor-pointer whitespace-nowrap ${
-										isActive
-											? "bg-primary text-primary-foreground shadow-2xs scale-[1.02]"
-											: "bg-muted/60 text-muted-foreground hover:bg-muted hover:text-foreground"
-									}`}
-								>
-									{preset.label}
-								</button>
-							);
-						})}
-					</div>
-
-					<div className="flex items-center gap-2">
-						<span className="text-xs text-muted-foreground">Rows:</span>
-						<Select value={String(limit)} onValueChange={(val) => { if (val) setLimit(Number(val)); }}>
-							<SelectTrigger className="w-20 h-8 text-xs font-semibold bg-background">
-								<SelectValue />
-							</SelectTrigger>
-							<SelectContent>
-								<SelectItem value="25" className="text-xs">25</SelectItem>
-								<SelectItem value="50" className="text-xs">50</SelectItem>
-								<SelectItem value="100" className="text-xs">100</SelectItem>
-							</SelectContent>
-						</Select>
-					</div>
+			<Card className="gap-3 p-4 shadow-xs print:hidden">
+				<div className="grid grid-cols-1 gap-3 @min-[410px]:grid-cols-2 @min-[850px]:grid-cols-[1fr_1fr_1.15fr_1.3fr_6rem]">
+					<Filter label="Period" value={timeRange} options={TIME_PRESETS} change={setTimeRange} />
+					<Filter label="Rank by" value={sortBy} change={v => setSortBy(v as typeof sortBy)}
+						options={[{id:"quantity",label:"Units sold"},{id:"revenue",label:"Revenue"},{id:"orders",label:"Invoices"}]} />
+					<Filter label="Bike model" value={selectedModel} change={setSelectedModel} options={choices(BIKE_MODELS)} />
+					<Filter label="Category" value={selectedCategory} change={setSelectedCategory} options={choices(CATEGORIES)} />
+					<Filter label="Products" value={String(limit)} change={v => setLimit(Number(v))} options={choices(["25","50","100"])} />
 				</div>
-
-				{/* Custom Date Inputs (if 'custom' selected) */}
 				{timeRange === "custom" && (
-					<div className="p-3 rounded-xl border bg-muted/30 flex items-center gap-3 flex-wrap animate-in fade-in">
-						<div className="flex items-center gap-2 text-xs">
-							<span className="font-semibold text-muted-foreground">From Date:</span>
-							<Input
-								type="date"
-								value={startDate}
-								onChange={(e) => setStartDate(e.target.value)}
-								className="h-8 text-xs bg-background w-36"
-							/>
-						</div>
-						<div className="flex items-center gap-2 text-xs">
-							<span className="font-semibold text-muted-foreground">To Date:</span>
-							<Input
-								type="date"
-								value={endDate}
-								onChange={(e) => setEndDate(e.target.value)}
-								className="h-8 text-xs bg-background w-36"
-							/>
-						</div>
+					<div className="flex flex-wrap gap-3 border-t pt-3 text-xs font-medium">
+						<label className="grid gap-1">From<Input type="date" value={startDate} max={endDate || undefined} onChange={e=>setStartDate(e.target.value)} /></label>
+						<label className="grid gap-1">To<Input type="date" value={endDate} min={startDate || undefined} onChange={e=>setEndDate(e.target.value)} /></label>
 					</div>
 				)}
+			</Card>
 
-				{/* Secondary Filters Bar */}
-				<div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-					{/* Sort Metric */}
-					<div className="space-y-1">
-						<label className="text-xs font-semibold text-muted-foreground flex items-center gap-1.5">
-							<SlidersHorizontal className="size-3 text-primary" />
-							Rank Best Sellers By:
-						</label>
-						<Select
-							value={sortBy}
-							onValueChange={(val) => setSortBy(val as "quantity" | "revenue" | "orders")}
-						>
-							<SelectTrigger className="w-full h-9 text-xs font-semibold bg-background">
-								<SelectValue />
-							</SelectTrigger>
-							<SelectContent>
-								<SelectItem value="quantity" className="text-xs">
-									📦 Highest Units Sold (Pcs)
-								</SelectItem>
-								<SelectItem value="revenue" className="text-xs">
-									💰 Highest Sales Revenue (PKR)
-								</SelectItem>
-								<SelectItem value="orders" className="text-xs">
-									🧾 Most Frequently Invoiced
-								</SelectItem>
-							</SelectContent>
-						</Select>
-					</div>
-
-					{/* Bike Model Filter */}
-					<div className="space-y-1">
-						<label className="text-xs font-semibold text-muted-foreground flex items-center gap-1.5">
-							<Bike className="size-3 text-primary" />
-							Bike Model:
-						</label>
-						<Select value={selectedModel} onValueChange={(val) => { if (val) setSelectedModel(val); }}>
-							<SelectTrigger className="w-full h-9 text-xs font-semibold bg-background">
-								<SelectValue />
-							</SelectTrigger>
-							<SelectContent>
-								{BIKE_MODELS.map((m) => (
-									<SelectItem key={m} value={m} className="text-xs">
-										{m}
-									</SelectItem>
-								))}
-							</SelectContent>
-						</Select>
-					</div>
-
-					{/* Category Filter */}
-					<div className="space-y-1">
-						<label className="text-xs font-semibold text-muted-foreground flex items-center gap-1.5">
-							<Layers className="size-3 text-primary" />
-							Product Category:
-						</label>
-						<Select value={selectedCategory} onValueChange={(val) => { if (val) setSelectedCategory(val); }}>
-							<SelectTrigger className="w-full h-9 text-xs font-semibold bg-background">
-								<SelectValue />
-							</SelectTrigger>
-							<SelectContent>
-								{CATEGORIES.map((c) => (
-									<SelectItem key={c} value={c} className="text-xs">
-										{c}
-									</SelectItem>
-								))}
-							</SelectContent>
-						</Select>
-					</div>
+			{isLoading ? <TopSellingSkeleton /> : isError ? (
+				<Card className="p-6 text-center" role="alert">Could not load sales. Use Refresh to try again.</Card>
+			) : <>
+				<TopSellingKpiCards summary={summary} highlights={highlights} period={period} />
+				<Tabs value={view} onValueChange={v => setView(String(v))} className="print:hidden">
+					<TabsList aria-label="Sales reports" className="w-full @min-[460px]:w-fit">
+						<TabsTrigger value="products">Products</TabsTrigger>
+						<TabsTrigger value="orders">Largest orders</TabsTrigger>
+						<TabsTrigger value="details">Breakdown</TabsTrigger>
+					</TabsList>
+				</Tabs>
+				<div className={view === "products" ? "" : "hidden print:block"}>
+					<TopSellingTable products={topSellingProducts} sortBy={sortBy} onSortChange={setSortBy} periodLabel={period} />
 				</div>
-			</div>
-
-			{/* 3. DYNAMIC CONTENT OR SKELETON */}
-			{isLoading ? (
-				<TopSellingSkeleton />
-			) : (
-				<div className="space-y-6">
-					{/* KPI Summary Cards */}
-					<TopSellingKpiCards summary={summary} highlights={highlights} />
-
-					{/* Main Grid: Products Table (2/3) + Top Invoices (1/3) */}
-					<div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-						<div className="lg:col-span-2">
-							<TopSellingTable
-								products={topSellingProducts}
-								sortBy={sortBy}
-								onSortChange={(metric) => setSortBy(metric)}
-								periodLabel={currentPresetLabel}
-							/>
-						</div>
-
-						<div className="lg:col-span-1">
-							<TopOrdersCard
-								topOrders={topOrders}
-								categoryBreakdown={categoryBreakdown}
-								bikeModelBreakdown={bikeModelBreakdown}
-								periodLabel={currentPresetLabel}
-							/>
-						</div>
-					</div>
-				</div>
-			)}
-		</div>
+				<TopOrdersCard view={view} topOrders={topOrders} categoryBreakdown={categoryBreakdown}
+					bikeModelBreakdown={bikeModelBreakdown} periodLabel={period} />
+			</>}
+		</main>
 	);
+}
+
+const choices = (values: string[]) => values.map(label => ({id:label, label}));
+
+function Filter({label, value, options, change}: {
+	label: string; value: string; options: typeof TIME_PRESETS; change: (value:string)=>void;
+}) {
+	return <div className="grid min-w-0 gap-1.5">
+		<span className="text-xs font-medium text-muted-foreground">{label}</span>
+		<Select value={value} onValueChange={v => { if (v) change(v); }}>
+			<SelectTrigger aria-label={label} className="w-full min-w-0 data-[size=default]:h-9">
+				<SelectValue>{options.find(o=>o.id===value)?.label}</SelectValue>
+			</SelectTrigger>
+			<SelectContent>{options.map(o=><SelectItem key={o.id} value={o.id}>{o.label}</SelectItem>)}</SelectContent>
+		</Select>
+	</div>;
 }

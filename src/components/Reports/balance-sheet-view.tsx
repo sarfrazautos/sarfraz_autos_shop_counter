@@ -1,22 +1,22 @@
 "use client";
 
 
-import { useQuery } from "@tanstack/react-query";
+import { useEffect, useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
-import {
-	Package,
-	ArrowUpRight,
-	ArrowDownLeft,
-	Scale,
-	Printer,
-	RefreshCw,
-	Building2,
-	Users,
-	Truck,
-	AlertTriangle,
-} from "lucide-react";
+import { AlertTriangle, ArrowUpRight, Printer, RefreshCw, Search } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
+import { Card } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
+import { Skeleton } from "@/components/ui/skeleton";
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+
+const money = new Intl.NumberFormat("en-PK", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const timestamp = new Intl.DateTimeFormat("en-GB", {
+	timeZone: "Asia/Karachi", day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit",
+});
 
 interface BalanceSheetData {
 	summary: {
@@ -39,29 +39,58 @@ interface BalanceSheetData {
 		totalAssets: number;
 		netPosition: number;
 	};
-	vendors: Array<{
-		id: string;
-		name: string;
-		phone: string;
-		city: string;
-		openingBalance: number;
-		currentBalance: number;
-	}>;
-	customers: Array<{
-		id: string;
-		name: string;
-		phone: string;
-		city: string;
-		route: string;
-		salesman: string;
-		openingBalance: number;
-		currentBalance: number;
-	}>;
+}
+
+type Group = "customers" | "vendors";
+type Account = {
+	id: string; name: string; city: string; phone: string;
+	currentBalance: number; openingBalance: number;
+	route?: string; salesman?: string;
+};
+type AccountPage = { accounts: Account[]; total: number; pageSize: number };
+type PrintRows = Record<Group, Account[]>;
+
+async function getPage(group: Group, page: number, search = "", signal?: AbortSignal): Promise<AccountPage> {
+	const params = new URLSearchParams({group, page: String(page), search});
+	const res = await fetch("/api/reports/balance-sheet?" + params, {signal});
+	if (!res.ok) throw Error("Failed to load accounts");
+	return res.json();
+}
+
+async function printGroup(group: Group) {
+	const first = await getPage(group, 1);
+	const rows = first.accounts;
+	for (let page = 2; page <= Math.ceil(first.total / first.pageSize); page++) {
+		rows.push(...(await getPage(group, page)).accounts);
+	}
+	if (rows.length !== first.total || new Set(rows.map(r=>r.id)).size !== first.total) throw Error("Accounts changed");
+	return rows;
 }
 
 export function BalanceSheetView() {
+	const client = useQueryClient();
+	const [printing,setPrinting] = useState(false);
+	const [printError,setPrintError] = useState(false);
+	const [printRows,setPrintRows] = useState<PrintRows | null>(null);
+	useEffect(() => {
+		if (!printRows) return;
+		window.print();
+		setPrintRows(null);
+		setPrinting(false);
+	}, [printRows]);
 
-	const { data, isLoading, isFetching, refetch } = useQuery<{ success: boolean; data: BalanceSheetData }>({
+	async function printAll() {
+		setPrinting(true);
+		setPrintError(false);
+		try {
+			const [customers,vendors] = await Promise.all([printGroup("customers"), printGroup("vendors")]);
+			setPrintRows({customers,vendors});
+		} catch {
+			setPrintError(true);
+			setPrinting(false);
+		}
+	}
+	const { data, isLoading, isError, isFetching, dataUpdatedAt } = useQuery<{ success: boolean; data: BalanceSheetData }>({
 		queryKey: ["reports", "balance-sheet"],
 		queryFn: async () => {
 			const res = await fetch("/api/reports/balance-sheet");
@@ -75,233 +104,210 @@ export function BalanceSheetView() {
 	const s = report?.summary;
 
 	return (
-		<div className="flex flex-col gap-6 w-full max-w-[1600px] mx-auto pb-16">
-			{/* HEADER */}
-			<div className="rounded-2xl border bg-card p-4 sm:p-5 shadow-xs flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-				<div className="flex items-center gap-3">
-					<div className="size-11 rounded-xl bg-primary/10 text-primary flex items-center justify-center shrink-0">
-						<Scale className="size-6" />
+		<main className="@container w-full min-w-0 space-y-5 pb-8">
+			<header className="flex flex-wrap items-center justify-between gap-3">
+				<div>
+					<h1 className="text-2xl font-semibold tracking-tight">Business balance sheet</h1>
+					<p className="mt-1 text-xs text-muted-foreground">
+						All amounts in PKR{dataUpdatedAt > 0 && " · Updated " + timestamp.format(dataUpdatedAt) + " PKT"}
+					</p>
+				</div>
+				<div className="flex gap-2 print:hidden">
+					<Button variant="outline" size="sm" disabled={isFetching} onClick={() => client.invalidateQueries({queryKey:["reports","balance-sheet"]})}>
+						<RefreshCw className={isFetching ? "animate-spin" : ""} />Refresh
+					</Button>
+					<Button variant="outline" size="sm" disabled={!s || printing} onClick={printAll}><Printer />{printing ? "Preparing…" : "Print all"}</Button>
+				</div>
+			</header>
+			{printError && <p role="alert">Could not prepare all accounts. Refresh and try again.</p>}
+			{isError && <p role="alert" className="rounded-lg border p-4 text-sm text-destructive">
+				{s ? "Refresh failed. Showing the last available balances." : "Could not load balances. Please try Refresh."}
+			</p>}
+			{isLoading && <div role="status" aria-label="Loading balances" className="space-y-5">
+				<Skeleton className="h-28 w-full" /><Skeleton className="h-64 w-full" /><Skeleton className="h-56 w-full" />
+			</div>}
+			{s && report && <>
+				<Overview summary={s} />
+				{s.negativeStockItemsCount > 0 && (
+					<div className="flex flex-wrap items-center gap-3 rounded-xl border border-amber-500/30 bg-amber-500/5 px-4 py-3 text-sm">
+						<AlertTriangle className="size-4 text-amber-700 dark:text-amber-400" />
+						<p className="min-w-0 flex-1 basis-60">
+							<strong>Negative stock</strong> · {s.negativeStockItemsCount} products, {s.negativeStockUnits.toLocaleString()} units sold before purchase entry.
+						</p>
+						<Button size="sm" variant="outline" className="print:hidden" nativeButton={false}
+							render={<Link href="/dashboard/purchases/new" />}>New purchase bill<ArrowUpRight /></Button>
 					</div>
+				)}
+				<Accounts report={report} printRows={printRows} />
+			</>}
+		</main>
+	);
+}
+
+function Overview({summary: s}: {summary: BalanceSheetData["summary"]}) {
+	const liabilities = s.totalVendorPayable + s.customerAdvances;
+	const metrics = [
+		["Total assets", s.totalAssets],
+		["Total liabilities", liabilities],
+		["Net business position", s.netPosition],
+	] as const;
+	return <>
+		<Card className="gap-0 py-0 shadow-xs">
+			<dl className="grid divide-y @min-[720px]:grid-cols-3 @min-[720px]:divide-x @min-[720px]:divide-y-0">
+				{metrics.map(([label,value]) => (
+					<div key={label} className="@container px-5 py-4 last:bg-muted/40">
+						<dt className="text-sm font-medium text-muted-foreground">{label}</dt>
+						<dd className={"mt-1 text-[clamp(1rem,8cqw,1.75rem)] font-semibold tracking-tight tabular-nums " +
+							(value < 0 ? "text-destructive" : "")}>{money.format(value)}</dd>
+					</div>
+				))}
+			</dl>
+		</Card>
+		<div className="grid gap-4 @min-[780px]:grid-cols-2">
+			<Card className="gap-3 px-5 shadow-xs">
+				<h2 className="font-semibold">Assets</h2>
+				<dl className="divide-y">
+					<Amount label="Stock at cost" value={s.totalStockCostValue} />
+					<Amount label="Customer receivables" value={s.totalCustomerReceivable} />
+					<Amount label="Courier receivables" value={s.totalCourierReceivable} />
+					<Amount label="Advances paid to vendors" value={s.vendorAdvances} />
+					<Amount label="Cash in hand" value={s.totalCashInHand} />
+					<Amount label="Bank balances" value={s.totalBankBalance} />
+				</dl>
+			</Card>
+			<Card className="gap-3 px-5 shadow-xs">
+				<h2 className="font-semibold">Liabilities</h2>
+				<dl className="divide-y">
+					<Amount label="Vendor payables" value={s.totalVendorPayable} />
+					<Amount label="Advances from customers" value={s.customerAdvances} />
+				</dl>
+				<div className="mt-auto rounded-lg bg-muted/40 px-4 py-3">
+					<h3 className="mb-1 font-medium">Stock valuation</h3>
+					<dl>
+						<Amount label="Units in stock" text={s.totalStockUnits.toLocaleString()} />
+						<Amount label="Wholesale value" value={s.totalStockWholesaleValue} />
+					</dl>
+					<p className="text-xs text-muted-foreground">Only the cost of stock is included in assets.</p>
+				</div>
+			</Card>
+		</div>
+	</>;
+}
+
+function Amount({label,value,text}: {label: string; value?: number; text?: string}) {
+	return <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 py-2">
+		<dt className="text-muted-foreground">{label}</dt>
+		<dd className="ml-auto font-medium tabular-nums">{text ?? (value == null ? "—" : money.format(value))}</dd>
+	</div>;
+}
+
+function Accounts({report, printRows}: {report: BalanceSheetData; printRows: PrintRows | null}) {
+	const [view,setView] = useState<Group>("customers");
+	const [query,setQuery] = useState("");
+	const [term,setTerm] = useState("");
+	const [page,setPage] = useState(1);
+	const s = report.summary;
+	useEffect(() => {
+		if (term === query.trim()) return;
+		const timer = setTimeout(() => { setTerm(query.trim()); setPage(1); }, 350);
+		return () => clearTimeout(timer);
+	}, [query,term]);
+	const list = useQuery({
+		queryKey: ["reports","balance-sheet",view,page,term],
+		queryFn: ({signal}) => getPage(view,page,term,signal),
+		staleTime: 120000,
+	});
+	const count = list.data?.total ?? 0;
+	const size = list.data?.pageSize ?? 25;
+	const pages = Math.ceil(count/size);
+	const pending = list.isLoading || term !== query.trim();
+	useEffect(() => {
+		if (list.data && page > 1 && !list.data.accounts.length) setPage(1);
+	}, [list.data,page]);
+	return <Card className="gap-0 py-0 shadow-xs">
+		<div className="flex flex-wrap items-center justify-between gap-3 border-b p-4 print:hidden">
+			<Tabs value={view} onValueChange={v => { setView(v === "vendors" ? "vendors" : "customers"); setPage(1); setTerm(""); setQuery(""); }}>
+				<TabsList aria-label="Account type">
+					<TabsTrigger value="customers">Customers</TabsTrigger>
+					<TabsTrigger value="vendors">Vendors</TabsTrigger>
+				</TabsList>
+			</Tabs>
+			<div className="relative w-full @min-[600px]:w-72">
+				<Search className="absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+				<Input type="search" maxLength={120} aria-label="Search accounts" placeholder="Search name, city or phone" className="pl-9"
+					value={query} onChange={e => setQuery(e.target.value)} />
+			</div>
+		</div>
+		{(["customers","vendors"] as const).map(group => {
+			const customers = group === "customers";
+			const due = customers ? s.activeCustomersWithReceivable : s.activeVendorsWithPayable;
+			if (!printRows && group !== view) return null;
+			const rows = printRows?.[group] ?? list.data?.accounts ?? [];
+			const total = customers ? s.totalCustomersCount : s.totalVendorsCount;
+			return <section key={group} className={group === view ? "" : "hidden print:block"}>
+				<div className="flex flex-wrap items-center justify-between gap-2 px-4 py-3">
 					<div>
-						<div className="flex items-center gap-2">
-							<h1 className="font-heading text-2xl font-bold tracking-tight text-foreground">
-								Business Balance Sheet
-							</h1>
-							<Badge variant="outline" className="text-[10px] py-0 px-2 font-mono">
-								Live Valuation
-							</Badge>
-						</div>
-						<p className="text-xs text-muted-foreground mt-0.5">
-							Real-time summary of Warehouse Stock Value, Vendor Payables (Dena Hai), and Customer Receivables (Lena Hai).
+						<h2 className="font-semibold">{customers ? "Customer receivables" : "Vendor payables"}</h2>
+						<p className="text-xs text-muted-foreground">
+							{due} of {total} accounts with dues
+							{term && !pending && !list.isError && <span className="print:hidden"> · {count} matches</span>}
 						</p>
 					</div>
-				</div>
-
-				<div className="flex items-center gap-2 flex-wrap print:hidden">
-
-					<Button
-						type="button"
-						variant="outline"
-						size="sm"
-						onClick={() => refetch()}
-						disabled={isFetching}
-						className="h-9 px-3 gap-1.5 text-xs font-semibold cursor-pointer"
-					>
-						<RefreshCw className={`size-3.5 ${isFetching ? "animate-spin" : ""}`} />
-						Refresh
-					</Button>
-
-					<Button
-						type="button"
-						size="sm"
-						onClick={() => window.print()}
-						className="h-9 px-3.5 gap-1.5 text-xs font-semibold cursor-pointer"
-					>
-						<Printer className="size-3.5" />
-						Print Balance Sheet
+					<Button size="sm" variant="outline" nativeButton={false} className="print:hidden"
+						render={<Link href={customers ? "/dashboard/ledger" : "/dashboard/vendors"} />}>
+						{customers ? "Open ledger" : "Manage vendors"}<ArrowUpRight />
 					</Button>
 				</div>
-			</div>
-
-			{isLoading && !report ? (
-				<div className="rounded-2xl border bg-card p-12 text-center text-xs text-muted-foreground">
-					Calculating live stock value, vendor payables, and customer receivables...
-				</div>
-			) : s ? (
-				<>
-					{/* 4 PRIMARY KPI CARDS */}
-					<div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-						{/* 1. Stock Value */}
-						<div className="rounded-2xl border bg-card p-4 sm:p-5 shadow-xs space-y-1.5">
-							<div className="flex items-center justify-between">
-								<span className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
-									Total Stock Value (Cost)
-								</span>
-								<Package className="size-4 text-primary" />
-							</div>
-							<div className="text-2xl font-mono font-black text-foreground">
-								Rs. {s.totalStockCostValue.toLocaleString()}
-							</div>
-							<p className="text-[11px] text-muted-foreground">
-								{s.totalStockUnits.toLocaleString()} units • Sale Value:{" "}
-								<strong className="text-foreground">Rs. {s.totalStockWholesaleValue.toLocaleString()}</strong>
-							</p>
-						</div>
-
-						{/* 2. Customer Receivables */}
-						<div className="rounded-2xl border bg-card p-4 sm:p-5 shadow-xs space-y-1.5">
-							<div className="flex items-center justify-between">
-								<span className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
-									Customer Receivables (Lena Hai)
-								</span>
-								<ArrowDownLeft className="size-4 text-emerald-600" />
-							</div>
-							<div className="text-2xl font-mono font-black text-emerald-600 dark:text-emerald-400">
-								Rs. {s.totalCustomerReceivable.toLocaleString()}
-							</div>
-							<p className="text-[11px] text-muted-foreground">
-								{s.activeCustomersWithReceivable} active accounts with dues (of {s.totalCustomersCount})
-							</p>
-						</div>
-
-						{/* 3. Vendor Payables */}
-						<div className="rounded-2xl border bg-card p-4 sm:p-5 shadow-xs space-y-1.5">
-							<div className="flex items-center justify-between">
-								<span className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
-									Vendor Payables (Dena Hai)
-								</span>
-								<ArrowUpRight className="size-4 text-rose-600" />
-							</div>
-							<div className="text-2xl font-mono font-black text-rose-600 dark:text-rose-400">
-								Rs. {s.totalVendorPayable.toLocaleString()}
-							</div>
-							<p className="text-[11px] text-muted-foreground">
-								{s.activeVendorsWithPayable} suppliers with balance (of {s.totalVendorsCount})
-							</p>
-						</div>
-
-						{/* 4. Net Business Position */}
-						<div className="rounded-2xl border-2 border-primary/30 bg-primary/5 p-4 sm:p-5 shadow-xs space-y-1.5">
-							<div className="flex items-center justify-between">
-								<span className="text-[11px] font-bold uppercase tracking-wider text-primary">
-									Net Business Position
-								</span>
-								<Scale className="size-4 text-primary" />
-							</div>
-							<div className="text-2xl font-mono font-black text-foreground">
-								Rs. {s.netPosition.toLocaleString()}
-							</div>
-							<p className="text-[11px] text-muted-foreground">
-								(Stock + Receivables + Courier + Cash: Rs. {(s.totalCashInHand || 0).toLocaleString()} + Bank: Rs. {(s.totalBankBalance || 0).toLocaleString()}) + supplier advances Rs. {s.vendorAdvances.toLocaleString()} − payables − customer advances Rs. {s.customerAdvances.toLocaleString()}
-							</p>
-						</div>
-					</div>
-
-					{/* NEGATIVE STOCK ALERT IF ANY */}
-					{s.negativeStockItemsCount > 0 && (
-						<div className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
-							<div className="flex items-center gap-2 text-amber-900 dark:text-amber-300 font-semibold">
-								<AlertTriangle className="size-4 text-amber-600 shrink-0" />
-								<span>
-									{s.negativeStockItemsCount} product lines have minus stock ({s.negativeStockUnits} units sold before purchase entry).
-								</span>
-							</div>
-							<Link href="/dashboard/purchases/new" className="text-xs font-bold text-primary hover:underline shrink-0">
-								Load into Purchase Bill →
-							</Link>
-						</div>
-					)}
-
-					{/* 2-COLUMN VENDOR PAYABLES & CUSTOMER RECEIVABLES */}
-					<div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-						{/* Vendors Payable Table */}
-						<div className="rounded-2xl border bg-card shadow-xs overflow-hidden">
-							<div className="p-4 border-b bg-muted/20 flex items-center justify-between">
-								<div className="flex items-center gap-2">
-									<Truck className="size-4 text-rose-600" />
-									<h3 className="text-sm font-bold text-foreground">
-										Vendor Payables ({report?.vendors.length || 0})
-									</h3>
+				<Table className="border-t text-sm tabular-nums @max-[680px]:block print:table">
+					<TableHeader className="bg-muted/50 @max-[680px]:hidden print:table-header-group">
+						<TableRow>
+							<TableHead className="pl-4">{customers ? "Customer" : "Vendor"}</TableHead>
+							{customers && <TableHead>Collector</TableHead>}
+							<TableHead className="text-right">Opening balance</TableHead>
+							<TableHead className="text-right">Current balance</TableHead>
+							<TableHead className="pr-4 text-right">Status</TableHead>
+						</TableRow>
+					</TableHeader>
+					<TableBody className="@max-[680px]:block print:table-row-group">
+						{(!pending || printRows) && rows.map(row => <TableRow key={row.id}
+							className="@max-[680px]:grid @max-[680px]:grid-cols-2 @max-[680px]:p-2 print:table-row">
+							<TableCell className="col-span-full whitespace-normal py-3 pl-4 [overflow-wrap:anywhere] @max-[680px]:pl-2">
+								<div className="font-semibold">{row.name}</div>
+								<div className="mt-1 text-xs text-muted-foreground">
+									{["route" in row ? row.route : null,row.city,row.phone].filter(v=>v && v!=="--").join(" · ")}
 								</div>
-								<Link href="/dashboard/vendors" className="text-xs font-semibold text-primary hover:underline">
-									Manage Vendors →
-								</Link>
-							</div>
-							<div className="overflow-x-auto max-h-96 overflow-y-auto">
-								<table className="w-full text-xs text-left">
-									<thead className="bg-muted/40 text-muted-foreground font-semibold border-b sticky top-0">
-										<tr>
-											<th className="py-2.5 px-3">Vendor / Supplier</th>
-											<th className="py-2.5 px-3 text-right">Opening Bal</th>
-											<th className="py-2.5 px-3 text-right">Payable Balance</th>
-										</tr>
-									</thead>
-									<tbody className="divide-y divide-border/50">
-										{report?.vendors.map((v) => (
-											<tr key={v.id} className="hover:bg-muted/20">
-												<td className="py-2.5 px-3">
-													<div className="font-bold text-foreground">{v.name}</div>
-													<div className="text-[10px] text-muted-foreground">
-														{v.city} • {v.phone}
-													</div>
-												</td>
-												<td className="py-2.5 px-3 text-right font-mono text-muted-foreground">
-													Rs. {v.openingBalance.toLocaleString()}
-												</td>
-												<td className="py-2.5 px-3 text-right font-mono font-bold text-rose-600 dark:text-rose-400">
-													Rs. {v.currentBalance.toLocaleString()}
-												</td>
-											</tr>
-										))}
-									</tbody>
-								</table>
-							</div>
+							</TableCell>
+							{"salesman" in row && <TableCell className="col-span-full whitespace-normal [overflow-wrap:anywhere]">
+								<span className="text-muted-foreground @min-[680px]:hidden print:hidden">Collector · </span>{row.salesman}
+							</TableCell>}
+							<TableCell className="text-right text-muted-foreground @max-[680px]:text-left">
+								<span className="block text-xs @min-[680px]:hidden print:hidden">Opening balance</span>
+								{money.format(row.openingBalance)}
+							</TableCell>
+							<TableCell className="text-right font-semibold">
+								<span className="block text-xs font-normal text-muted-foreground @min-[680px]:hidden print:hidden">Current balance</span>
+								{money.format(row.currentBalance)}
+							</TableCell>
+							<TableCell className="col-span-full pr-4 text-right @max-[680px]:text-left">
+								<Badge variant={row.currentBalance < 0 ? "secondary" : "outline"}>
+									{row.currentBalance < 0 ? "Advance" : row.currentBalance === 0 ? "Settled" : customers ? "Receivable" : "Payable"}
+								</Badge>
+							</TableCell>
+						</TableRow>)}
+					</TableBody>
+				</Table>
+				{!printRows && (list.isError ? <p role="alert" className="p-5 text-center">Unable to load accounts. Use Refresh to try again.</p>
+					: pending ? <Skeleton className="m-4 h-16" />
+					: !count ? <p className="p-8 text-center text-muted-foreground">No matching accounts.</p>
+					: <footer className="flex flex-wrap items-center justify-between gap-3 border-t px-4 py-3 text-xs text-muted-foreground print:hidden">
+						<span>{(page-1)*size+1}–{Math.min(page*size,count)} of {count} {group}</span>
+						<div className="flex items-center gap-3">
+							<Button size="sm" variant="outline" disabled={page<=1} onClick={()=>setPage(page-1)}>Previous</Button>
+							<span>{page} / {pages}</span>
+							<Button size="sm" variant="outline" disabled={page>=pages} onClick={()=>setPage(page+1)}>Next</Button>
 						</div>
-
-						{/* Customer Receivables Table */}
-						<div className="rounded-2xl border bg-card shadow-xs overflow-hidden">
-							<div className="p-4 border-b bg-muted/20 flex items-center justify-between">
-								<div className="flex items-center gap-2">
-									<Users className="size-4 text-emerald-600" />
-									<h3 className="text-sm font-bold text-foreground">
-										Customer Receivables ({report?.customers.length || 0})
-									</h3>
-								</div>
-								<Link href="/dashboard/ledger" className="text-xs font-semibold text-primary hover:underline">
-									Open Ledgers →
-								</Link>
-							</div>
-							<div className="overflow-x-auto max-h-96 overflow-y-auto">
-								<table className="w-full text-xs text-left">
-									<thead className="bg-muted/40 text-muted-foreground font-semibold border-b sticky top-0">
-										<tr>
-											<th className="py-2.5 px-3">Customer / Party</th>
-											<th className="py-2.5 px-3">Salesman</th>
-											<th className="py-2.5 px-3 text-right">Receivable</th>
-										</tr>
-									</thead>
-									<tbody className="divide-y divide-border/50">
-										{report?.customers.map((c) => (
-											<tr key={c.id} className="hover:bg-muted/20">
-												<td className="py-2.5 px-3">
-													<div className="font-bold text-foreground">{c.name}</div>
-													<div className="text-[10px] text-muted-foreground">
-														{c.route} ({c.city}) • {c.phone}
-													</div>
-												</td>
-												<td className="py-2.5 px-3 text-muted-foreground">{c.salesman}</td>
-												<td className="py-2.5 px-3 text-right font-mono font-bold text-emerald-600 dark:text-emerald-400">
-													Rs. {c.currentBalance.toLocaleString()}
-												</td>
-											</tr>
-										))}
-									</tbody>
-								</table>
-							</div>
-						</div>
-					</div>
-				</>
-			) : null}
-		</div>
-	);
+					</footer>)}
+			</section>;
+		})}
+	</Card>;
 }

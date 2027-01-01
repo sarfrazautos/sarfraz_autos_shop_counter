@@ -25,7 +25,7 @@ const get = async (sql) => (await pg.query(sql)).rows;
 // Minimal table fixtures derived from the application schema, with synthetic opening balances.
 async function setup() {
     const dialect = new PgDialect();
-    for (const name of ["closingHistory", "staffAccounts", "teamMembers", "bankAccounts", "bankTransactions", "cashRegisterSessions", "cashRegisterEntries", "paymentClaims", "idempotencyKeys", "customerLedgerTransactions", "customers", "orders", "orderItems", "branches", "products", "notifications", "tradeSchemes", "saleReturns", "saleReturnItems", "financialAuditLogs", "vendors", "vendorLedgerTransactions"]) {
+    for (const name of ["couriers", "closingHistory", "staffAccounts", "teamMembers", "bankAccounts", "bankTransactions", "cashRegisterSessions", "cashRegisterEntries", "paymentClaims", "idempotencyKeys", "customerLedgerTransactions", "customers", "orders", "orderItems", "branches", "products", "notifications", "tradeSchemes", "saleReturns", "saleReturnItems", "financialAuditLogs", "vendors", "vendorLedgerTransactions"]) {
         const t = getTableConfig(schema[name]);
         const cols = t.columns.map(c => {
             let d = c.default;
@@ -56,6 +56,10 @@ async function run() {
     function check(actual, expected) { assert.deepStrictEqual(actual, expected); checks++; }
     async function expectStatus(route, body, code, key) { const [status, reason] = await post(route, body, key); if (status !== code)
         throw Error(route + ": " + status + " " + reason + " expected " + code); checks++; }
+    const balanceReport = query => load("@/app/api/reports/balance-sheet/route").GET({nextUrl:new URL("http://isolated.test/?"+query)});
+    const balancePage = async query => (await balanceReport(query)).json();
+    const opening = (await balancePage("")).data;
+    check([opening.summary.totalAssets,opening.summary.netPosition,opening.customers,opening.vendors],[1500,1500,undefined,undefined]);
     await pg.exec("update bank_accounts set current_balance=300");
     const dated = { ...receipt, transactionDate: "2025-01-10" };
     await expectStatus(ledger, dated, 200, "receipt");
@@ -289,6 +293,26 @@ async function run() {
     const secondPage = await readHistory("tab=financial&q=sample-page&page=2");
     check([firstPage.more,firstPage.rows.length,secondPage.more,secondPage.rows.length],[true,20,false,1]);
     check(await totals(),baseline);
+    const beforePages = (await balancePage("")).data.summary;
+    await pg.exec(`insert into customers(id,name,phone,current_balance,route)
+        select 'page'||i,'Example '||i,'test-phone-'||i,10,'test-route' from generate_series(1,52) i;
+        update customers set phone='walk-test',current_balance=10000 where id='walkin';
+        insert into customers(id,name,phone,current_balance) values ('test-prepaid','Prepaid','paid-test',-15);
+        insert into vendors(id,name,phone,current_balance) select 'vend'||i,'Vendor '||i,'vendor-test-'||i,5 from generate_series(1,26) i;
+        insert into vendors(id,name,phone,current_balance) values ('advance','Advance','adv-test',-30);`);
+    const customerPages = await Promise.all([1,2,3].map(page=>balancePage("group=customers&search=TEST-route&page="+page)));
+    check(customerPages.map(p=>p.accounts.length),[25,25,2]);
+    check(new Set(customerPages.flatMap(p=>p.accounts.map(r=>r.id))).size,52);
+    check(customerPages[0].total,52);
+    check((await balancePage("group=vendors&search=vendor-test&page=2")).accounts.length,1);
+    check((await balancePage("group=customers&search=walk-test")).total,0);
+    check((await balancePage("group=customers&search=test-phone-52")).accounts[0].id,"page52");
+    check((await balanceReport("group=customers&page=-1")).status,400);
+    check((await balanceReport("group=invalid")).status,400);
+    const afterPages = (await balancePage("")).data.summary;
+    check(afterPages.totalCustomersCount,beforePages.totalCustomersCount+53);
+    check(afterPages.totalVendorsCount,beforePages.totalVendorsCount+27);
+    check(afterPages.netPosition,beforePages.netPosition+520+30-130-15);
     console.log(checks + " isolated checks passed");
 }
 run().catch(error => { console.error(error); process.exitCode = 1; }).finally(() => pg.close());

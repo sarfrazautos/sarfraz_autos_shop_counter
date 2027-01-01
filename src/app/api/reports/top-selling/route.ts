@@ -15,7 +15,7 @@ export async function GET(req: NextRequest) {
     const category = searchParams.get('category');
     const bikeModel = searchParams.get('bikeModel');
     const search = searchParams.get('search')?.trim();
-    const limit = Math.min(100, Math.max(10, parseInt(searchParams.get('limit') || '50', 10) || 50));
+    const limit = Math.min(100, Math.max(10, parseInt(searchParams.get('limit') || '25', 10) || 25));
     const startDateParam = searchParams.get('startDate');
     const endDateParam = searchParams.get('endDate');
 

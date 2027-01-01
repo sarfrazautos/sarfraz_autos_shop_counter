@@ -1,13 +1,12 @@
 "use client";
 
 import { SHOP_LABEL } from "@/lib/branch-config";
-import { useState, useMemo, useEffect } from "react";
+import { useState, useEffect } from "react";
 import Link from "next/link";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { queryKeys } from "@/lib/query-keys";
 import {
 	fetchNotifications,
-	markNotificationRead,
 	markAllNotificationsRead,
 } from "@/lib/api/notifications/notifications-api";
 import {
@@ -19,16 +18,21 @@ import {
 	CalendarCheck,
 	BadgeDollarSign,
 	Activity,
-	Store,
+	Mail,
 	Check,
-	Clock,
+	MailOpen,
 	ArrowRight,
-	ExternalLink,
+	RotateCw,
 	Plus,
-	PackageCheck,
 	ShoppingCart,
 	Copy,
 } from "lucide-react";
+import { Card } from "@/components/ui/card";
+import { Skeleton } from "@/components/ui/skeleton";
+import {
+	AlertDialog, AlertDialogContent, AlertDialogHeader, AlertDialogTitle, AlertDialogDescription,
+	AlertDialogFooter, AlertDialogCancel, AlertDialogAction,
+} from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
@@ -81,105 +85,82 @@ export interface NotificationItem {
 
 
 
+type Section = "all" | "unread" | "reorder" | NotificationType;
+
+const sections = {
+	all: "All", unread: "Unread", stock: "Stock alerts", orders: "Orders",
+	attendance: "Attendance", pricing: "Pricing", system: "System", reorder: "Reorder list",
+};
+const icons = { stock: AlertTriangle, orders: ShoppingBag, attendance: CalendarCheck, pricing: BadgeDollarSign, system: Activity };
+const dateFormat = new Intl.DateTimeFormat("en-GB", {
+	day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit", timeZone: "Asia/Karachi",
+});
+
 export function NotificationsView() {
 	const queryClient = useQueryClient();
-
-	const [selectedTab, setSelectedTab] = useState<"all" | "unread" | NotificationType>("all");
-
-	// TanStack Query for notifications
-	const { data: notifData } = useQuery({
-		queryKey: queryKeys.notifications.list({
-			type: selectedTab !== "all" && selectedTab !== "unread" ? selectedTab : undefined,
-			unread: selectedTab === "unread",
-		}),
-		queryFn: () =>
-			fetchNotifications({
-				type: selectedTab !== "all" && selectedTab !== "unread" ? selectedTab : undefined,
-				unread: selectedTab === "unread",
-			}),
-		staleTime: 1000 * 60 * 3,
+	const [selectedTab, setSelectedTab] = useState<Section>("all");
+	const [page, setPage] = useState(1);
+	const [confirm, setConfirm] = useState<{ title: string; description: string; run: () => Promise<void> } | null>(null);
+	const [busy, setBusy] = useState(false);
+	const stock = selectedTab === "stock";
+	const reorder = selectedTab === "reorder";
+	const filters = {
+		type: selectedTab === "all" || selectedTab === "unread" || stock || reorder ? undefined : selectedTab,
+		unread: selectedTab === "unread",
+		page,
+	};
+	const inbox = useQuery({
+		queryKey: queryKeys.notifications.list(filters),
+		queryFn: () => fetchNotifications(filters),
+		staleTime: 180000,
 	});
-
-	const [notifications, setNotifications] = useState<NotificationItem[]>([]);
-
-	useEffect(() => {
-		if (notifData?.data) {
-			setNotifications(
-				notifData.data.map((n) => ({
-					id: n.id,
-					title: n.title,
-					description: n.description,
-					type: n.type as NotificationType,
-					time: n.formattedTime || "Just now",
-					timestamp: n.time ? new Date(n.time).toLocaleString() : "Recent",
-					branch: SHOP_LABEL,
-					read: n.isRead,
-					actionUrl: n.actionUrl || undefined,
-					actionLabel: n.actionLabel || undefined,
-					urgent: n.isUrgent,
-				}))
-			);
-		}
-	}, [notifData]);
-
-	// Mark all as read
-	const handleMarkAllAsRead = async () => {
-		await markAllNotificationsRead();
-		queryClient.invalidateQueries({ queryKey: queryKeys.notifications.all });
-		setNotifications((prev) => prev.map((n) => ({ ...n, read: true })));
-	};
-
-	// Clear all read
-	const handleClearRead = async () => {
-		const res = await fetch("/api/notifications?clearRead=true", { method: "DELETE" });
-		if (!res.ok) return;
-		queryClient.invalidateQueries({ queryKey: queryKeys.notifications.all });
-		setNotifications((prev) => prev.filter((n) => !n.read));
-	};
-
-	// Toggle individual read
-	const handleToggleRead = async (id: string) => {
-		const target = notifications.find((n) => n.id === id);
-		const nextRead = target ? !target.read : true;
-		const res = await fetch("/api/notifications", {
-			method: "PATCH",
-			headers: { "Content-Type": "application/json" },
-			body: JSON.stringify({ id, isRead: nextRead }),
-		});
-		if (!res.ok) return;
-		queryClient.invalidateQueries({ queryKey: queryKeys.notifications.all });
-		setNotifications((prev) =>
-			prev.map((n) => (n.id === id ? { ...n, read: nextRead } : n))
-		);
-	};
-
-	// Delete individual notification
-	const handleDelete = async (id: string) => {
-		const res = await fetch(`/api/notifications?id=${encodeURIComponent(id)}`, {
-			method: "DELETE",
-		});
-		if (!res.ok) return;
-		queryClient.invalidateQueries({ queryKey: queryKeys.notifications.all });
-		setNotifications((prev) => prev.filter((n) => n.id !== id));
-	};
-
-	// Unread count
-	const unreadCount = notifData?.unreadCount ?? notifications.filter((n) => !n.read).length;
-	const stockAlerts: LiveStockAlert[] = (notifData as { stockAlerts?: LiveStockAlert[] })?.stockAlerts || [];
-
-	const { data: reorderData } = useQuery({
+	const queue = useQuery({
 		queryKey: ["reorder-list"],
-		queryFn: async () => {
+		queryFn: async (): Promise<{data: ReorderQueueItem[]}> => {
 			const res = await fetch("/api/reorder-list");
+			if (!res.ok) throw Error("Could not load reorder list");
 			return res.json();
 		},
-		staleTime: 1000 * 30,
+		staleTime: 30000,
 	});
-	const reorderList: ReorderQueueItem[] = reorderData?.data || [];
-	const reorderKeySet = useMemo(
-		() => new Set(reorderList.map((r) => `${r.productId}:${r.branchId}`)),
-		[reorderList]
-	);
+	const reorderList = queue.data?.data ?? [];
+	const reorderKeySet = new Set(reorderList.map(r => `${r.productId}:${r.branchId}`));
+	const notifData = inbox.data;
+	const notifications = notifData?.data ?? [];
+	const unreadCount = notifData?.unreadCount;
+	const stockAlerts = (notifData as {stockAlerts?: LiveStockAlert[]} | undefined)?.stockAlerts ?? [];
+	const pages = notifData?.pagination.totalPages;
+	useEffect(() => {
+		if (pages !== undefined && page > Math.max(1, pages)) setPage(Math.max(1, pages));
+	}, [page, pages]);
+
+	function openSection(section: Section) {
+		setPage(1);
+		setSelectedTab(section);
+	}
+
+	async function perform(action: () => Promise<unknown>) {
+		if (busy) return;
+		setBusy(true);
+		try {
+			await action();
+			setConfirm(null);
+		} catch {
+			toast.add({title:"Action failed",description:"Please refresh and try again.",type:"error"});
+		} finally {
+			setBusy(false);
+		}
+	}
+
+	async function changeNotification(action: "clear" | "delete" | "read", id?: string, isRead?: boolean) {
+		const res = action === "read"
+			? await fetch("/api/notifications", {
+				method:"PATCH", headers:{"Content-Type":"application/json"}, body:JSON.stringify({id,isRead}),
+			})
+			: await fetch("/api/notifications?" + (action === "clear" ? "clearRead=true" : "id=" + encodeURIComponent(id!)), {method:"DELETE"});
+		if (!res.ok) throw Error("Notification change failed");
+		await queryClient.invalidateQueries({queryKey:queryKeys.notifications.all});
+	}
 
 	const handleAddToReorder = async (alertItem: LiveStockAlert) => {
 		const suggestedQty = alertItem.stockQuantity < 0
@@ -196,6 +177,7 @@ export function NotificationsView() {
 				}),
 			});
 			const json = await res.json();
+			if (!res.ok || !json.success) throw Error("Reorder failed");
 			if (res.ok && json.success) {
 				queryClient.invalidateQueries({ queryKey: ["reorder-list"] });
 				toast.add({
@@ -211,17 +193,19 @@ export function NotificationsView() {
 
 	const handleUpdateReorderQty = async (id: string, qty: number) => {
 		if (qty < 1) return;
-		await fetch("/api/reorder-list", {
+		const res = await fetch("/api/reorder-list", {
 			method: "PATCH",
 			headers: { "Content-Type": "application/json" },
 			body: JSON.stringify({ id, requestedQty: qty }),
 		});
-		queryClient.invalidateQueries({ queryKey: ["reorder-list"] });
+		if (!res.ok) throw Error("Reorder failed");
+		await queryClient.invalidateQueries({ queryKey: ["reorder-list"] });
 	};
 
 	const handleRemoveReorderItem = async (id: string) => {
-		await fetch(`/api/reorder-list?id=${encodeURIComponent(id)}`, { method: "DELETE" });
-		queryClient.invalidateQueries({ queryKey: ["reorder-list"] });
+		const res = await fetch(`/api/reorder-list?id=${encodeURIComponent(id)}`, { method: "DELETE" });
+		if (!res.ok) throw Error("Reorder failed");
+		await queryClient.invalidateQueries({ queryKey: ["reorder-list"] });
 	};
 
 	const handleCopyReorderForVendor = async () => {
@@ -233,454 +217,189 @@ export function NotificationsView() {
 		toast.add({ title: "Copied", description: "Vendor reorder list copied for WhatsApp.", type: "success" });
 	};
 
-	// Filter notifications
-	const filteredNotifications = useMemo(() => {
-		return notifications.filter((n) => {
-			if (selectedTab === "all") return true;
-			if (selectedTab === "unread") return !n.read;
-			return n.type === selectedTab;
-		});
-	}, [notifications, selectedTab]);
-
-	// Render notification icon based on type
-	const getTypeIcon = (type: NotificationType) => {
-		switch (type) {
-			case "stock":
-				return <AlertTriangle className="size-4 text-amber-600 dark:text-amber-400" />;
-			case "orders":
-				return <ShoppingBag className="size-4 text-sky-600 dark:text-sky-400" />;
-			case "attendance":
-				return <CalendarCheck className="size-4 text-emerald-600 dark:text-emerald-400" />;
-			case "pricing":
-				return <BadgeDollarSign className="size-4 text-purple-600 dark:text-purple-400" />;
-			case "system":
-				return <Activity className="size-4 text-blue-600 dark:text-blue-400" />;
-			default:
-				return <Bell className="size-4 text-muted-foreground" />;
-		}
+	const counts: Partial<Record<Section, number | undefined>> = {
+		unread: unreadCount, stock: notifData ? stockAlerts.length : undefined, reorder: queue.data?.data.length,
 	};
-
-	// Badge color per type
-	const getTypeBadge = (type: NotificationType) => {
-		switch (type) {
-			case "stock":
-				return (
-					<Badge variant="outline" className="text-[10px] bg-amber-500/10 text-amber-700 dark:text-amber-400 border-amber-500/20">
-						Inventory Alert
-					</Badge>
-				);
-			case "orders":
-				return (
-					<Badge variant="outline" className="text-[10px] bg-sky-500/10 text-sky-700 dark:text-sky-400 border-sky-500/20">
-						Counter Order
-					</Badge>
-				);
-			case "attendance":
-				return (
-					<Badge variant="outline" className="text-[10px] bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 border-emerald-500/20">
-						Staff Attendance
-					</Badge>
-				);
-			case "pricing":
-				return (
-					<Badge variant="outline" className="text-[10px] bg-purple-500/10 text-purple-700 dark:text-purple-400 border-purple-500/20">
-						Price Engine
-					</Badge>
-				);
-			case "system":
-				return (
-					<Badge variant="outline" className="text-[10px] bg-blue-500/10 text-blue-700 dark:text-blue-400 border-blue-500/20">
-						System Health
-					</Badge>
-				);
-		}
-	};
+	const active = reorder ? queue : inbox;
+	const empty = reorder ? !reorderList.length : stock ? !stockAlerts.length : !notifications.length;
+	const refresh = () => { void inbox.refetch(); void queue.refetch(); };
 
 	return (
-		<div className="flex flex-col gap-6 max-w-5xl mx-auto w-full pb-16">
-			{/* Header */}
-			<div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 border-b pb-4">
+		<main className="@container flex w-full min-w-0 flex-col gap-5 pb-8">
+			<header className="flex flex-wrap items-center justify-between gap-3">
 				<div>
-					<div className="flex items-center gap-2.5">
-						<div className="size-8 rounded-lg bg-primary/10 text-primary flex items-center justify-center">
-							<Bell className="size-4" />
-						</div>
-						<h1 className="font-heading text-2xl font-bold tracking-tight text-foreground flex items-center gap-2">
-							Notifications
-							{unreadCount > 0 && (
-								<Badge className="bg-rose-500 text-white font-mono text-xs">
-									{unreadCount} Unread
-								</Badge>
-							)}
-						</h1>
-					</div>
-					<p className="text-xs text-muted-foreground mt-1">
-						Live shop alerts for customer orders, critical low stock warnings, staff check-ins, and system health.
+					<h1 className="text-2xl font-semibold tracking-tight">Notifications</h1>
+					<p className="mt-1 text-sm text-muted-foreground">
+						{SHOP_LABEL} · {unreadCount == null ? "Shop updates" : unreadCount ? unreadCount + " unread" : "All caught up"}
 					</p>
 				</div>
-
-				{/* Top Global Actions */}
 				<div className="flex flex-wrap items-center gap-2">
-					<Badge variant="outline" className="gap-1.5 py-1 px-2.5 bg-rose-500/10 text-rose-700 dark:text-rose-400 border-rose-500/20">
-						<AlertTriangle className="size-3.5" />
-						{stockAlerts.length} Low / Minus Stock
-					</Badge>
-					<Button
-						variant="outline"
-						size="sm"
-						onClick={handleMarkAllAsRead}
-						disabled={unreadCount === 0}
-						className="text-xs gap-1.5 h-8 cursor-pointer"
-					>
-						<CheckCheck className="size-3.5" />
-						Mark All as Read
+					<Button size="sm" variant="outline" disabled={inbox.isFetching || queue.isFetching} onClick={refresh} aria-label="Refresh notifications" title="Refresh">
+						<RotateCw className={inbox.isFetching || queue.isFetching ? "animate-spin" : ""} />
 					</Button>
-					<Button
-						variant="ghost"
-						size="sm"
-						onClick={handleClearRead}
-						className="text-xs text-muted-foreground hover:text-foreground h-8 gap-1.5 cursor-pointer"
-					>
-						<Trash2 className="size-3" />
-						Clear Read
-					</Button>
-				</div>
-			</div>
-
-			{/* Filter Tabs Row */}
-			<div className="flex items-center gap-1.5 overflow-x-auto pb-1 border-b">
-				<button
-					type="button"
-					onClick={() => setSelectedTab("all")}
-					className={`cursor-pointer px-3 py-1.5 rounded-lg text-xs font-medium transition-all flex items-center gap-1.5 border whitespace-nowrap ${
-						selectedTab === "all"
-							? "bg-primary text-primary-foreground border-primary shadow-xs font-semibold"
-							: "bg-muted/40 hover:bg-muted text-muted-foreground border-transparent"
-					}`}
-				>
-					<span>All Notifications</span>
-					<span className="font-mono text-[10px] opacity-80">({notifications.length})</span>
-				</button>
-
-				<button
-					type="button"
-					onClick={() => setSelectedTab("unread")}
-					className={`cursor-pointer px-3 py-1.5 rounded-lg text-xs font-medium transition-all flex items-center gap-1.5 border whitespace-nowrap ${
-						selectedTab === "unread"
-							? "bg-primary text-primary-foreground border-primary shadow-xs font-semibold"
-							: "bg-muted/40 hover:bg-muted text-muted-foreground border-transparent"
-					}`}
-				>
-					<span>Unread</span>
-					{unreadCount > 0 && (
-						<span className="size-2 rounded-full bg-rose-500 inline-block" />
-					)}
-					<span className="font-mono text-[10px] opacity-80">({unreadCount})</span>
-				</button>
-
-				<button
-					type="button"
-					onClick={() => setSelectedTab("stock")}
-					className={`cursor-pointer px-3 py-1.5 rounded-lg text-xs font-medium transition-all flex items-center gap-1.5 border whitespace-nowrap ${
-						selectedTab === "stock"
-							? "bg-primary text-primary-foreground border-primary shadow-xs font-semibold"
-							: "bg-muted/40 hover:bg-muted text-muted-foreground border-transparent"
-					}`}
-				>
-					<AlertTriangle className="size-3 text-amber-500" />
-					<span>Stock Alerts</span>
-					<span className="font-mono text-[10px] opacity-80">({stockAlerts.length})</span>
-				</button>
-
-				<button
-					type="button"
-					onClick={() => setSelectedTab("orders")}
-					className={`cursor-pointer px-3 py-1.5 rounded-lg text-xs font-medium transition-all flex items-center gap-1.5 border whitespace-nowrap ${
-						selectedTab === "orders"
-							? "bg-primary text-primary-foreground border-primary shadow-xs font-semibold"
-							: "bg-muted/40 hover:bg-muted text-muted-foreground border-transparent"
-					}`}
-				>
-					<ShoppingBag className="size-3 text-sky-500" />
-					<span>Orders</span>
-				</button>
-
-				<button
-					type="button"
-					onClick={() => setSelectedTab("attendance")}
-					className={`cursor-pointer px-3 py-1.5 rounded-lg text-xs font-medium transition-all flex items-center gap-1.5 border whitespace-nowrap ${
-						selectedTab === "attendance"
-							? "bg-primary text-primary-foreground border-primary shadow-xs font-semibold"
-							: "bg-muted/40 hover:bg-muted text-muted-foreground border-transparent"
-					}`}
-				>
-					<CalendarCheck className="size-3 text-emerald-500" />
-					<span>Staff Check-ins</span>
-				</button>
-
-				<button
-					type="button"
-					onClick={() => setSelectedTab("pricing")}
-					className={`cursor-pointer px-3 py-1.5 rounded-lg text-xs font-medium transition-all flex items-center gap-1.5 border whitespace-nowrap ${
-						selectedTab === "pricing"
-							? "bg-primary text-primary-foreground border-primary shadow-xs font-semibold"
-							: "bg-muted/40 hover:bg-muted text-muted-foreground border-transparent"
-					}`}
-				>
-					<BadgeDollarSign className="size-3 text-purple-500" />
-					<span>Pricing</span>
-				</button>
-			</div>
-
-			{/* Vendor Reorder Queue Panel */}
-			{reorderList.length > 0 && (
-				<div className="rounded-xl border border-primary/30 bg-primary/5 p-4 space-y-3">
-					<div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-						<div>
-							<h3 className="text-sm font-bold text-foreground flex items-center gap-2">
-								<ShoppingCart className="size-4 text-primary" />
-								Vendor Reorder List ({reorderList.length} items)
-							</h3>
-							<p className="text-xs text-muted-foreground">
-								Adjust quantities and convert directly into an Inward Purchase Bill or copy for WhatsApp.
-							</p>
-						</div>
-						<div className="flex flex-wrap items-center gap-2">
-							<Button size="sm" variant="outline" onClick={handleCopyReorderForVendor} className="h-8 text-xs gap-1.5 cursor-pointer">
-								<Copy className="size-3.5" />
-								Copy for Vendor
-							</Button>
-							<Button
-								size="sm"
-								className="h-8 text-xs gap-1.5 cursor-pointer"
-								render={<Link href="/dashboard/purchases?fromReorder=true" />}
-								nativeButton={false}
-							>
-								<ShoppingCart className="size-3.5" />
-								Create Purchase Bill
-							</Button>
-						</div>
-					</div>
-					<div className="grid grid-cols-1 md:grid-cols-2 gap-2">
-						{reorderList.map((r) => (
-							<div key={r.id} className="flex items-center justify-between gap-2 p-2.5 rounded-lg border bg-card text-xs">
-								<div className="min-w-0 flex-1">
-									<div className="font-semibold truncate">{r.productName}</div>
-									<div className="text-[11px] text-muted-foreground flex items-center gap-2">
-										<span>{r.branchShortName}</span>
-										<span>•</span>
-										<span className={r.currentBranchStock <= 0 ? "text-rose-600 font-bold" : "text-amber-600 font-semibold"}>
-											Stock: {r.currentBranchStock} {r.unit}
-										</span>
-										<span>•</span>
-										<span>Est. Rs. {r.costPrice.toLocaleString()}</span>
-									</div>
-								</div>
-								<div className="flex items-center gap-1.5 shrink-0">
-									<Input
-										type="number"
-										min={1}
-										defaultValue={r.requestedQty}
-										onBlur={(e) => handleUpdateReorderQty(r.id, Number(e.target.value) || 1)}
-										className="w-16 h-7 text-xs text-center font-mono"
-									/>
-									<button
-										type="button"
-										onClick={() => handleRemoveReorderItem(r.id)}
-										className="p-1 text-muted-foreground hover:text-rose-600 cursor-pointer"
-										title="Remove from Reorder List"
-									>
-										<Trash2 className="size-3.5" />
-									</button>
-								</div>
-							</div>
-						))}
-					</div>
-				</div>
-			)}
-
-			{/* Notifications List */}
-			<div className="flex flex-col gap-2.5">
-				{selectedTab === "stock" ? (
-					stockAlerts.length > 0 ? (
-						stockAlerts.map((sa) => {
-							const isMinus = sa.stockQuantity <= 0;
-							const alreadyQueued = reorderKeySet.has(`${sa.productId}:${sa.branchId}`);
-							return (
-								<div
-									key={sa.id}
-									className={`p-4 rounded-xl border flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
-										isMinus
-											? "bg-rose-500/5 border-rose-500/30"
-											: "bg-amber-500/5 border-amber-500/25"
-									}`}
-								>
-									<div className="flex items-start gap-3 min-w-0 flex-1">
-										<div className={`size-9 rounded-lg flex items-center justify-center shrink-0 ${isMinus ? "bg-rose-500/15 text-rose-600" : "bg-amber-500/15 text-amber-600"}`}>
-											<AlertTriangle className="size-4" />
-										</div>
-										<div className="min-w-0 space-y-1">
-											<div className="flex flex-wrap items-center gap-2">
-												<Badge variant={isMinus ? "destructive" : "outline"} className="text-[10px]">
-													{isMinus ? (sa.stockQuantity < 0 ? "Minus Stock" : "Out of Stock") : "Low Stock"}
-												</Badge>
-												<span className="text-[11px] text-muted-foreground flex items-center gap-1">
-													<Store className="size-3" />
-													{sa.branchShortName || sa.branchName}
-												</span>
-												<span className="font-mono text-[10px] text-muted-foreground">{sa.sku}</span>
-											</div>
-											<h4 className="text-sm font-semibold text-foreground truncate">{sa.productName}</h4>
-											<p className="text-xs text-muted-foreground">
-												Current Stock: <strong className={isMinus ? "text-rose-600" : "text-amber-600"}>{sa.stockQuantity} {sa.unit}</strong> • Threshold: {sa.lowStockThreshold} • Cost: Rs. {sa.costPrice.toLocaleString()}
-											</p>
-										</div>
-									</div>
-									<div className="flex items-center gap-2 shrink-0">
-										<Button
-											size="sm"
-											variant={alreadyQueued ? "outline" : "default"}
-											onClick={() => handleAddToReorder(sa)}
-											className="h-8 text-xs gap-1.5 cursor-pointer"
-										>
-											{alreadyQueued ? <Check className="size-3.5 text-emerald-600" /> : <Plus className="size-3.5" />}
-											{alreadyQueued ? "Queued" : "Add to Reorder"}
-										</Button>
-									</div>
-								</div>
-							);
-						})
-					) : (
-						<div className="rounded-xl border border-dashed bg-card/40 p-12 text-center flex flex-col items-center justify-center gap-3">
-							<PackageCheck className="size-8 text-emerald-600" />
-							<p className="text-sm font-semibold">No low stock alerts for this shop.</p>
-						</div>
-					)
-				) : filteredNotifications.length > 0 ? (
-					filteredNotifications.map((item) => (
-						<div
-							key={item.id}
-							className={`rounded-xl border p-4 transition-all flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 ${
-								item.read
-									? "bg-card/40 border-border hover:bg-card/80 opacity-90"
-									: "bg-card border-primary/20 shadow-xs ring-1 ring-primary/10"
-							}`}
-						>
-							{/* Left content: Icon, Badges, Title, Desc */}
-							<div className="flex items-start gap-3.5 flex-1 min-w-0">
-								{/* Type Icon Container */}
-								<div
-									className={`size-9 rounded-lg flex items-center justify-center shrink-0 mt-0.5 ${
-										item.urgent
-											? "bg-rose-500/10 text-rose-600 border border-rose-500/20"
-											: "bg-muted/60 border"
-									}`}
-								>
-									{getTypeIcon(item.type)}
-								</div>
-
-								{/* Main text */}
-								<div className="space-y-1 flex-1 min-w-0">
-									<div className="flex flex-wrap items-center gap-2">
-										{!item.read && (
-											<span className="size-2 rounded-full bg-primary inline-block shrink-0" />
-										)}
-										{getTypeBadge(item.type)}
-										{item.branch && (
-											<span className="text-[10px] text-muted-foreground flex items-center gap-1">
-												<Store className="size-3" />
-												{item.branch}
-											</span>
-										)}
-										<span className="text-[10px] text-muted-foreground/70 font-mono">
-											• {item.time}
-										</span>
-									</div>
-
-									<h4
-										className={`text-sm leading-snug ${
-											item.read
-												? "font-medium text-foreground"
-												: "font-semibold text-foreground"
-										}`}
-									>
-										{item.title}
-									</h4>
-									<p className="text-xs text-muted-foreground leading-relaxed">
-										{item.description}
-									</p>
-								</div>
-							</div>
-
-							{/* Right: Actions */}
-							<div className="flex items-center gap-2 self-end sm:self-center shrink-0 pt-2 sm:pt-0">
-								{/* Destination Link Button */}
-								{item.actionUrl &&
-									(/^\/(?!\/|\\)/.test(item.actionUrl) || item.actionUrl.startsWith("https://")) && (
-									<Button
-										size="sm"
-										variant={item.read ? "outline" : "default"}
-										className="h-7 text-xs gap-1.5 cursor-pointer font-medium"
-										render={<Link href={item.actionUrl} />}
-										nativeButton={false}
-									>
-										<span>{item.actionLabel || "View"}</span>
-										<ArrowRight className="size-3" />
-									</Button>
-								)}
-
-								{/* Toggle Read */}
-								<button
-									type="button"
-									onClick={() => handleToggleRead(item.id)}
-									title={item.read ? "Mark as unread" : "Mark as read"}
-									className="p-1.5 text-muted-foreground hover:text-foreground rounded-md hover:bg-muted transition-colors cursor-pointer"
-								>
-									{item.read ? (
-										<span className="size-3.5 rounded-full border border-muted-foreground/50 inline-block" />
-									) : (
-										<Check className="size-3.5 text-primary stroke-[3]" />
-									)}
-								</button>
-
-								{/* Delete single notification */}
-								<button
-									type="button"
-									onClick={() => handleDelete(item.id)}
-									title="Dismiss notification"
-									className="p-1.5 text-muted-foreground hover:text-rose-600 rounded-md hover:bg-muted transition-colors cursor-pointer"
-								>
-									<Trash2 className="size-3.5" />
-								</button>
-							</div>
-						</div>
-					))
-				) : (
-					/* Empty State */
-					<div className="rounded-xl border border-dashed bg-card/40 p-12 text-center flex flex-col items-center justify-center gap-3">
-						<div className="size-12 rounded-full bg-emerald-500/10 text-emerald-600 flex items-center justify-center">
-							<PackageCheck className="size-6" />
-						</div>
-						<div className="space-y-1">
-							<h3 className="font-heading text-base font-semibold text-foreground">
-								All Caught Up!
-							</h3>
-							<p className="text-xs text-muted-foreground max-w-sm">
-								No notifications match this filter. When low stock warnings, new counter sales, or staff updates occur, they will appear here in real-time.
-							</p>
-						</div>
-						<Button
-							variant="outline"
-							size="sm"
-							onClick={() => setSelectedTab("all")}
-							className="mt-2 text-xs"
-						>
-							View All Categories
+					{!stock && !reorder && <>
+						<Button size="sm" variant="outline" disabled={busy || !unreadCount} onClick={() => perform(async () => {
+							await markAllNotificationsRead();
+							await queryClient.invalidateQueries({queryKey:queryKeys.notifications.all});
+						})}><CheckCheck />Mark all as read</Button>
+						<Button size="sm" variant="outline" disabled={busy || !notifData}
+							onClick={() => setConfirm({title:"Clear read notifications?",description:"This permanently removes read notifications from every category. Unread messages and the reorder list will stay.",run:()=>changeNotification("clear")})}>
+							<Trash2 />Clear read
 						</Button>
+					</>}
+				</div>
+			</header>
+
+			<Card className="min-w-0 gap-0 py-0 shadow-xs">
+				<div className="flex flex-wrap items-center gap-1 border-b bg-muted/25 p-2" role="group" aria-label="Notification views">
+					{(Object.keys(sections) as Section[]).map(key => (
+						<Button key={key} size="sm" variant={selectedTab===key ? "outline" : "ghost"}
+							aria-pressed={selectedTab===key} onClick={()=>openSection(key)}
+							className="text-muted-foreground aria-pressed:bg-background aria-pressed:text-foreground aria-pressed:shadow-xs">
+							{key === "reorder" && <ShoppingCart />}
+							{sections[key]}
+							{counts[key] !== undefined && <Badge variant={key==="unread" && counts[key] ? "default" : "secondary"}>{counts[key]}</Badge>}
+						</Button>
+					))}
+				</div>
+
+				{reorder && reorderList.length > 0 && <div className="flex flex-wrap items-center justify-between gap-3 border-b p-4">
+					<div><h2 className="font-semibold">Vendor reorder list</h2>
+						<p className="text-xs text-muted-foreground">Check quantities before copying the list or creating a purchase bill.</p>
 					</div>
+					<div className="flex flex-wrap gap-2">
+						<Button size="sm" variant="outline" disabled={busy} onClick={()=>perform(handleCopyReorderForVendor)}><Copy />Copy for vendor</Button>
+						<Button size="sm" nativeButton={false} render={<Link href="/dashboard/purchases?fromReorder=true" />}><ShoppingCart />Create purchase bill</Button>
+					</div>
+				</div>}
+				{stock && stockAlerts.length > 0 && <div className="flex flex-wrap items-center justify-between gap-2 border-b p-4">
+					<div><h2 className="font-semibold">Stock alerts</h2>
+						<p className="text-xs text-muted-foreground">Showing up to 60 products at or below their stock threshold.</p></div>
+					<Button size="sm" variant="outline" onClick={()=>openSection("reorder")}>Review reorder list <ArrowRight /></Button>
+				</div>}
+				{active.isLoading ? <div className="space-y-4 p-5" role="status" aria-label="Loading">
+					{[1,2,3,4].map(n=><Skeleton key={n} className="h-14 w-full" />)}
+				</div> : active.isError ? <div role="alert" className="space-y-3 p-10 text-center">
+					<p>Could not load {sections[selectedTab].toLowerCase()}.</p><Button variant="outline" onClick={refresh}>Try again</Button>
+				</div> : empty ? <div className="flex flex-col items-center gap-3 px-4 py-16 text-center">
+					<Bell className="size-7 text-muted-foreground" />
+					<p className="font-medium">{reorder ? "Your reorder list is empty" : stock ? "No low stock alerts" :
+						selectedTab==="unread" ? "You’re all caught up" : "No notifications here yet"}</p>
+					{selectedTab!=="all" && <Button variant="outline" size="sm" onClick={()=>openSection(reorder?"stock":"all")}>
+						{reorder ? "Check stock alerts" : "All notifications"}
+					</Button>}
+				</div> : (
+					<ul className="divide-y">
+						{reorder ? reorderList.map(r=>(
+							<li key={r.id} className="flex flex-wrap items-center justify-between gap-3 p-4">
+								<ProductDetails product={r} />
+								<div className="flex flex-wrap items-center gap-3 text-xs tabular-nums">
+									<span>Stock {r.currentBranchStock} {r.unit}</span>
+									<span>Rs. {r.costPrice.toLocaleString()} each</span>
+									<label className="flex items-center gap-2">Qty
+										<Input key={r.requestedQty} type="number" min={1} step={1} defaultValue={r.requestedQty}
+											className="w-20 text-right" aria-label={`Order quantity for ${r.productName}`}
+											onKeyDown={e=>{if(e.key==="Enter") e.currentTarget.blur();}}
+											onBlur={e=>{
+												const input=e.currentTarget;
+												const qty=input.valueAsNumber;
+												if (!Number.isInteger(qty) || qty<1) input.value=String(r.requestedQty);
+												else if(qty!==r.requestedQty) void handleUpdateReorderQty(r.id,qty).catch(()=>{
+													input.value=String(r.requestedQty);
+													toast.add({title:"Could not save quantity",type:"error"});
+												});
+											}} />
+									</label>
+									<Button variant="ghost" size="icon-sm" aria-label={`Remove ${r.productName}`} title="Remove from list"
+										onClick={()=>setConfirm({title:"Remove from reorder list?",description:r.productName,run:()=>handleRemoveReorderItem(r.id)})}><Trash2 /></Button>
+								</div>
+							</li>
+						)) : stock ? stockAlerts.map(s=>{
+							const queued = reorderKeySet.has(`${s.productId}:${s.branchId}`);
+							return <li key={s.id} className="flex flex-wrap items-center justify-between gap-3 p-4">
+								<ProductDetails product={s} />
+								<div className="flex flex-wrap items-center gap-4 text-xs tabular-nums">
+									<Badge variant={s.stockQuantity<=0?"destructive":"secondary"}>
+										{s.stockQuantity<0?"Negative stock":s.stockQuantity===0?"Out of stock":"Low stock"}
+									</Badge>
+									<Metric label="Available" value={s.stockQuantity+" "+s.unit} />
+									<Metric label="Threshold" value={String(s.lowStockThreshold)} />
+									<Metric label="Unit cost" value={"Rs. "+s.costPrice.toLocaleString()} />
+									<Button size="sm" className="w-32" variant="outline" disabled={busy || queue.isLoading}
+										onClick={()=>queued ? openSection("reorder") : perform(()=>handleAddToReorder(s))}>
+										{queued ? <><Check />Queued</> : <><Plus />Add to list</>}
+									</Button>
+								</div>
+							</li>;
+						}) : notifications.map(n=>{
+							const kind = n.type as NotificationType;
+							const Icon = icons[kind] || Bell;
+							const toggle = n.isRead ? "Mark unread" : "Mark read";
+							return <li key={n.id} className="flex flex-wrap items-center gap-3 px-4 py-4 transition-colors hover:bg-muted/30 @min-[700px]:px-5">
+								<div className="flex min-w-0 flex-1 basis-full items-start gap-3 @min-[700px]:basis-0">
+									<div className="relative flex size-10 shrink-0 items-center justify-center rounded-xl bg-muted text-muted-foreground">
+										<Icon className="size-5" />
+										{!n.isRead && <span className="absolute -right-0.5 -top-0.5 size-2.5 rounded-full bg-primary ring-2 ring-card"><span className="sr-only">Unread</span></span>}
+									</div>
+									<div className="min-w-0 space-y-1 [overflow-wrap:anywhere]">
+										<div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
+											{sections[kind] || "Shop"}<span>·</span>
+											<time dateTime={n.time}>{n.time ? dateFormat.format(new Date(n.time)) : "Recent"}</time>
+											{n.isUrgent && <Badge variant="destructive">Urgent</Badge>}
+										</div>
+										<h2 className={n.isRead ? "font-medium" : "font-semibold"}>{n.title}</h2>
+										<p className="text-sm leading-relaxed text-muted-foreground">{n.description}</p>
+									</div>
+								</div>
+								<div className="ml-auto flex flex-wrap items-center justify-end gap-1">
+									{n.actionUrl && (/^\/(?!\/|\\)/.test(n.actionUrl) || n.actionUrl.startsWith("https://")) &&
+										<Button size="sm" variant="outline" nativeButton={false} render={<Link href={n.actionUrl} />}>
+											{n.actionLabel || "View"}<ArrowRight />
+										</Button>}
+									<Button size="icon-sm" variant="ghost" title={toggle} aria-label={toggle+" · "+n.title}
+										disabled={busy} onClick={()=>perform(()=>changeNotification("read",n.id,!n.isRead))}>
+										{n.isRead ? <Mail /> : <MailOpen />}
+									</Button>
+									<Button size="icon-sm" variant="ghost" className="text-muted-foreground hover:text-destructive" title="Delete notification"
+										aria-label={"Delete "+n.title} onClick={()=>setConfirm({title:"Delete notification?",description:n.title,run:()=>changeNotification("delete",n.id)})}>
+										<Trash2 />
+									</Button>
+								</div>
+							</li>;
+						})}
+					</ul>
 				)}
-			</div>
-		</div>
+				{!stock && !reorder && pages != null && pages>1 && <footer className="flex flex-wrap items-center justify-between gap-3 border-t p-4 text-xs text-muted-foreground">
+					<span>Page {page} of {pages} · {notifData?.pagination.totalCount} notifications</span>
+					<div className="flex gap-2">
+						<Button size="sm" variant="outline" disabled={page===1} onClick={()=>setPage(page-1)}>Previous</Button>
+						<Button size="sm" variant="outline" disabled={page>=pages} onClick={()=>setPage(page+1)}>Next</Button>
+					</div>
+				</footer>}
+			</Card>
+			<AlertDialog open={!!confirm} onOpenChange={open=>{if(!open && !busy) setConfirm(null);}}>
+				<AlertDialogContent>
+					<AlertDialogHeader>
+						<AlertDialogTitle>{confirm?.title}</AlertDialogTitle>
+						<AlertDialogDescription className="break-words">{confirm?.description}</AlertDialogDescription>
+					</AlertDialogHeader>
+					<AlertDialogFooter>
+						<AlertDialogCancel disabled={busy}>Cancel</AlertDialogCancel>
+						<AlertDialogAction variant="destructive" disabled={busy} onClick={()=>confirm && perform(confirm.run)}>Confirm</AlertDialogAction>
+					</AlertDialogFooter>
+				</AlertDialogContent>
+			</AlertDialog>
+		</main>
 	);
 }
 
+function ProductDetails({product}:{product:LiveStockAlert | ReorderQueueItem}) {
+	return <div className="min-w-0 flex-1 basis-56 [overflow-wrap:anywhere]">
+		<h3 className="font-semibold">{product.productName}</h3>
+		<p className="mt-1 text-xs text-muted-foreground">{[product.sku,product.bikeModel,product.branchShortName].filter(Boolean).join(" · ")}</p>
+	</div>;
+}
+
+function Metric({label,value}:{label:string;value:string}) {
+	return <div className="min-w-16"><div className="text-muted-foreground">{label}</div><strong>{value}</strong></div>;
+}
