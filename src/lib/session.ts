@@ -1,3 +1,4 @@
+import { SCHEME_OVERRIDE } from "@/lib/scheme-permission";
 import { cookies } from "next/headers";
 import { NextRequest, NextResponse } from "next/server";
 
@@ -231,7 +232,7 @@ export async function requirePermission(
 
 export function getDefaultLandingPath(user: AdminSessionUser): string {
 	if (user.userType === "admin") return "/dashboard";
-	const firstPage = user.allowedPages[0] || "counter";
+	const firstPage = user.allowedPages.find(key => key !== SCHEME_OVERRIDE) || "counter";
 	if (firstPage === "counter") return "/dashboard/counter";
 	if (firstPage === "orders") return "/dashboard/orders";
 	if (firstPage === "sale-returns") return "/dashboard/sale-returns";

@@ -25,11 +25,11 @@ const get = async (sql) => (await pg.query(sql)).rows;
 // Minimal table fixtures derived from the application schema, with synthetic opening balances.
 async function setup() {
     const dialect = new PgDialect();
-    for (const name of ["bankAccounts", "bankTransactions", "cashRegisterSessions", "cashRegisterEntries", "paymentClaims", "idempotencyKeys", "customerLedgerTransactions", "customers", "orders", "orderItems", "branches", "products", "notifications", "tradeSchemes", "saleReturns", "saleReturnItems", "financialAuditLogs", "vendors", "vendorLedgerTransactions"]) {
+    for (const name of ["staffAccounts", "teamMembers", "bankAccounts", "bankTransactions", "cashRegisterSessions", "cashRegisterEntries", "paymentClaims", "idempotencyKeys", "customerLedgerTransactions", "customers", "orders", "orderItems", "branches", "products", "notifications", "tradeSchemes", "saleReturns", "saleReturnItems", "financialAuditLogs", "vendors", "vendorLedgerTransactions"]) {
         const t = getTableConfig(schema[name]);
         const cols = t.columns.map(c => {
             let d = c.default;
-            const value = d === undefined ? "" : " default " + (typeof d === "object" ? dialect.sqlToQuery(d).sql : typeof d === "string" ? "'" + d + "'" : d);
+            const value = Array.isArray(d) ? " default '" + JSON.stringify(d) + "'" : d === undefined ? "" : " default " + (typeof d === "object" ? dialect.sqlToQuery(d).sql : typeof d === "string" ? "'" + d + "'" : d);
             return '"' + c.name + '" ' + c.getSQLType() + (c.primary ? " primary key" : c.isUnique ? " unique" : "") + value;
         });
         await pg.exec('create table "' + t.name + '" (' + cols.join(",") + ')');
@@ -204,6 +204,43 @@ async function run() {
     await expectStatus(sale,{...cashSale,customerId:"zero",orderDate:"2025-03-12",cashReceived:0,paymentMethod:"Credit / Khata"},200);
     await expectStatus(sale,{...cashSale,customerId:"zero",orderDate:"2025-03-11"},200);
     check(+(await get("select current_balance from customers where id='zero'"))[0].current_balance,900);
+    await pg.exec("insert into team_members(id,role) values ('operator','Staff')");
+    const { SCHEME_OVERRIDE } = load("@/lib/scheme-permission");
+    const access = load("@/app/api/staff-access/route");
+    const operator = {teamMemberId:"operator", email:"staff@example.invalid", password:"test-only-123", branchId:"main"};
+    const permissions = ["counter", SCHEME_OVERRIDE];
+    await expectStatus("staff-access", {...operator, allowedPages:[SCHEME_OVERRIDE]}, 400);
+    await expectStatus("staff-access", {...operator, allowedPages:permissions}, 201);
+    const readStaff = () => db.query.staffAccounts.findFirst();
+    const staff = await readStaff();
+    check(staff.allowedPages, permissions);
+    const changeAccess = async allowedPages => access.PATCH({json:async()=>({id:staff.id,allowedPages})});
+    check((await changeAccess(["orders", SCHEME_OVERRIDE])).status, 400);
+    modules["@/lib/session"].requirePermission = async () => ({user:{...await readStaff(), userType:"staff"}});
+    await db.insert(schema.tradeSchemes).values({id:"offer", productId:"p", title:"10+1",
+        schemeType:"buy_x_get_y", buyQuantity:10, freeQuantity:1, validFrom:new Date("2025-01-01"), validTo:new Date("2099-01-01")});
+    const bonusBill = (changes={}) => ({...cashSale,orderDate:"2025-04-01",items:[{productId:"p",quantity:10,
+        unitRate:100,isSchemeApplied:true,manualFreeQuantity:true,freeQuantity:2,...changes}]});
+    const beforeBonus = +(await totals())[0].stock;
+    await expectStatus(sale,bonusBill({unitRate:1}),409);
+    await expectStatus(sale,bonusBill({pricingTier:"Net Scheme"}),409);
+    await expectStatus(sale,bonusBill({manualFreeQuantity:false}),409);
+    await expectStatus(sale,bonusBill(),200,"bonus");
+    await expectStatus(sale,bonusBill(),200,"bonus");
+    check(+(await totals())[0].stock,beforeBonus-12);
+    const bonusLines = await get("select quantity, free_quantity from order_items where free_quantity>0");
+    check(bonusLines,[{quantity:10,free_quantity:2}]);
+    const bonusReport = await load("@/app/api/reports/profit/route").GET({nextUrl:new URL("http://isolated.test/?from=2025-04-01")});
+    const [bonusDay] = await bonusReport.json();
+    check([+bonusDay.sales,+bonusDay.profit],[1000,400]);
+    check((await db.query.tradeSchemes.findFirst()).freeQuantity,1);
+    await expectStatus(sale,bonusBill({freeQuantity:0}),200);
+    check((await changeAccess(["counter"])).status,200);
+    await expectStatus(sale,bonusBill(),403);
+    await expectStatus(sale,bonusBill({manualFreeQuantity:false,freeQuantity:1}),200);
+    check(+(await totals())[0].stock,beforeBonus-12-10-11);
+    modules["@/lib/session"].requirePermission = session;
+    await expectStatus(sale,bonusBill(),200);
     console.log(checks + " isolated checks passed");
 }
 run().catch(error => { console.error(error); process.exitCode = 1; }).finally(() => pg.close());

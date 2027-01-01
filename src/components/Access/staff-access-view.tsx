@@ -16,6 +16,8 @@ import {
 	Loader2,
 	Lock,
 } from "lucide-react";
+import { Checkbox } from "@/components/ui/checkbox";
+import { SCHEME_OVERRIDE } from "@/lib/scheme-permission";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
@@ -67,6 +69,30 @@ interface BranchOption {
 	id: string;
 	name: string;
 	shortName: string;
+}
+
+const schemeLabel = "Allow Manual Scheme Override";
+
+function SchemePermission({ pages, onChange }: { pages: string[]; onChange: (pages: string[]) => void }) {
+	const enabled = pages.includes("counter");
+	return (
+		<label className={`flex items-start gap-2.5 rounded-lg border p-3 ${enabled ? "cursor-pointer bg-muted/20" : "opacity-60"}`}>
+			<Checkbox
+				className="mt-0.5"
+				disabled={!enabled}
+				checked={enabled && pages.includes(SCHEME_OVERRIDE)}
+				onCheckedChange={checked => onChange(checked
+					? [...pages, SCHEME_OVERRIDE]
+					: pages.filter(key => key !== SCHEME_OVERRIDE))}
+			/>
+			<span className="space-y-1">
+				<span className="block text-xs font-semibold">{schemeLabel}</span>
+				<span className="block text-xs text-muted-foreground">
+					{enabled ? "Change free pieces on a single bill. Prices and official offers stay unchanged." : "Select Shop Counter to enable this permission."}
+				</span>
+			</span>
+		</label>
+	);
 }
 
 const PAGE_OPTIONS = [
@@ -190,7 +216,7 @@ export function StaffAccessView() {
 
 	const togglePage = (key: string, current: string[], setter: (val: string[]) => void) => {
 		if (current.includes(key)) {
-			setter(current.filter((k) => k !== key));
+			setter(current.filter(k => k !== key && !(key === "counter" && k === SCHEME_OVERRIDE)));
 		} else {
 			setter([...current, key]);
 		}
@@ -471,6 +497,7 @@ export function StaffAccessView() {
 									);
 								})}
 							</div>
+							<SchemePermission pages={allowedPages} onChange={setAllowedPages} />
 						</div>
 
 						<div className="flex justify-end">
@@ -532,7 +559,7 @@ export function StaffAccessView() {
 												<div className="flex flex-wrap gap-1">
 													{(acc.allowedPages || []).map((p) => (
 														<Badge key={p} variant="secondary" className="text-[10px]">
-															{PAGE_OPTIONS.find((o) => o.key === p)?.label || p}
+															{p === SCHEME_OVERRIDE ? schemeLabel : PAGE_OPTIONS.find((o) => o.key === p)?.label || p}
 														</Badge>
 													))}
 												</div>
@@ -591,7 +618,7 @@ export function StaffAccessView() {
 
 			{/* Edit Staff Access Dialog */}
 			<Dialog open={!!editingAccount} onOpenChange={(open) => !open && setEditingAccount(null)}>
-				<DialogContent className="sm:max-w-lg">
+				<DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-lg">
 					<DialogHeader>
 						<DialogTitle>Edit Staff Access — {editingAccount?.memberName}</DialogTitle>
 						<DialogDescription>
@@ -635,6 +662,7 @@ export function StaffAccessView() {
 									);
 								})}
 							</div>
+							<SchemePermission pages={editAllowedPages} onChange={setEditAllowedPages} />
 						</div>
 					</div>
 					<DialogFooter>

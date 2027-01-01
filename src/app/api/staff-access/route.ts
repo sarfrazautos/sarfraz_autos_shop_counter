@@ -7,7 +7,12 @@ import { branches, staffAccounts, teamMembers } from "@/schema";
 import { requireMasterAdmin } from "@/lib/session";
 import { hashPasswordAsync } from "@/lib/password";
 
-const ALLOWED_PAGE_KEYS = ["counter", "orders", "sale-returns", "trade-schemes"] as const;
+import { SCHEME_OVERRIDE } from "@/lib/scheme-permission";
+
+const staffAccess = z.array(z.enum(["counter", "orders", "sale-returns", "trade-schemes", SCHEME_OVERRIDE]))
+	.min(1, "Select at least one allowed page")
+	.refine(keys => !keys.includes(SCHEME_OVERRIDE) || keys.includes("counter"),
+		"Manual scheme overrides require Shop Counter access.");
 
 const createStaffSchema = z.object({
 	teamMemberId: z.string().min(1, "Employee selection is required"),
@@ -17,9 +22,7 @@ const createStaffSchema = z.object({
 		.min(8, "Password must be at least 8 characters")
 		.max(128, "Password is too long"),
 	branchId: z.string().min(1, "Branch selection is required"),
-	allowedPages: z
-		.array(z.enum(ALLOWED_PAGE_KEYS))
-		.min(1, "Select at least one allowed page"),
+	allowedPages: staffAccess,
 	isActive: z.boolean().optional(),
 });
 
@@ -33,7 +36,7 @@ const updateStaffSchema = z.object({
 		.optional()
 		.or(z.literal("")),
 	branchId: z.string().min(1).optional(),
-	allowedPages: z.array(z.enum(ALLOWED_PAGE_KEYS)).min(1).optional(),
+	allowedPages: staffAccess.optional(),
 	isActive: z.boolean().optional(),
 });
 

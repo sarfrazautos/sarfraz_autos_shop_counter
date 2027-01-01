@@ -1,3 +1,4 @@
+import { canOverrideScheme } from "@/lib/scheme-permission";
 import { allocateCash } from '@/lib/orders/cash-allocation';
 import { claimPayment, paymentKeys, PaymentConflict } from '@/lib/payment-claims';
 import { saleIssue, salePaymentMismatch } from "@/lib/payment-checks";
@@ -344,6 +345,18 @@ export async function POST(req: NextRequest) {
       }
     }
 
+    for (const item of items) {
+      if (!item.manualFreeQuantity) continue;
+      if (!canOverrideScheme(authCheck.user)) {
+        return NextResponse.json({ success: false, error: 'You need permission to change free pieces. Refresh the counter.' }, { status: 403 });
+      }
+      const offer = schemeMap.get((item.productId || item.id)!);
+      if (item.pricingTier === 'Net Scheme' || item.isSchemeActive ||
+          (authCheck.user.userType === 'staff' && (!item.isSchemeApplied || offer?.schemeType !== 'buy_x_get_y'))) {
+        return NextResponse.json({ success: false, error: 'Select an active free-piece offer before changing free pieces.' }, { status: 409 });
+      }
+    }
+
     // 3. Recompute line items & subtotal server-side from catalog + trade schemes
     const orderId = `ORD-${crypto.randomUUID().slice(0, 8).toUpperCase()}`;
     const invoiceNumber = `SA-${crypto.randomUUID().slice(0, 6).toUpperCase()}`;
@@ -411,6 +424,8 @@ export async function POST(req: NextRequest) {
           schemeRateStr = effectiveUnitRate.toFixed(2);
         }
       }
+
+      if (it.manualFreeQuantity) freeQty = it.freeQuantity;
 
       const lineTotal = Number((effectiveUnitRate * it.quantity).toFixed(2));
       computedSubtotal = Number((computedSubtotal + lineTotal).toFixed(2));

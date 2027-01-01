@@ -55,6 +55,7 @@ import {
 import { format } from "date-fns";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
+import { canOverrideScheme } from "@/lib/scheme-permission";
 import { Input } from "@/components/ui/input";
 import { Calendar } from "@/components/ui/calendar";
 import {
@@ -287,7 +288,8 @@ export function CounterView() {
 
 	// Branch selection with localStorage persistence
 	const activeBranchId: BranchId = "main";
-	const [isStaffUser, setIsStaffUser] = useState(false);
+	const [isStaffUser, setIsStaffUser] = useState(true);
+	const [allowSchemeOverride, setAllowSchemeOverride] = useState(false);
 	const [orderDate, setOrderDate] = useState<string>("");
 	const [isDatePickerOpen, setIsDatePickerOpen] = useState(false);
 
@@ -311,8 +313,9 @@ export function CounterView() {
 		fetch("/api/auth/me")
 			.then((r) => r.json())
 			.then((res) => {
-				if (res?.success && res?.user?.userType === "staff" && res.user.branchId) {
-					setIsStaffUser(true);
+				if (res?.success && res.user) {
+					setIsStaffUser(res.user.userType !== "admin");
+					setAllowSchemeOverride(canOverrideScheme(res.user));
 				}
 			})
 			.catch(() => {});
@@ -642,6 +645,7 @@ export function CounterView() {
 
 	// 1-Click Update Free Quantity Override (Spot negotiation, e.g. 14+1 deal)
 	const updateItemFreeQty = (id: string, freeQty: number | null) => {
+		if (!allowSchemeOverride) return;
 		setCart((prev) =>
 			prev.map((item) => {
 				if (item.id === id) {
@@ -1219,6 +1223,7 @@ export function CounterView() {
 							? ci.rate
 							: (isSchemeOn && (ci.schemeRate || (sch.hasScheme ? sch.effectiveRate : null))),
 						quantity: ci.quantity,
+						manualFreeQuantity: isSchemeOn && !ci.isSchemeActive && ci.freeQuantityOverride != null && sch.hasScheme,
 						freeQuantity: (isSchemeOn && sch.freeUnits > 0) ? sch.freeUnits : 0,
 						isFixedRate: Boolean(ci.isFixedRate),
 						lineTotal: ci.rate * ci.quantity,
@@ -1768,6 +1773,8 @@ export function CounterView() {
 										cart.map((item, index) => {
 											const lineTotal = item.rate * item.quantity;
 											const schemeInfo = calculateItemScheme(item);
+											const editableBonus = allowSchemeOverride && (!isStaffUser ||
+												(item.tradeScheme?.status === "Active" && item.tradeScheme.schemeType === "buy_x_get_y"));
 											const matchedProduct = searchResults.find((p) => p.id === item.productId);
 											const liveBranchStock = matchedProduct
 												? getBranchStock(matchedProduct)
@@ -2032,21 +2039,23 @@ export function CounterView() {
 																	>
 																		🎁 +
 																	</span>
-																	<input
+																	<Input
 																		type="number"
-																		autoComplete="off"
+																		aria-label={`Free pieces for ${item.name}`}
+																		readOnly={!editableBonus}
+																		max={100000}
 																		min={0}
 																		value={schemeInfo.freeUnits}
 																		onChange={(e) => {
 																			const val = parseInt(e.target.value, 10);
 																			updateItemFreeQty(item.id, isNaN(val) ? 0 : Math.max(0, val));
 																		}}
-																		className={`w-7 h-4.5 text-center font-mono font-black text-[11px] bg-white dark:bg-zinc-900 border rounded focus:outline-none focus:ring-1 ${
+																		className={`w-12 h-5 px-0 md:text-xs text-center font-mono font-black text-[11px] bg-white dark:bg-zinc-900 border rounded focus:outline-none focus:ring-1 ${
 																			schemeInfo.freeUnits > 0
 																				? "border-emerald-400 focus:ring-emerald-500 text-emerald-950 dark:text-emerald-100"
 																				: "border-border focus:ring-primary text-foreground"
 																		}`}
-																		title="Free Bonus Pieces: Type any custom number for spot deals (e.g. 1 on 49 pcs)"
+																		title={editableBonus ? "Total free pieces for this bill only" : "Official free quantity"}
 																	/>
 																	<span
 																		className={`text-[9.5px] font-bold ${
@@ -2057,15 +2066,16 @@ export function CounterView() {
 																	>
 																		Free
 																	</span>
-																	{item.freeQuantityOverride !== undefined && item.freeQuantityOverride !== null && (
-																		<button
+																	{editableBonus && item.freeQuantityOverride != null && (
+																		<Button variant="ghost" size="icon-xs"
 																			type="button"
 																			onClick={() => updateItemFreeQty(item.id, null)}
 																			className="text-[9px] text-muted-foreground hover:text-foreground underline ml-0.5 cursor-pointer"
-																			title="Reset"
+																			title="Reset to official offer"
+																			aria-label="Reset to official offer"
 																		>
 																			✕
-																		</button>
+																		</Button>
 																	)}
 																</div>
 															) : (
