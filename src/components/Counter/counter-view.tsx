@@ -25,7 +25,6 @@ import {
 	Calculator,
 	Banknote,
 	ArrowRight,
-	Check,
 	X,
 	Layers,
 	BadgePercent,
@@ -53,6 +52,8 @@ import {
 	Calendar as CalendarIcon,
 } from "lucide-react";
 import { format } from "date-fns";
+import { CartLine } from "./cart-line";
+import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { canOverrideScheme } from "@/lib/scheme-permission";
@@ -1352,7 +1353,7 @@ export function CounterView() {
 			{/* MAIN 2-COLUMN COUNTER GRID */}
 			<div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
 				{/* LEFT COLUMN: PRODUCT SELECTION & CART TABLE (Col span 7 on large) */}
-				<div className="lg:col-span-7 flex flex-col gap-4">
+				<div className="lg:col-span-7 min-w-0 flex flex-col gap-4">
 					{/* PRODUCT ENTRY / SEARCH CARD */}
 					<div className="rounded-2xl border bg-card p-4 sm:p-5 shadow-xs space-y-4">
 						{/* Header: Title */}
@@ -1366,9 +1367,9 @@ export function CounterView() {
 						</div>
 
 						{/* Bike Model & Filters Row with shadcn Select */}
-						<div className="grid grid-cols-1 sm:grid-cols-12 gap-3">
+						<div className="grid grid-cols-1 sm:grid-cols-12 gap-3 items-end">
 							{/* Bike Model Selector (shadcn Select) */}
-							<div className="sm:col-span-6 space-y-1">
+							<div className="sm:col-span-6 min-w-0 space-y-1 [&>label]:flex [&>button]:data-[size=default]:h-9">
 								<label className="text-[11px] font-semibold text-muted-foreground flex items-center gap-1">
 									Target Bike Model:
 								</label>
@@ -1395,7 +1396,7 @@ export function CounterView() {
 							</div>
 
 							{/* Category Filter (shadcn Select) */}
-							<div className="sm:col-span-3 space-y-1">
+							<div className="sm:col-span-3 min-w-0 space-y-1 [&>label]:flex [&>button]:data-[size=default]:h-9">
 								<label className="text-[11px] font-semibold text-muted-foreground">
 									Category:
 								</label>
@@ -1435,7 +1436,7 @@ export function CounterView() {
 							</div>
 
 							{/* Quantity to Add */}
-							<div className="sm:col-span-3 space-y-1">
+							<div className="sm:col-span-3 min-w-0 space-y-1 [&>label]:flex [&>button]:data-[size=default]:h-9">
 								<label className="text-[11px] font-semibold text-muted-foreground">
 									Quantity:
 								</label>
@@ -1688,20 +1689,20 @@ export function CounterView() {
 					</div>
 
 					{/* CART LINE ITEMS TABLE */}
-					<div className="rounded-2xl border bg-card shadow-xs overflow-hidden flex flex-col">
+					<Card className="@container gap-0 py-0 shadow-xs">
 						{/* Table Header / Action Bar */}
-						<div className="p-4 border-b bg-muted/20 flex items-center justify-between gap-3">
+						<div className="p-4 border-b bg-muted/20 flex flex-wrap items-center justify-between gap-3">
 							<div className="flex items-center gap-2">
 								<Receipt className="size-4 text-primary" />
 								<h2 className="font-heading font-bold text-sm text-foreground">
-									Current Counter Cart
+									Current cart
 								</h2>
 								<Badge variant="secondary" className="text-xs font-mono font-semibold">
 									{totalItemsCount} {totalItemsCount === 1 ? "item" : "items"}
 								</Badge>
 							</div>
 
-							<div className="flex items-center gap-2">
+							<div className="flex flex-wrap items-center gap-2">
 								{schemeEligibleCount > 0 && (
 									<Button
 										type="button"
@@ -1716,7 +1717,7 @@ export function CounterView() {
 										title="Switch entire cart between Net Scheme (Cash Discount, 0 Free) and Normal Scheme (10+1 Free Pieces)"
 									>
 										<Zap className="size-3 fill-amber-500 text-amber-500" />
-										{allNetSchemeActive ? "Revert All to Normal Scheme" : "⚡ Apply Net Scheme to All"}
+										{allNetSchemeActive ? "Reset all schemes" : "Net scheme for all"}
 									</Button>
 								)}
 								<span className="text-xs text-muted-foreground hidden sm:inline">
@@ -1740,390 +1741,61 @@ export function CounterView() {
 									disabled={cart.length === 0}
 									className="text-muted-foreground hover:text-rose-600 cursor-pointer h-7 text-xs"
 								>
-									Clear Table
+									Clear cart
 								</Button>
 							</div>
 						</div>
 
-						{/* Items Table */}
-						<div className="overflow-x-auto">
-							<table className="w-full text-left text-xs">
-								<thead className="bg-muted/40 text-muted-foreground font-semibold border-b">
-									<tr>
-										<th className="py-2.5 px-2 w-8 text-center">#</th>
-										<th className="py-2.5 px-3">Product & Bike Model</th>
-										<th className="py-2.5 px-2.5 w-24 whitespace-nowrap">Type / Rate</th>
-										<th className="py-2.5 px-2.5 w-28 text-center whitespace-nowrap">Qty</th>
-										<th className="py-2.5 px-3 w-24 text-right whitespace-nowrap">Total (PKR)</th>
-										<th className="py-2.5 px-1.5 w-8 text-center"></th>
-									</tr>
-								</thead>
-								<tbody className="divide-y divide-border">
-									{cart.length === 0 ? (
-										<tr>
-											<td colSpan={6} className="py-12 text-center text-muted-foreground space-y-2">
-												<Receipt className="size-8 mx-auto opacity-30" />
-												<p className="text-xs font-medium">Cart is currently empty.</p>
-												<p className="text-[11px] text-muted-foreground">
-													Search spare parts above and add them to create customer bill.
-												</p>
-											</td>
-										</tr>
-									) : (
-										cart.map((item, index) => {
-											const lineTotal = item.rate * item.quantity;
-											const schemeInfo = calculateItemScheme(item);
-											const editableBonus = allowSchemeOverride && (!isStaffUser ||
-												(item.tradeScheme?.status === "Active" && item.tradeScheme.schemeType === "buy_x_get_y"));
-											const matchedProduct = searchResults.find((p) => p.id === item.productId);
-											const liveBranchStock = matchedProduct
-												? getBranchStock(matchedProduct)
-												: item.branchStock;
-											const totalOut = item.quantity + (schemeInfo.freeUnits || 0);
-											const remainingStock = liveBranchStock - totalOut;
-
-											return (
-												<tr key={item.id} className="hover:bg-muted/30 transition-colors">
-													<td className="py-2.5 px-2 text-center font-mono text-muted-foreground align-top pt-3">
-														{index + 1}
-													</td>
-
-													{/* Product Name, Thumbnail & Model selection */}
-													<td className="py-2.5 px-3 align-top">
-														<div className="flex items-start gap-2.5">
-															{/* Visual Part Thumbnail Image */}
-															<div className="size-9 rounded-lg border bg-muted/30 p-1 flex items-center justify-center shrink-0 overflow-hidden shadow-2xs mt-0.5">
-																<Image
-																	src={item.imageUrl || "/logo.png"}
-																	alt={item.name}
-																	width={32}
-																	height={32}
-																	className="size-full object-contain"
-																/>
-															</div>
-
-															<div className="min-w-0 flex-1">
-																{/* Product Heading */}
-																<div className="font-semibold text-foreground text-xs leading-snug line-clamp-1" title={item.name}>
-																	{item.name}
-																</div>
-
-																{/* Below Heading Line 1: Bike Model Dropdown + Live Branch Stock */}
-																<div className="flex items-center gap-1.5 mt-1 flex-wrap">
-																	<select
-																		value={item.bikeModel}
-																		onChange={(e) => updateItemModel(item.id, e.target.value)}
-																		className="text-[10px] font-semibold bg-muted/60 hover:bg-muted rounded px-1.5 py-0.5 border text-foreground focus:outline-none cursor-pointer max-w-[160px] truncate"
-																	>
-																		{BIKE_MODELS.map((m) => (
-																			<option key={m} value={m}>
-																				{m}
-																			</option>
-																		))}
-																	</select>
-
-																	<Badge
-																		variant="outline"
-																		className={`text-[9.5px] py-0 px-1.5 font-mono font-semibold flex items-center gap-1 shrink-0 ${
-																			remainingStock < 0
-																				? "border-rose-500/40 bg-rose-500/10 text-rose-700 dark:text-rose-300"
-																				: remainingStock <= 10
-																				? "border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-300"
-																				: "border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
-																		}`}
-																		title={`${currentBranch.shortName}: ${liveBranchStock} available − ${totalOut} in bill = ${remainingStock} remaining`}
-																	>
-																		{remainingStock < 0 && <AlertTriangle className="size-2.5 shrink-0" />}
-																		<span>
-																			{currentBranch.shortName}: {liveBranchStock} → {remainingStock} left
-																		</span>
-																	</Badge>
-																</div>
-
-																{/* Below Heading Line 2: Scheme, Net & Fixed Rate Badges */}
-																<div className="flex items-center gap-1.5 mt-1.5 flex-wrap">
-																	{item.tradeScheme ? (
-																		<>
-																			{/* Single Clean Interactive Scheme Pill */}
-																			<button
-																				type="button"
-																				onClick={() => toggleSchemeDisabled(item.id)}
-																				className={`text-[9.5px] font-bold px-2 py-0.5 rounded-full border transition-all cursor-pointer flex items-center gap-1 shrink-0 ${
-																					item.isSchemeDisabled
-																						? "bg-rose-50/80 border-rose-300 text-rose-700 dark:bg-rose-950/40 dark:border-rose-800 dark:text-rose-300"
-																						: item.isSchemeActive
-																						? "bg-amber-500/15 border-amber-500/50 text-amber-800 dark:text-amber-200"
-																						: "bg-emerald-500/10 hover:bg-emerald-500/20 border-emerald-500/40 text-emerald-800 dark:text-emerald-300"
-																				}`}
-																				title={
-																					item.isSchemeDisabled
-																						? "Scheme is OFF (0 free pieces). Click to turn ON scheme."
-																						: "Scheme is ON. Click to turn OFF scheme."
-																				}
-																			>
-																				{item.isSchemeDisabled ? (
-																					<>
-																						<X className="size-2.5 text-rose-500 stroke-[3]" />
-																						<span>Scheme Off</span>
-																					</>
-																				) : (
-																					<>
-																						<Check className="size-2.5 text-emerald-600 stroke-[3]" />
-																						<span>{schemeInfo.shortLabel || "Scheme On"}</span>
-																					</>
-																				)}
-																			</button>
-
-																			{/* Wholesale Net Scheme Button */}
-																			{!item.isSchemeDisabled && (
-																				<button
-																					type="button"
-																					onClick={() => toggleNetScheme(item.id)}
-																					className={`text-[9.5px] font-bold px-2 py-0.5 rounded-full border transition-colors cursor-pointer flex items-center gap-1 shrink-0 ${
-																						item.isSchemeActive
-																							? "bg-amber-500 text-white border-amber-600 shadow-2xs"
-																							: "bg-muted/40 hover:bg-muted text-muted-foreground border-border hover:border-amber-400"
-																					}`}
-																					title={
-																						item.isSchemeActive
-																							? "Net Scheme Active (Cash Discount, 0 Free). Click for Normal Free pieces."
-																							: "Switch to Net Scheme (Cash Discount, 0 Free pieces)"
-																					}
-																				>
-																					<Zap className="size-2.5 fill-current" />
-																					<span>Net</span>
-																				</button>
-																			)}
-																		</>
-																	) : schemeInfo.freeUnits > 0 ? (
-																		<span className="text-[9.5px] font-bold px-2 py-0.5 rounded-full border bg-emerald-500/10 border-emerald-500/40 text-emerald-800 dark:text-emerald-300 flex items-center gap-1 shrink-0">
-																			<Gift className="size-2.5 text-emerald-600" />
-																			<span>Spot Deal: {item.quantity} + {schemeInfo.freeUnits} Free</span>
-																		</span>
-																	) : null}
-
-																	{/* Fixed Rate (No % Discount) Toggle */}
-																	<button
-																		type="button"
-																		onClick={() => toggleFixedRate(item.id)}
-																		className={`text-[9.5px] font-bold px-2 py-0.5 rounded-full border transition-all cursor-pointer flex items-center gap-1 shrink-0 ${
-																			item.isFixedRate
-																				? "bg-slate-800 text-white border-slate-900 dark:bg-amber-500 dark:text-slate-950 dark:border-amber-400 shadow-2xs"
-																				: "bg-muted/40 hover:bg-muted text-muted-foreground border-border hover:border-slate-400"
-																		}`}
-																		title={
-																			item.isFixedRate
-																				? "Fixed Rate ON — Overall bill % discount will NOT apply to this item. Click to allow discount."
-																				: "Click to mark Fixed Rate (exempt from overall bill % discount)"
-																		}
-																	>
-																		<Lock className="size-2.5" />
-																		<span>{item.isFixedRate ? "Fixed (No Disc)" : "Fixed"}</span>
-																	</button>
-																</div>
-															</div>
-														</div>
-													</td>
-
-													{/* Price and Rate Edit */}
-													<td className="py-2.5 px-2.5 align-top whitespace-nowrap">
-														<div className="flex items-center gap-1">
-															<span className="text-[10px] text-muted-foreground">Rs.</span>
-															<input
-																type="number"
-																autoComplete="off"
-																step="any"
-																min={0}
-																value={item.rate} readOnly={isStaffUser}
-																onChange={(e) =>
-																	updateItemRate(item.id, parseFloat(e.target.value) || 0)
-																}
-																className={`w-16 h-7 px-1.5 font-mono font-bold text-xs rounded border text-right focus:outline-none focus:ring-1 focus:ring-primary ${
-																	item.isSchemeActive
-																		? "bg-amber-500/10 border-amber-500/60 text-amber-900 dark:text-amber-200 font-black"
-																		: "bg-background text-foreground"
-																}`}
-															/>
-														</div>
-														<div className="flex flex-col mt-1">
-															<span className="text-[10px] text-muted-foreground whitespace-nowrap">
-																{item.isSchemeActive ? "⚡ Net Rate" : `${item.pricingTier} Rate`}
-															</span>
-															{/* Net Effective Rate after Counter Discount or Scheme */}
-															{(() => {
-																const discountRatio =
-																	discountableSubtotal > 0 && discountValue > 0
-																		? Math.min(1, discountValue / discountableSubtotal)
-																		: 0;
-																let effectiveRate = item.rate;
-																if (schemeInfo.hasScheme && schemeInfo.effectiveRate < item.rate) {
-																	effectiveRate = schemeInfo.effectiveRate;
-																}
-																if (discountRatio > 0 && !item.isFixedRate) {
-																	effectiveRate = Number((effectiveRate * (1 - discountRatio)).toFixed(2));
-																}
-																if (effectiveRate < item.rate) {
-																	return (
-																		<span className="text-[10px] font-mono font-bold text-emerald-700 dark:text-emerald-400 whitespace-nowrap bg-emerald-50 dark:bg-emerald-950/40 px-1 py-0.2 rounded border border-emerald-200 dark:border-emerald-800 mt-0.5 inline-block w-fit">
-																			net ({effectiveRate})
-																		</span>
-																	);
-																}
-																return null;
-															})()}
-														</div>
-													</td>
-
-													{/* Quantity +/- controls with DIRECT NUMERIC INPUT */}
-													<td className="py-2.5 px-2.5 text-center align-top whitespace-nowrap">
-														<div className="flex flex-col items-center justify-center gap-1">
-															<div
-																className={`inline-flex items-center border rounded-lg overflow-hidden bg-background h-7 shadow-2xs transition-colors ${
-																	!item.quantity || item.quantity <= 0
-																		? "border-rose-500 ring-2 ring-rose-500/30 bg-rose-50/50 dark:bg-rose-950/20"
-																		: ""
-																}`}
-															>
-																<button
-																	type="button"
-																	onClick={() => updateQuantity(item.id, -1)}
-																	className="px-2 h-full hover:bg-muted text-muted-foreground hover:text-foreground cursor-pointer transition-colors"
-																>
-																	<Minus className="size-3" />
-																</button>
-																<input
-																	type="text"
-																	autoComplete="off"
-																	inputMode="numeric"
-																	pattern="[0-9]*"
-																	value={item.quantity === 0 ? "" : item.quantity}
-																	placeholder="0"
-																	onChange={(e) => {
-																		const clean = e.target.value.replace(/[^0-9]/g, "");
-																		setDirectQuantity(item.id, clean === "" ? 0 : parseInt(clean, 10));
-																	}}
-																	className={`w-12 h-full text-center font-mono font-bold text-xs bg-transparent border-0 outline-none p-0 focus:bg-muted/20 ${
-																		!item.quantity || item.quantity <= 0
-																			? "text-rose-600 font-extrabold placeholder:text-rose-400"
-																			: "text-foreground"
-																	}`}
-																/>
-																<button
-																	type="button"
-																	onClick={() => updateQuantity(item.id, 1)}
-																	className="px-2 h-full hover:bg-muted text-muted-foreground hover:text-foreground cursor-pointer transition-colors"
-																>
-																	<Plus className="size-3" />
-																</button>
-															</div>
-
-															{/* Free Quantity Stepper or Unit indicator */}
-															{!item.quantity || item.quantity <= 0 ? (
-																<span className="text-[10px] text-rose-600 font-bold block animate-pulse">
-																	Enter Qty
-																</span>
-															) : !item.isSchemeDisabled && !item.isSchemeActive ? (
-																<div
-																	className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 shadow-2xs border ${
-																		schemeInfo.freeUnits > 0
-																			? "bg-emerald-50 dark:bg-emerald-950/40 border-emerald-300 dark:border-emerald-700/60"
-																			: "bg-muted/40 hover:bg-muted/70 border-border text-muted-foreground"
-																	}`}
-																>
-																	<span
-																		className={`text-[10px] font-bold ${
-																			schemeInfo.freeUnits > 0
-																				? "text-emerald-800 dark:text-emerald-300"
-																				: "text-muted-foreground"
-																		}`}
-																	>
-																		🎁 +
-																	</span>
-																	<Input
-																		type="number"
-																		aria-label={`Free pieces for ${item.name}`}
-																		readOnly={!editableBonus}
-																		max={100000}
-																		min={0}
-																		value={schemeInfo.freeUnits}
-																		onChange={(e) => {
-																			const val = parseInt(e.target.value, 10);
-																			updateItemFreeQty(item.id, isNaN(val) ? 0 : Math.max(0, val));
-																		}}
-																		className={`w-12 h-5 px-0 md:text-xs text-center font-mono font-black text-[11px] bg-white dark:bg-zinc-900 border rounded focus:outline-none focus:ring-1 ${
-																			schemeInfo.freeUnits > 0
-																				? "border-emerald-400 focus:ring-emerald-500 text-emerald-950 dark:text-emerald-100"
-																				: "border-border focus:ring-primary text-foreground"
-																		}`}
-																		title={editableBonus ? "Total free pieces for this bill only" : "Official free quantity"}
-																	/>
-																	<span
-																		className={`text-[9.5px] font-bold ${
-																			schemeInfo.freeUnits > 0
-																				? "text-emerald-700 dark:text-emerald-300"
-																				: "text-muted-foreground"
-																		}`}
-																	>
-																		Free
-																	</span>
-																	{editableBonus && item.freeQuantityOverride != null && (
-																		<Button variant="ghost" size="icon-xs"
-																			type="button"
-																			onClick={() => updateItemFreeQty(item.id, null)}
-																			className="text-[9px] text-muted-foreground hover:text-foreground underline ml-0.5 cursor-pointer"
-																			title="Reset to official offer"
-																			aria-label="Reset to official offer"
-																		>
-																			✕
-																		</Button>
-																	)}
-																</div>
-															) : (
-																<span className="text-[10px] text-muted-foreground">{item.unit || "Pcs"}</span>
-															)}
-														</div>
-													</td>
-
-													{/* Line Total */}
-													<td className="py-2.5 px-3 text-right font-mono font-bold text-foreground align-top pt-3 whitespace-nowrap">
-														Rs. {lineTotal.toLocaleString()}
-													</td>
-
-													{/* Delete action */}
-													<td className="py-2.5 px-1.5 text-center align-top pt-2.5">
-														<button
-															type="button"
-															onClick={() => removeItem(item.id)}
-															className="text-muted-foreground hover:text-rose-600 p-1 rounded transition-colors cursor-pointer"
-															title="Remove item"
-														>
-															<Trash2 className="size-3.5" />
-														</button>
-													</td>
-												</tr>
-											);
-										})
-									)}
-								</tbody>
-							</table>
-						</div>
-
-						{/* Subtotal Footer inside table */}
-						{cart.length > 0 && (
-							<div className="p-3 border-t bg-muted/10 flex items-center justify-between text-xs font-semibold px-4">
-								<span className="text-muted-foreground">
-									Total Spare Parts: {cart.length} lines ({totalItemsCount} units)
-								</span>
-								<span className="text-foreground font-mono">
-									Gross Subtotal: Rs. {subtotal.toLocaleString()}
-								</span>
+						{cart.length === 0 ? (
+							<div className="space-y-2 py-10 text-center text-muted-foreground">
+								<Receipt className="mx-auto size-8 opacity-40" />
+								<p className="text-sm">Search for a part above to start a bill.</p>
 							</div>
+						) : (
+							<>
+								<ol className="divide-y divide-border">
+									{cart.map((item, index) => {
+										const product = searchResults.find(p => p.id === item.productId);
+										const editableBonus = allowSchemeOverride && (!isStaffUser ||
+											(item.tradeScheme?.status === "Active" && item.tradeScheme.schemeType === "buy_x_get_y"));
+										return (
+											<CartLine
+												key={item.id}
+												item={item}
+												position={index + 1}
+												branch={currentBranch.shortName}
+												stock={product ? getBranchStock(product) : item.branchStock}
+												scheme={calculateItemScheme(item)}
+												discountRatio={discountableSubtotal > 0 && discountValue > 0
+													? Math.min(1, discountValue / discountableSubtotal) : 0}
+												readOnlyRate={isStaffUser}
+												editableBonus={editableBonus}
+												updateQuantity={updateQuantity}
+												setDirectQuantity={setDirectQuantity}
+												updateItemRate={updateItemRate}
+												updateItemModel={updateItemModel}
+												updateItemFreeQty={updateItemFreeQty}
+												toggleNetScheme={toggleNetScheme}
+												toggleSchemeDisabled={toggleSchemeDisabled}
+												toggleFixedRate={toggleFixedRate}
+												removeItem={removeItem}
+											/>
+										);
+									})}
+								</ol>
+								<div className="flex flex-wrap items-center justify-between gap-2 border-t bg-muted/30 px-4 py-3">
+									<span className="text-xs text-muted-foreground">
+										{cart.length} {cart.length === 1 ? "line" : "lines"} · {totalItemsCount} {totalItemsCount === 1 ? "unit" : "units"}
+									</span>
+									<span className="text-sm font-semibold tabular-nums">Subtotal · Rs. {subtotal.toLocaleString()}</span>
+								</div>
+							</>
 						)}
-					</div>
+					</Card>
 				</div>
 
 				{/* RIGHT COLUMN: CUSTOMER DETAILS, CASH REGISTER & INVOICING (Col span 5 on large) */}
-				<div className="lg:col-span-5 flex flex-col gap-4">
+				<div className="lg:col-span-5 min-w-0 flex flex-col gap-4">
 					{/* CUSTOMER PROFILE CARD */}
 					<div className="rounded-2xl border bg-card p-4 sm:p-5 shadow-xs space-y-3.5">
 						<div className="flex items-center justify-between border-b pb-2.5">
@@ -2367,20 +2039,20 @@ export function CounterView() {
 					)}
 
 					{/* BILL CALCULATION & CASH REGISTER CARD */}
-					<div className="rounded-2xl border bg-card p-4 sm:p-5 shadow-xs space-y-4">
+					<Card className="@container gap-4 p-4 shadow-xs sm:p-5">
 						<div className="flex items-center justify-between border-b pb-2.5">
 							<h3 className="font-heading font-bold text-sm text-foreground flex items-center gap-1.5">
 								<Calculator className="size-4 text-primary" />
-								Bill Calculation & Cash Register
+								Bill & payment
 							</h3>
-							<span className="text-xs font-mono text-muted-foreground">PKR (Rs.)</span>
+							<Badge variant="secondary">PKR</Badge>
 						</div>
 
 						{/* Breakdown rows */}
-						<div className="space-y-2 text-xs">
-							<div className="flex items-center justify-between py-1 border-b border-border/40">
-								<span className="text-muted-foreground">Gross Items Subtotal:</span>
-								<span className="font-mono font-semibold text-foreground">
+						<div className="space-y-3 text-sm tabular-nums">
+							<div className="flex items-center justify-between gap-2">
+								<span className="text-muted-foreground">Items subtotal</span>
+								<span className="font-semibold whitespace-nowrap">
 									Rs. {subtotal.toLocaleString()}
 								</span>
 							</div>
@@ -2397,55 +2069,25 @@ export function CounterView() {
 								</div>
 							)}
 
-							<div className="py-1.5 border-b border-border/40 space-y-1">
-								<div className="flex items-center justify-between">
-									<div className="flex items-center gap-1.5">
-										<span className="text-muted-foreground font-medium">Counter Discount:</span>
-										<div className="inline-flex items-center bg-muted/80 p-0.5 rounded-md border border-border/60">
-											<button
-												type="button"
-												onClick={handleSwitchDiscountToFixed}
-												className={`px-1.5 py-0.5 text-[10px] font-bold rounded transition-all cursor-pointer ${
-													discountMode === "fixed"
-														? "bg-background text-foreground shadow-2xs font-black"
-														: "text-muted-foreground hover:text-foreground"
-												}`}
-												title="Fixed Rupee Discount"
-											>
-												Rs.
-											</button>
-											<button
-												type="button"
-												onClick={handleSwitchDiscountToPercent}
-												className={`px-1.5 py-0.5 text-[10px] font-bold rounded transition-all cursor-pointer ${
-													discountMode === "percent"
-														? "bg-primary text-primary-foreground shadow-2xs font-black"
-														: "text-muted-foreground hover:text-foreground"
-												}`}
-												title="Percentage Discount (e.g. 5%)"
-											>
-												%
-											</button>
+							<div className="space-y-1">
+								<div className="flex flex-wrap items-center justify-between gap-2">
+									<div className="flex items-center gap-2">
+										<span className="text-muted-foreground">Discount</span>
+										<div className="flex rounded-lg bg-muted p-0.5" role="group" aria-label="Discount type">
+											<Button type="button" size="xs" variant={discountMode === "fixed" ? "outline" : "ghost"}
+												aria-pressed={discountMode === "fixed"} onClick={handleSwitchDiscountToFixed}>Rs.</Button>
+											<Button type="button" size="xs" variant={discountMode === "percent" ? "outline" : "ghost"}
+												aria-pressed={discountMode === "percent"} onClick={handleSwitchDiscountToPercent}>%</Button>
 										</div>
 									</div>
-
-									<div className="flex items-center gap-1">
-										<span className="text-rose-600 font-bold text-xs">
-											{discountMode === "percent" ? "- %" : "- Rs."}
+									<div className="relative ml-auto w-28">
+										<Input type="text" inputMode="decimal" aria-label="Counter discount" placeholder="0"
+											value={discountInput === "0" ? "" : discountInput}
+											onChange={e => handleDiscountInputChange(e.target.value)}
+											className="h-9 pr-9 text-right font-semibold" />
+										<span className="pointer-events-none absolute top-1/2 right-3 -translate-y-1/2 text-xs text-muted-foreground">
+											{discountMode === "percent" ? "%" : "Rs."}
 										</span>
-										<div className="relative">
-											<input
-												type="text"
-												autoComplete="off"
-												value={discountInput}
-												onChange={(e) => handleDiscountInputChange(e.target.value)}
-												placeholder={discountMode === "percent" ? "5" : "100"}
-												className="w-20 h-7 px-1.5 pr-6 font-mono font-bold text-xs rounded border bg-background text-foreground text-right focus:outline-none focus:ring-1 focus:ring-primary"
-											/>
-											<span className="absolute right-1.5 top-1/2 -translate-y-1/2 text-[9px] font-bold text-muted-foreground pointer-events-none">
-												{discountMode === "percent" ? "%" : "PKR"}
-											</span>
-										</div>
 									</div>
 								</div>
 
@@ -2467,68 +2109,49 @@ export function CounterView() {
 								)}
 							</div>
 
-							<div className="flex items-center justify-between py-1 border-b border-border/40">
-								<span className="text-muted-foreground">Fitting / Packing / Delivery:</span>
-								<div className="flex items-center gap-1">
-									<span className="text-foreground font-medium">+ Rs.</span>
-									<input
-										type="number"
-										autoComplete="off"
-										step="any"
-										min={0}
-										value={shippingOrFitting}
-										onChange={(e) =>
-											setShippingOrFitting(Math.max(0, parseFloat(e.target.value) || 0))
-										}
-										className="w-20 h-7 px-1.5 font-mono font-bold text-xs rounded border bg-background text-foreground text-right focus:outline-none focus:ring-1 focus:ring-primary"
-									/>
-								</div>
-							</div>
+							<label className="flex items-center justify-between gap-2">
+								<span className="text-muted-foreground">Fitting / packing / delivery</span>
+								<span className="relative w-28 shrink-0">
+									<Input type="number" step="any" min={0} placeholder="0" value={shippingOrFitting || ""}
+										onChange={e => setShippingOrFitting(Math.max(0, parseFloat(e.target.value) || 0))}
+										className="h-9 pr-9 text-right font-semibold [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none" />
+									<span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-xs text-muted-foreground">Rs.</span>
+								</span>
+							</label>
 
 							{cartSchemesSummary.totalFreeUnits > 0 && (
 								<div className="flex items-center justify-between py-1 border-b border-border/40 text-emerald-700 dark:text-emerald-400 font-semibold">
 									<span className="flex items-center gap-1">
-										<Gift className="size-3.5" /> Free Promotional Bonus Items:
+										<Gift className="size-3.5" /> Free pieces
 									</span>
 									<span className="font-mono font-bold">
-										+{cartSchemesSummary.totalFreeUnits} Pcs (Complimentary)
+										+{cartSchemesSummary.totalFreeUnits}
 									</span>
 								</div>
 							)}
 
 							{cartSchemesSummary.totalSchemeSavings > 0 && (
 								<div className="flex items-center justify-between py-1 border-b border-border/40 text-emerald-700 dark:text-emerald-400 text-[11px]">
-									<span>Scheme Margin Benefit:</span>
+									<span>Scheme savings</span>
 									<span className="font-mono font-bold">
-										Rs. {cartSchemesSummary.totalSchemeSavings.toLocaleString()} (Saved)
+										Rs. {cartSchemesSummary.totalSchemeSavings.toLocaleString()}
 									</span>
 								</div>
 							)}
 
 							{/* NET TOTAL DISPLAY */}
-							<div className="rounded-xl bg-primary/10 border-2 border-primary/30 p-3.5 flex items-center justify-between">
+							<div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-primary/15 bg-primary/5 p-3.5">
 								<div>
-									<span className="text-[11px] font-bold uppercase tracking-wider text-primary block">
-										Net Payable Bill
-									</span>
-									<span className="text-[10px] text-muted-foreground">
-										Inclusive of warranty & taxes
-									</span>
+									<p className="font-semibold text-primary">Net payable</p>
+									<p className="text-xs text-muted-foreground">Includes warranty & taxes</p>
 								</div>
-								<div className="text-right">
-									<span className="font-heading font-black text-2xl sm:text-3xl text-foreground font-mono">
-										Rs. {netBill.toLocaleString()}
-									</span>
-								</div>
+								<strong className="ml-auto whitespace-nowrap text-2xl tracking-tight tabular-nums @min-[420px]:text-3xl">Rs. {netBill.toLocaleString()}</strong>
 							</div>
 
 							{/* PAYMENT TENDER METHOD SELECTOR */}
-							<div className="pt-2 space-y-2">
+							<div className="space-y-2">
 								<div className="flex items-center justify-between">
-									<label className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground flex items-center gap-1.5">
-										<Banknote className="size-3.5 text-primary" />
-										<span>Payment Method:</span>
-									</label>
+									<h4 className="text-sm font-semibold">Payment method</h4>
 									{paymentSlipUrl && (
 										<span className="text-[10px] text-emerald-600 font-semibold flex items-center gap-1">
 											<CheckCircle2 className="size-3" /> Slip Attached
@@ -2536,93 +2159,26 @@ export function CounterView() {
 									)}
 								</div>
 
-								{/* 5 Mode Buttons */}
-								<div className="grid grid-cols-5 gap-1 p-1 bg-muted/60 rounded-xl border">
-									<button
-										type="button"
-										onClick={() => {
-											setRegisterPaymentMode("cash");
-											setCashReceived(0);
-											setOnlineReceived(0);
-										}}
-										className={`py-1.5 px-1 rounded-lg text-[11px] font-bold transition-all cursor-pointer flex items-center justify-center gap-1 ${
-											registerPaymentMode === "cash"
-												? "bg-background text-foreground shadow-2xs border"
-												: "text-muted-foreground hover:text-foreground"
-										}`}
-									>
-										<Banknote className="size-3.5 text-emerald-600 shrink-0" />
-										<span>Cash</span>
-									</button>
-
-									<button
-										type="button"
-										onClick={() => {
-											setRegisterPaymentMode("online");
-											setCashReceived(0);
-											setOnlineReceived(netBill);
-										}}
-										className={`py-1.5 px-1 rounded-lg text-[11px] font-bold transition-all cursor-pointer flex items-center justify-center gap-1 ${
-											registerPaymentMode === "online"
-												? "bg-background text-sky-600 dark:text-sky-400 shadow-2xs border border-sky-500/30"
-												: "text-muted-foreground hover:text-foreground"
-										}`}
-									>
-										<Smartphone className="size-3.5 text-sky-600 shrink-0" />
-										<span>Online</span>
-									</button>
-
-									<button
-										type="button"
-										onClick={() => {
-											setRegisterPaymentMode("split");
-											const half = Math.round(netBill / 2);
-											setCashReceived(half);
-											setOnlineReceived(netBill - half);
-										}}
-										className={`py-1.5 px-1 rounded-lg text-[11px] font-bold transition-all cursor-pointer flex items-center justify-center gap-1 ${
-											registerPaymentMode === "split"
-												? "bg-background text-amber-600 dark:text-amber-400 shadow-2xs border border-amber-500/30"
-												: "text-muted-foreground hover:text-foreground"
-										}`}
-									>
-										<CreditCard className="size-3.5 text-amber-600 shrink-0" />
-										<span>Split</span>
-									</button>
-
-									<button
-										type="button"
-										onClick={() => {
-											setRegisterPaymentMode("credit");
-											setCashReceived(0);
-											setOnlineReceived(0);
-										}}
-										className={`py-1.5 px-1 rounded-lg text-[11px] font-bold transition-all cursor-pointer flex items-center justify-center gap-1 ${
-											registerPaymentMode === "credit"
-												? "bg-background text-rose-600 dark:text-rose-400 shadow-2xs border border-rose-500/30"
-												: "text-muted-foreground hover:text-foreground"
-										}`}
-									>
-										<FileText className="size-3.5 text-rose-600 shrink-0" />
-										<span>Khata</span>
-									</button>
-
-									<button
-										type="button"
-										onClick={() => {
-											setRegisterPaymentMode("cod");
-											setCashReceived(0);
-											setOnlineReceived(0);
-										}}
-										className={`py-1.5 px-1 rounded-lg text-[11px] font-bold transition-all cursor-pointer flex items-center justify-center gap-1 ${
-											registerPaymentMode === "cod"
-												? "bg-background text-indigo-600 dark:text-indigo-400 shadow-2xs border border-indigo-500/30"
-												: "text-muted-foreground hover:text-foreground"
-										}`}
-									>
-										<Truck className="size-3.5 text-indigo-600 shrink-0" />
-										<span>COD</span>
-									</button>
+								<div role="group" aria-label="Payment method" className="grid grid-cols-5 gap-1 rounded-xl bg-muted/60 p-1">
+									{([
+										["cash", "Cash", Banknote],
+										["online", "Online", Smartphone],
+										["split", "Split", CreditCard],
+										["credit", "Khata", FileText],
+										["cod", "COD", Truck],
+									] as const).map(([mode, label, Icon]) => (
+										<Button key={mode} type="button" variant={registerPaymentMode === mode ? "outline" : "ghost"}
+											aria-pressed={registerPaymentMode === mode}
+											className="h-auto min-w-0 flex-col gap-1 px-0 py-2 text-xs text-muted-foreground aria-pressed:bg-background aria-pressed:text-primary @min-[440px]:flex-row"
+											onClick={() => {
+												const half = Math.round(netBill / 2);
+												setRegisterPaymentMode(mode);
+												setCashReceived(mode === "split" ? half : 0);
+												setOnlineReceived(mode === "online" ? netBill : mode === "split" ? netBill - half : 0);
+											}}>
+											<Icon className="size-4" />{label}
+										</Button>
+									))}
 								</div>
 							</div>
 
@@ -2695,60 +2251,29 @@ export function CounterView() {
 								{/* 1. CASH ONLY */}
 								{registerPaymentMode === "cash" && (
 									<div className="space-y-2">
-										<div className="flex items-center justify-between">
-											<label className="text-xs font-bold text-foreground flex items-center gap-1">
-												<Banknote className="size-4 text-emerald-600" />
-												Cash Tender / Received:
-											</label>
-											<div className="flex items-center gap-1">
-												<span className="text-xs font-bold text-muted-foreground">Rs.</span>
-												<input
-													type="number"
-													autoComplete="off"
-													step="any"
-													min={0}
+										<label className="flex items-center justify-between gap-2">
+											<span className="flex items-center gap-2 text-sm font-medium"><Banknote className="size-4 text-emerald-600" />Cash received</span>
+											<span className="relative w-36 shrink-0">
+												<span className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-xs text-muted-foreground">Rs.</span>
+												<Input type="number" step="any" min={0}
 													value={cashReceived === 0 ? "" : cashReceived}
 													placeholder="0"
 													onChange={(e) => {
 														const val = parseFloat(e.target.value);
 														setCashReceived(isNaN(val) ? 0 : Math.max(0, val));
 													}}
-													className="w-28 h-8 px-2 font-mono font-black text-sm rounded-lg border-2 border-emerald-500/50 bg-background text-foreground text-right focus:outline-none focus:ring-2 focus:ring-emerald-500"
+													className="h-10 border-emerald-500/50 pl-9 text-right font-semibold tabular-nums [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none"
 												/>
-											</div>
-										</div>
-
-										{/* Quick Currency Tender Chips */}
-										<div className="flex items-center justify-between gap-1 flex-wrap pt-0.5">
-											<span className="text-[10px] text-muted-foreground font-medium">Quick Tender:</span>
-											<div className="flex items-center gap-1 flex-wrap">
-												<button
-													type="button"
-													onClick={() => setCashReceived(netBill)}
-													className={`text-[10px] font-bold px-2 py-0.5 rounded border transition-colors cursor-pointer ${
-														cashReceived === netBill
-															? "bg-emerald-600 text-white border-emerald-700 shadow-2xs"
-															: "border-emerald-500/40 bg-emerald-500/10 text-emerald-800 dark:text-emerald-300 hover:bg-emerald-500/20"
-													}`}
-													title="Pay Exact Net Bill"
-												>
-													Exact ({netBill.toLocaleString()})
-												</button>
-												{[500, 1000, 2000, 5000].map((note) => (
-													<button
-														key={note}
-														type="button"
-														onClick={() => setCashReceived(note)}
-														className={`text-[10px] font-mono font-bold px-1.5 py-0.5 rounded border transition-colors cursor-pointer ${
-															cashReceived === note
-																? "bg-primary text-primary-foreground border-primary"
-																: "bg-muted/60 hover:bg-muted text-foreground border-border"
-														}`}
-													>
-														Rs. {note.toLocaleString()}
-													</button>
-												))}
-											</div>
+											</span>
+										</label>
+										<div className="grid grid-cols-4 gap-1.5 @min-[360px]:grid-cols-5" role="group" aria-label="Quick cash amounts">
+											<Button type="button" variant="outline" size="sm" onClick={() => setCashReceived(netBill)}
+												title={`Pay exactly Rs. ${netBill.toLocaleString()}`}
+												className="col-span-4 border-emerald-500/30 bg-emerald-500/10 px-1 text-emerald-700 dark:text-emerald-300 @min-[360px]:col-span-1">Exact</Button>
+											{[500, 1000, 2000, 5000].map(note => (
+												<Button type="button" key={note} variant={cashReceived === note ? "default" : "outline"} size="sm"
+													className="px-1 tabular-nums" onClick={() => setCashReceived(note)}>{note.toLocaleString()}</Button>
+											))}
 										</div>
 									</div>
 								)}
@@ -2772,7 +2297,7 @@ export function CounterView() {
 												autoComplete="off"
 												step="any"
 												min={0}
-												value={onlineReceived}
+												value={onlineReceived || ""} placeholder="0"
 												onChange={(e) =>
 													setOnlineReceived(Math.max(0, parseFloat(e.target.value) || 0))
 												}
@@ -3039,17 +2564,11 @@ export function CounterView() {
 													<span className="text-xs font-semibold">Uploading payment slip...</span>
 												</div>
 											) : (
-												<div className="space-y-1">
-													<div className="flex items-center justify-center gap-1.5 text-sky-700 dark:text-sky-300 font-bold text-xs">
-														<Plus className="size-3.5 text-sky-600" />
-														<span>Attach WhatsApp Payment Slip</span>
-														<span className="text-[10px] font-mono font-bold text-sky-600 bg-sky-500/20 px-1.5 py-0.5 rounded border border-sky-500/30">
-															Ctrl + V
-														</span>
-													</div>
-													<p className="text-[10px] text-muted-foreground">
-														Click to browse or press <strong>Ctrl+V</strong> to paste copied screenshot from WhatsApp
-													</p>
+												<div className="flex flex-wrap items-center justify-center gap-2 text-xs font-medium">
+													<Plus className="size-4" />
+													<span>Attach payment slip</span>
+													<Badge variant="outline">Ctrl + V</Badge>
+													{registerPaymentMode !== "online" && registerPaymentMode !== "split" && <span className="text-muted-foreground">Optional</span>}
 												</div>
 											)}
 										</div>
@@ -3058,7 +2577,7 @@ export function CounterView() {
 
 								{/* Return Balance or Due */}
 								<div
-									className={`rounded-xl p-3 border flex items-center justify-between ${
+									className={`rounded-xl p-3 border flex flex-wrap gap-2 items-center justify-between ${
 										changeReturn >= 0
 											? "bg-emerald-500/10 border-emerald-500/30 text-emerald-900 dark:text-emerald-300"
 											: "bg-rose-500/10 border-rose-500/30 text-rose-900 dark:text-rose-300"
@@ -3066,13 +2585,13 @@ export function CounterView() {
 								>
 									<div>
 										<span className="text-xs font-bold block">
-											{changeReturn >= 0 ? "Change Due (Return to Customer):" : "Remaining Bill Due (Credit):"}
+											{changeReturn > 0 ? "Return change" : changeReturn < 0 ? "Remaining bill due" : "Bill settled"}
 										</span>
 										<span className="text-[10px] opacity-80">
 											{allocation.applied > 0 ? `Rs. ${allocation.applied.toLocaleString()} applied to previous dues` : changeReturn > 0 ? "Hand over change" : changeReturn < 0 ? "Will post to Khata balance" : "No change due"}
 										</span>
 									</div>
-									<span className="font-mono font-black text-xl">
+									<span className="ml-auto whitespace-nowrap text-lg font-bold tabular-nums">
 										Rs. {Math.abs(changeReturn).toLocaleString()}
 									</span>
 								</div>
@@ -3114,7 +2633,10 @@ export function CounterView() {
 									</span>
 								</div>
 							)}
-							{cart.length > 0 && paymentIssue && <p role="status" className="text-xs text-amber-700">{paymentIssue}</p>}
+							{cart.length > 0 && paymentIssue && <p role="status" className="text-xs text-muted-foreground">
+								{registerPaymentMode === "cash" && !cashReceived && !isUploadingSlip && netBill > 0
+									? "Enter cash received or choose Exact to continue." : paymentIssue}
+							</p>}
 							<Button
 								onClick={() => handleCreateInvoice("print")}
 								disabled={!cart.length || cart.some(i => !i.quantity || i.quantity <= 0) || isSubmittingOrder || !!paymentIssue}
@@ -3150,7 +2672,7 @@ export function CounterView() {
 								</div>
 							)}
 						</div>
-					</div>
+					</Card>
 				</div>
 			</div>
 
