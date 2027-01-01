@@ -1,6 +1,6 @@
-import { relations } from 'drizzle-orm';
+import { relations, sql } from 'drizzle-orm';
 import {
-  pgTable,
+  pgTable, primaryKey, check, type AnyPgColumn,
   text,
   timestamp,
   boolean,
@@ -721,13 +721,16 @@ export const couriers = pgTable(
 export const courierLedgerTransactions = pgTable(
   'courier_ledger_transactions',
   {
+    returnId: varchar('return_id', { length: 50 }).unique().references((): AnyPgColumn => saleReturns.id),
+    originalTransactionId: varchar('original_transaction_id', { length: 100 }).references((): AnyPgColumn => courierLedgerTransactions.id),
+    adjustmentReason: text('adjustment_reason'),
     id: varchar('id', { length: 100 }).primaryKey(),
     courierId: varchar('courier_id', { length: 50 })
       .notNull()
       .references(() => couriers.id, { onDelete: 'restrict' }),
     orderId: varchar('order_id', { length: 50 }),
     invoiceNumber: varchar('invoice_number', { length: 100 }).notNull(),
-    transactionType: varchar('transaction_type', { length: 30 }).notNull(), // 'COD_DISPATCH' | 'SETTLEMENT'
+    transactionType: varchar('transaction_type', { length: 30 }).notNull(), // 'COD_DISPATCH' | 'SETTLEMENT' | 'COD_RETURN'
     grossAmount: numeric('gross_amount', { precision: 12, scale: 2 }).default('0.00').notNull(),
     deductionPercent: numeric('deduction_percent', { precision: 5, scale: 2 }).default('0.00').notNull(),
     deductionAmount: numeric('deduction_amount', { precision: 12, scale: 2 }).default('0.00').notNull(),
@@ -935,6 +938,9 @@ export const saleReturns = pgTable(
   'sale_returns',
   {
     id: varchar('id', { length: 50 }).primaryKey(),
+    courierCollectionStatus: varchar('courier_collection_status', { length: 32 }),
+    refundResponsibility: varchar('refund_responsibility', { length: 20 }),
+    courierAdjustmentAmount: numeric('courier_adjustment_amount', { precision: 12, scale: 2 }),
     returnNumber: varchar('return_number', { length: 50 }).notNull().unique(),
     orderId: varchar('order_id', { length: 50 }).references(() => orders.id, { onDelete: 'set null' }),
     invoiceNumber: varchar('invoice_number', { length: 50 }),
@@ -1167,3 +1173,37 @@ export const riderDeviceTokens = pgTable(
   },
   (table) => [index('rider_tokens_rider_idx').on(table.riderId)]
 );
+
+export const courierPaymentAllocations = pgTable('courier_payment_allocations', {
+  settlementId: varchar('settlement_id', { length: 100 }).notNull().references(() => courierLedgerTransactions.id),
+  dispatchId: varchar('dispatch_id', { length: 100 }).notNull().references(() => courierLedgerTransactions.id),
+  amount: numeric('amount', { precision: 12, scale: 2 }).notNull(),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+}, t => [
+  primaryKey({ columns: [t.settlementId, t.dispatchId] }),
+  index('courier_allocation_dispatch_idx').on(t.dispatchId),
+  check('courier_allocation_positive', sql`${t.amount} > 0`),
+]);
+
+export const closingHistory = pgTable('cash_register_closing_history', {
+  id: serial('id').primaryKey(),
+  sessionId: text('session_id').notNull(),
+  registerDate: varchar('register_date', { length: 10 }).notNull(),
+  event: text('event').notNull(),
+  actor: text('actor').notNull(),
+  reason: text('reason'),
+  snapshot: jsonb('snapshot').$type<Record<string, unknown>>().notNull(),
+  recordedAt: timestamp('recorded_at', { withTimezone: true }).defaultNow().notNull(),
+}, t => [index('register_closing_date_idx').on(t.registerDate, t.id)]);
+
+export const financialAuditLogs = pgTable('financial_audit_logs', {
+  id: serial('id').primaryKey(),
+  recordType: text('record_type').notNull(),
+  recordId: text('record_id').notNull(),
+  action: text('action').notNull(),
+  actor: text('actor').notNull(),
+  reason: text('reason'),
+  beforeData: jsonb('before_data').notNull(),
+  afterData: jsonb('after_data'),
+  recordedAt: timestamp('recorded_at', { withTimezone: true }).defaultNow().notNull(),
+}, t => [index('financial_audit_date_idx').on(t.recordedAt, t.id)]);

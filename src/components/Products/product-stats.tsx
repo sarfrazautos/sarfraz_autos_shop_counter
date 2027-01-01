@@ -47,7 +47,7 @@ export function ProductStatsCards({ stats }: ProductStatsProps) {
 							<span className="font-heading text-2xl font-bold tracking-tight text-foreground">
 								{totalUnits.toLocaleString()}
 							</span>
-							<span className="text-[11px] text-muted-foreground font-medium">Across 3 branches</span>
+							<span className="text-[11px] text-muted-foreground font-medium">In this shop</span>
 						</div>
 					</div>
 					<div className="flex size-10 items-center justify-center rounded-lg bg-sky-500/10 text-sky-600 shrink-0">

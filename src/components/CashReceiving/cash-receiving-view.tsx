@@ -1,4 +1,6 @@
 "use client";
+import { correctionFetch } from "@/lib/api/correction";
+import { submitOnce } from "@/lib/api/submit-once";
 
 import React, { useState, useEffect } from "react";
 import { useQueryClient } from "@tanstack/react-query";
@@ -102,6 +104,12 @@ export function CashReceivingView() {
 
 	const [slipUrl, setSlipUrl] = useState<string>("");
 	const [isUploadingSlip, setIsUploadingSlip] = useState(false);
+	const uploadVersion = React.useRef(0);
+	useEffect(() => {
+		uploadVersion.current++;
+		setIsUploadingSlip(false);
+		setSlipUrl("");
+	}, [direction, payoutPartyType, selectedVendorId, selectedCustomer?.id]);
 
 	const [receipts, setReceipts] = useState<ReceiptRow[]>([]);
 	const [editingReceipt, setEditingReceipt] = useState<ReceiptRow | null>(null);
@@ -150,7 +158,7 @@ export function CashReceivingView() {
 		if (!deleteTargetReceipt) return;
 		setIsDeletingReceipt(true);
 		try {
-			const res = await fetch(`/api/cash-receiving/${encodeURIComponent(deleteTargetReceipt.id)}`, {
+			const res = await correctionFetch(`/api/cash-receiving/${encodeURIComponent(deleteTargetReceipt.id)}`, {
 				method: "DELETE",
 			});
 			const json = await res.json();
@@ -258,6 +266,7 @@ const COLLECTOR_STORAGE_KEY = "sarfraz_cash_collected_by";
 	};
 
 	const handleUploadSlip = async (file: File) => {
+		const version = ++uploadVersion.current;
 		setIsUploadingSlip(true);
 		try {
 			const fd = new FormData();
@@ -268,11 +277,11 @@ const COLLECTOR_STORAGE_KEY = "sarfraz_cash_collected_by";
 			if (!res.ok || !json.success) {
 				throw new Error(json.error || "Upload failed");
 			}
-			setSlipUrl(json.url);
+			if (version === uploadVersion.current) setSlipUrl(json.url);
 		} catch (err: any) {
-			setNotice({ type: "error", text: err.message || "Failed to upload slip" });
+			if (version === uploadVersion.current) setNotice({ type: "error", text: err.message || "Failed to upload slip" });
 		} finally {
-			setIsUploadingSlip(false);
+			if (version === uploadVersion.current) setIsUploadingSlip(false);
 		}
 	};
 
@@ -337,6 +346,7 @@ const COLLECTOR_STORAGE_KEY = "sarfraz_cash_collected_by";
 
 	const handleSubmit = async (e: React.FormEvent) => {
 		e.preventDefault();
+		if (isUploadingSlip || isSubmitting) return;
 		setNotice(null);
 
 		const amtNum = parseFloat(amount) || 0;
@@ -373,7 +383,7 @@ const COLLECTOR_STORAGE_KEY = "sarfraz_cash_collected_by";
 			}
 			setIsSubmitting(true);
 			try {
-				const vRes = await fetch(`/api/vendors/${encodeURIComponent(selectedVendor.id)}/ledger`, {
+				const vRes = await submitOnce(`/api/vendors/${encodeURIComponent(selectedVendor.id)}/ledger`, {
 					method: "POST",
 					headers: { "Content-Type": "application/json" },
 					body: JSON.stringify({

@@ -1,4 +1,4 @@
-import { cookies, headers } from "next/headers";
+import { cookies } from "next/headers";
 import { NextRequest, NextResponse } from "next/server";
 
 export type SessionUserType = "admin" | "staff";
@@ -21,6 +21,7 @@ interface SessionPayload {
 	teamMemberId?: string;
 	branchId?: string;
 	allowedPages?: string[];
+	binding: string;
 	iat: number;
 	exp: number;
 }
@@ -65,7 +66,13 @@ async function importHmacKey(secret: string): Promise<CryptoKey> {
 	);
 }
 
-export async function signAdminSessionToken(user: AdminSessionUser): Promise<string> {
+async function credentialBinding(email: string, issued: number, credential: string) {
+	const key = await importHmacKey(getSigningSecret());
+	const bytes = new TextEncoder().encode(JSON.stringify(["shop-login", email, issued, credential]));
+	return toBase64Url(new Uint8Array(await crypto.subtle.sign("HMAC", key, bytes)));
+}
+
+export async function signAdminSessionToken(user: AdminSessionUser, credential: string): Promise<string> {
 	const now = Date.now();
 	const payload: SessionPayload = {
 		sub: user.email,
@@ -75,6 +82,7 @@ export async function signAdminSessionToken(user: AdminSessionUser): Promise<str
 		teamMemberId: user.teamMemberId,
 		branchId: user.branchId,
 		allowedPages: user.allowedPages,
+		binding: await credentialBinding(user.email, now, credential),
 		iat: now,
 		exp: now + SESSION_TTL_MS,
 	};
@@ -113,19 +121,27 @@ export async function verifyAdminSessionToken(token?: string | null): Promise<Ad
 			return null;
 		}
 
-		const isStaff = payload.userType === "staff";
+		if (!payload.binding) return null;
+		if (payload.userType === "staff") {
+			const { db } = await import("@/db");
+			const { staffAccounts } = await import("@/schema");
+			const { eq } = await import("drizzle-orm");
+			const row = await db.query.staffAccounts.findFirst({ where: eq(staffAccounts.email, payload.sub) });
+			if (!row?.isActive || row.teamMemberId !== payload.teamMemberId) return null;
+			const credential = JSON.stringify([row.id, row.passwordHash, row.updatedAt]);
+			if (payload.binding !== await credentialBinding(payload.sub, payload.iat, credential)) return null;
+			return { email: row.email, name: payload.name, role: payload.role, userType: "staff",
+				teamMemberId: row.teamMemberId, branchId: row.branchId, allowedPages: row.allowedPages };
+		}
+		const password = process.env.ADMIN_PASSWORD;
+		const owner = (process.env.ADMIN_EMAIL || "admin@sarfrazautos-counter.com").trim().toLowerCase();
+		if (!password || payload.sub !== owner || payload.userType !== "admin" ||
+			payload.binding !== await credentialBinding(owner, payload.iat, password)) return null;
 		return {
 			email: payload.sub,
 			name: payload.name || "Administrator",
 			role: payload.role || "Administrator",
-			userType: isStaff ? "staff" : "admin",
-			teamMemberId: payload.teamMemberId,
-			branchId: payload.branchId || (isStaff ? "main" : "all"),
-			allowedPages: Array.isArray(payload.allowedPages)
-				? payload.allowedPages
-				: isStaff
-					? []
-					: ["*"],
+			userType: "admin", branchId: "all", allowedPages: ["*"],
 		};
 	} catch {
 		return null;
@@ -142,55 +158,7 @@ export async function getAdminSession(req?: NextRequest): Promise<AdminSessionUs
 		token = cookieStore.get(ADMIN_COOKIE_NAME)?.value;
 	}
 
-	const customUser = await verifyAdminSessionToken(token);
-	if (customUser) return customUser;
-
-	// 2. Fallback: verify Better Auth session cookie if present
-	const cookieStore = req ? req.cookies : await cookies();
-	const betterAuthCookie =
-		cookieStore.get("__Secure-better-auth.session_token")?.value ||
-		cookieStore.get("better-auth.session_token")?.value;
-
-	if (betterAuthCookie) {
-		try {
-			const { auth } = await import("@/lib/auth");
-			const reqHeaders = req ? req.headers : await headers();
-			const session = await auth.api.getSession({ headers: reqHeaders });
-			const allowedAdminEmail = (process.env.ADMIN_EMAIL || "admin@sarfrazautos-counter.com")
-				.trim()
-				.toLowerCase();
-			if (
-				session?.user?.email &&
-				session.user.email.trim().toLowerCase() === allowedAdminEmail
-			) {
-				return {
-					email: session.user.email,
-					name: session.user.name || "Administrator",
-					role: "Administrator",
-					userType: "admin",
-					branchId: "all",
-					allowedPages: ["*"],
-				};
-			}
-		} catch {
-			return null;
-		}
-	}
-
-	return null;
-}
-
-const staffCheckCache = new Map<
-	string,
-	{ active: boolean; branchId: string; allowedPages: string[]; expiresAt: number }
->();
-
-export async function invalidateStaffSessionCache(email?: string): Promise<void> {
-	if (email) {
-		staffCheckCache.delete(email.trim().toLowerCase());
-	} else {
-		staffCheckCache.clear();
-	}
+	return verifyAdminSessionToken(token);
 }
 
 export async function requireSession(
@@ -207,61 +175,6 @@ export async function requireSession(
 				{ status: 401 }
 			),
 		};
-	}
-	// Live revocation & permission refresh for staff accounts (no DB schema migration required)
-	if (user.userType === "staff") {
-		const cacheKey = user.email.trim().toLowerCase();
-		const now = Date.now();
-		let cached = staffCheckCache.get(cacheKey);
-		if (!cached || now >= cached.expiresAt) {
-			if (staffCheckCache.size > 500) {
-				for (const [k, v] of staffCheckCache.entries()) {
-					if (now >= v.expiresAt) staffCheckCache.delete(k);
-				}
-			}
-			try {
-				const { db } = await import("@/db");
-				const { staffAccounts } = await import("@/schema");
-				const { eq } = await import("drizzle-orm");
-				const [row] = await db
-					.select({
-						isActive: staffAccounts.isActive,
-						branchId: staffAccounts.branchId,
-						allowedPages: staffAccounts.allowedPages,
-					})
-					.from(staffAccounts)
-					.where(eq(staffAccounts.email, cacheKey))
-					.limit(1);
-				cached = row
-					? {
-							active: Boolean(row.isActive),
-							branchId: row.branchId,
-							allowedPages: Array.isArray(row.allowedPages) ? row.allowedPages : [],
-							expiresAt: now + 15_000,
-						}
-					: { active: false, branchId: "main", allowedPages: [], expiresAt: now + 15_000 };
-				staffCheckCache.set(cacheKey, cached);
-			} catch {
-				// Leave token payload as fallback only if transient DB lookup fails
-			}
-		}
-		if (cached && !cached.active) {
-			return {
-				errorResponse: NextResponse.json(
-					{ success: false, error: "Unauthorized: Staff account has been disabled or removed." },
-					{ status: 401 }
-				),
-			};
-		}
-		if (cached) {
-			return {
-				user: {
-					...user,
-					branchId: cached.branchId,
-					allowedPages: cached.allowedPages,
-				},
-			};
-		}
 	}
 	return { user };
 }
@@ -326,27 +239,19 @@ export function getDefaultLandingPath(user: AdminSessionUser): string {
 	return "/dashboard/counter";
 }
 
-/**
- * Generates a deterministic HMAC device token for a delivery rider so location pings
- * can be authenticated without an admin cookie.
- */
-export async function generateRiderDeviceToken(riderId: string): Promise<string> {
-	const enc = new TextEncoder();
-	const key = await importHmacKey(getSigningSecret());
-	const sig = await crypto.subtle.sign("HMAC", key, enc.encode(`rider:${riderId}`));
-	return toBase64Url(new Uint8Array(sig)).slice(0, 24);
-}
-
 export async function verifyRiderDeviceToken(riderId: string, token?: string | null): Promise<boolean> {
 	if (!token) return false;
 	try {
-		const expected = await generateRiderDeviceToken(riderId);
-		if (token.length !== expected.length) return false;
-		let diff = 0;
-		for (let i = 0; i < token.length; i++) {
-			diff |= token.charCodeAt(i) ^ expected.charCodeAt(i);
-		}
-		return diff === 0;
+		const { db } = await import("@/db");
+		const { riderDeviceTokens } = await import("@/schema");
+		const { and, eq, gt } = await import("drizzle-orm");
+		const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(token));
+		const hash = Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, "0")).join("");
+		return Boolean(await db.query.riderDeviceTokens.findFirst({
+			columns: { id: true },
+			where: and(eq(riderDeviceTokens.riderId, riderId), eq(riderDeviceTokens.tokenHash, hash),
+				eq(riderDeviceTokens.isRevoked, false), gt(riderDeviceTokens.expiresAt, new Date()))
+		}));
 	} catch {
 		return false;
 	}

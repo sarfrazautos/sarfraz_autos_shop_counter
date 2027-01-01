@@ -98,11 +98,7 @@ export function ProductDetailDialog({ product, isOpen, onClose }: ProductDetailD
 
 	if (!product) return null;
 
-	const branchIcons = {
-		main: <Store className="size-3.5 text-emerald-600" />,
-		"branch-2": <Building2 className="size-3.5 text-sky-600" />,
-		"branch-3": <MapPin className="size-3.5 text-amber-600" />,
-	};
+
 
 	return (
 		<Dialog open={isOpen} onOpenChange={(open) => !open && onClose()}>
@@ -147,7 +143,7 @@ export function ProductDetailDialog({ product, isOpen, onClose }: ProductDetailD
 								{product.name}
 							</DialogTitle>
 							<DialogDescription className="text-xs text-muted-foreground">
-								Specs, branch stock, party-wise sales history &amp; vendor purchase rates
+								Specs, shop stock, party-wise sales history &amp; vendor purchase rates
 							</DialogDescription>
 						</div>
 					</div>

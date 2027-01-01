@@ -36,6 +36,15 @@ export interface FetchAttendanceParams {
   status?: string;
 }
 
+export async function fetchTodayAttendance() {
+  const date = new Date(Date.now() + 5 * 3600000).toISOString().slice(0, 10);
+  const first = await fetchAttendanceRecords({ date });
+  for (let page = 2; page <= first.pagination.totalPages; page++) {
+    first.data.push(...(await fetchAttendanceRecords({ date, page })).data);
+  }
+  return first;
+}
+
 export async function fetchAttendanceRecords(params: FetchAttendanceParams = {}): Promise<AttendanceResponse> {
   const query = new URLSearchParams();
   if (params.page) query.set('page', params.page.toString());
@@ -61,6 +70,7 @@ export async function markAttendance(payload: {
   employeeId: string;
   branchId?: string;
   attendanceDate?: string;
+  onlyIfUnmarked?: boolean;
   status: 'present' | 'late' | 'half-day' | 'absent' | 'on-leave';
   checkInTime?: string;
   checkOutTime?: string;

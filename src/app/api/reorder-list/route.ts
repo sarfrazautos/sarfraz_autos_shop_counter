@@ -1,9 +1,10 @@
+import { BRANCH_DISPLAY_NAME } from '@/lib/branch-config';
 import crypto from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { and, desc, eq, inArray } from "drizzle-orm";
 import { db } from "@/db";
-import { branches, productBranchStock, products, reorderQueue } from "@/schema";
+import { branches, products, reorderQueue } from "@/schema";
 import { requireMasterAdmin, requirePermission } from "@/lib/session";
 
 const addReorderSchema = z.object({
@@ -41,37 +42,18 @@ export async function GET(req: NextRequest) {
 				wholesalePrice: products.wholesalePrice,
 				lowStockThreshold: products.lowStockThreshold,
 				unit: products.unit,
-				branchName: branches.name,
-				branchShortName: branches.shortName,
+				currentBranchStock: products.totalStock,
 			})
 			.from(reorderQueue)
 			.innerJoin(products, eq(reorderQueue.productId, products.id))
-			.innerJoin(branches, eq(reorderQueue.branchId, branches.id))
 			.where(eq(reorderQueue.status, "pending"))
 			.orderBy(desc(reorderQueue.createdAt));
 
-		const pendingProdIds = Array.from(new Set(rows.map((r) => r.productId)));
-		const branchStocks =
-			pendingProdIds.length > 0
-				? await db
-						.select({
-							productId: productBranchStock.productId,
-							branchId: productBranchStock.branchId,
-							stockQuantity: productBranchStock.stockQuantity,
-						})
-						.from(productBranchStock)
-						.where(inArray(productBranchStock.productId, pendingProdIds))
-				: [];
-
-		const stockMap = new Map(
-			branchStocks.map((s) => [`${s.productId}:${s.branchId}`, s.stockQuantity])
-		);
-
 		const data = rows.map((r) => ({
 			...r,
+			branchName: BRANCH_DISPLAY_NAME, branchShortName: BRANCH_DISPLAY_NAME,
 			costPrice: Number(r.costPrice || 0),
 			wholesalePrice: Number(r.wholesalePrice || 0),
-			currentBranchStock: stockMap.get(`${r.productId}:${r.branchId}`) ?? 0,
 		}));
 
 		return NextResponse.json({ success: true, data });
@@ -99,8 +81,7 @@ export async function POST(req: NextRequest) {
 		}
 
 		const { productId, note } = parsed.data;
-		const branchId =
-			auth.user.userType === "staff" ? auth.user.branchId : parsed.data.branchId;
+		const branchId = "main";
 
 		const [prod] = await db
 			.select({ id: products.id, name: products.name, lowStockThreshold: products.lowStockThreshold })

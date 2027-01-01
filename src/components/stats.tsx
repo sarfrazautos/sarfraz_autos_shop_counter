@@ -59,7 +59,7 @@ export function DashboardStats() {
 		{
 			label: "Active Inventory Catalog",
 			value: `${totalProducts} Products`,
-			footnote: totalProducts === 0 ? "Catalog clean (0 items)" : "Across all branches",
+			footnote: totalProducts === 0 ? "Catalog clean (0 items)" : "In this shop",
 			icon: <Store className="size-4 text-purple-600" />,
 		},
 	];

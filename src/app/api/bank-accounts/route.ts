@@ -1,3 +1,4 @@
+import { financialChange } from '@/lib/financial-history';
 import { requireMasterAdmin, requirePermission } from '@/lib/session';
 import { NextRequest, NextResponse } from 'next/server';
 import { db } from '@/db';
@@ -143,11 +144,11 @@ export async function PUT(req: NextRequest) {
     if (isActive !== undefined) updateData.isActive = Boolean(isActive);
     if (notes !== undefined) updateData.notes = notes.trim();
 
-    const updated = await db
+    const updated = await financialChange('Bank', id, authCheck.user.email, tx => tx
       .update(bankAccounts)
       .set(updateData)
       .where(eq(bankAccounts.id, id))
-      .returning({ id: bankAccounts.id });
+      .returning({ id: bankAccounts.id }));
 
     if (updated.length === 0) {
       return NextResponse.json(
@@ -184,10 +185,10 @@ export async function DELETE(req: NextRequest) {
       );
     }
 
-    const deleted = await db
+    const deleted = await financialChange('Bank', id, authCheck.user.email, tx => tx
       .delete(bankAccounts)
       .where(eq(bankAccounts.id, id))
-      .returning({ id: bankAccounts.id });
+      .returning({ id: bankAccounts.id }));
 
     if (deleted.length === 0) {
       return NextResponse.json(

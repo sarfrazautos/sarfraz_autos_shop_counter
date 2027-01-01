@@ -69,10 +69,19 @@ function RiderTrackingContent() {
         activeStatusRef.current = activeStatus;
     }, [activeStatus]);
 
+    const endAccess = (status: number) => {
+        if (watchIdRef.current !== null) navigator.geolocation.clearWatch(watchIdRef.current);
+        watchIdRef.current = null;
+        setIsTracking(false);
+        releaseWakeLock();
+        setRider(null);
+        setProfileError({ status, message: "Tracking access ended. Ask the counter manager for a new link." });
+    };
+
     const getRiderHeaders = (): HeadersInit => {
         const token =
             typeof window !== "undefined"
-                ? new URLSearchParams(window.location.search).get("token")
+                ? new URLSearchParams(window.location.hash.slice(1)).get("token")
                 : null;
         return token
             ? { "Content-Type": "application/json", "x-rider-token": token }
@@ -87,15 +96,7 @@ function RiderTrackingContent() {
                 headers: getRiderHeaders(),
             });
             const json = await res.json().catch(() => ({}));
-            if (res.status === 401 || res.status === 403) {
-                setProfileError({
-                    status: res.status,
-                    message:
-                        json?.error ||
-                        "This tracking link is expired or unauthorized. Please request a fresh dispatch link from the counter manager.",
-                });
-                return;
-            }
+            if (res.status === 401 || res.status === 403) return endAccess(res.status);
             if (!res.ok) {
                 setProfileError({
                     status: res.status,
@@ -152,6 +153,7 @@ function RiderTrackingContent() {
                 }),
             });
 
+            if (res.status === 401 || res.status === 403) return endAccess(res.status);
             if (res.ok) {
                 setPingsSent((prev) => prev + 1);
                 setLastPingTime(new Date().toLocaleTimeString("en-PK", { hour12: true }));

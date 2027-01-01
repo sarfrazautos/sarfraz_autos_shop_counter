@@ -1,4 +1,5 @@
 "use client";
+import { submitOnce } from "@/lib/api/submit-once";
 
 import React, { useState, useEffect } from "react";
 import { Button } from "@/components/ui/button";
@@ -230,11 +231,10 @@ export function VendorLedgerModal({ vendor, isOpen, onClose, onPaymentRecorded }
 
 		setIsSubmittingPayment(true);
 		try {
-			const res = await fetch(`/api/vendors/${vendor.id}/ledger`, {
+			const res = await submitOnce(`/api/vendors/${vendor.id}/ledger`, {
 				method: "POST",
 				headers: {
 					"Content-Type": "application/json",
-					"Idempotency-Key": crypto.randomUUID(),
 				},
 				body: JSON.stringify({
 					amount: payAmount,

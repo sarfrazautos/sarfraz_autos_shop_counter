@@ -1,3 +1,4 @@
+import { correctionFetch } from "@/lib/api/correction";
 export interface UpdateCashReceiptPayload {
 	amount: number;
 	transactionType?: string;
@@ -29,7 +30,7 @@ export async function updateCashReceipt(
 	id: string,
 	payload: UpdateCashReceiptPayload
 ): Promise<UpdateCashReceiptResult> {
-	const res = await fetch(`/api/cash-receiving/${encodeURIComponent(id)}`, {
+	const res = await correctionFetch(`/api/cash-receiving/${encodeURIComponent(id)}`, {
 		method: 'PATCH',
 		headers: { 'Content-Type': 'application/json' },
 		body: JSON.stringify(payload),

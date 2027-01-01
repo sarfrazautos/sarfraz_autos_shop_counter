@@ -1,3 +1,5 @@
+import { financialChange } from '@/lib/financial-history';
+import { checkOpenDays, ClosedDay } from '@/lib/security/idempotency';
 import { requireAdmin } from '@/lib/session';
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
@@ -123,6 +125,7 @@ export async function PATCH(
 
     return NextResponse.json({ success: false, error: 'Receipt not found' }, { status: 404 });
   } catch (error: unknown) {
+    if (error instanceof ClosedDay) return error.response();
     console.error('PATCH /api/cash-receiving/[id] error:', error);
     const message = error instanceof Error ? error.message : 'Failed to update receipt';
     return NextResponse.json({ success: false, error: message }, { status: 500 });
@@ -201,7 +204,8 @@ async function updateCustomerReceipt(args: {
   const wantsCheque = mode === 'Cheque';
   const meta = parseReceiptDescription(customerTx.description);
 
-  const result = await getTxDb().transaction(async (tx) => {
+  const result = await financialChange('Customer entry', txId, actorEmail, async (tx) => {
+    await checkOpenDays(tx, customerTx.transactionDate, effectiveDate);
     await tx.execute(sql`SELECT id FROM customers WHERE id = ${customerTx.customerId} FOR UPDATE`);
 
     const bankAccountId = wantsBank
@@ -349,7 +353,8 @@ async function updateVendorPayout(args: {
   const wantsCheque = mode === 'Cheque';
   const meta = parseReceiptDescription(vendorTx.description);
 
-  const result = await getTxDb().transaction(async (tx) => {
+  const result = await financialChange('Supplier payment', txId, actorEmail, async (tx) => {
+    await checkOpenDays(tx, vendorTx.transactionDate, effectiveDate);
     await tx.execute(sql`SELECT id FROM vendors WHERE id = ${vendorTx.vendorId} FOR UPDATE`);
 
     const bankAccountId = wantsBank
@@ -411,6 +416,7 @@ async function updateVendorPayout(args: {
       const reduces =
         row.transactionType === 'PAYMENT' || row.transactionType === 'CREDIT_NOTE';
       running = roundMoney(running + (reduces ? -Number(row.amount || 0) : Number(row.amount || 0)));
+      if (row.id === txId && running < 0) throw new Error('Payment exceeds the amount owed on that date.');
       if (roundMoney(Number(row.balanceAfter || 0)) !== running) {
         await tx
           .update(vendorLedgerTransactions)
@@ -419,6 +425,7 @@ async function updateVendorPayout(args: {
       }
     }
 
+    if (running < 0) throw new Error('Payment exceeds the remaining supplier balance.');
     await tx
       .update(vendors)
       .set({ currentBalance: running.toFixed(2) })
@@ -564,7 +571,8 @@ export async function DELETE(
         return NextResponse.json({ success: false, error: 'Customer not found' }, { status: 404 });
       }
 
-      const result = await getTxDb().transaction(async (tx) => {
+      const result = await financialChange('Customer entry', id, authCheck.user.email, async (tx) => {
+        await checkOpenDays(tx, customerTx.transactionDate);
         await tx.execute(sql`SELECT id FROM customers WHERE id = ${customerTx.customerId} FOR UPDATE`);
         await reverseBankTransactionsByReference(tx, id);
         await tx.delete(customerLedgerTransactions).where(eq(customerLedgerTransactions.id, id));
@@ -635,7 +643,8 @@ export async function DELETE(
       return NextResponse.json({ success: false, error: 'Vendor not found' }, { status: 404 });
     }
 
-    const result = await getTxDb().transaction(async (tx) => {
+    const result = await financialChange('Supplier payment', id, authCheck.user.email, async (tx) => {
+      await checkOpenDays(tx, vendorTx.transactionDate);
       await tx.execute(sql`SELECT id FROM vendors WHERE id = ${vendorTx.vendorId} FOR UPDATE`);
       await reverseBankTransactionsByReference(tx, id);
       await tx.delete(vendorLedgerTransactions).where(eq(vendorLedgerTransactions.id, id));
@@ -656,6 +665,7 @@ export async function DELETE(
       message: `Vendor payout deleted and ${vendor.name} balance updated to Rs. ${result.newBalance.toLocaleString()}`,
     });
   } catch (error: unknown) {
+    if (error instanceof ClosedDay) return error.response();
     console.error('DELETE /api/cash-receiving/[id] error:', error);
     return NextResponse.json(
       { success: false, error: 'Failed to delete receipt' },

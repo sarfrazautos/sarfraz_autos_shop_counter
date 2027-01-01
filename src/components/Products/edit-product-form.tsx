@@ -119,6 +119,7 @@ export function EditProductForm({ productId }: EditProductFormProps) {
 	const [sku, setSku] = useState("");
 	const [productImage, setProductImage] = useState<string>("/logo.png");
 	const [isUploadingImage, setIsUploadingImage] = useState(false);
+	const originalStock = useRef(0);
 	const fileInputRef = useRef<HTMLInputElement>(null);
 
 	// Multi-select bike models (70cc, 100cc, 110cc, etc.)
@@ -134,13 +135,10 @@ export function EditProductForm({ productId }: EditProductFormProps) {
 	const [isFixedRate, setIsFixedRate] = useState<boolean>(false);
 
 	// Stock & Inventory
-	const [stockStatus, setStockStatus] = useState<"In Stock" | "Low Stock" | "Out of Stock">("In Stock");
-	const [totalStock, setTotalStock] = useState<number>(0);
 	const LOW_STOCK_THRESHOLD = 15;
 
-	const [saddarStock, setSaddarStock] = useState<number>(0);
-	const [gulshanStock, setGulshanStock] = useState<number>(0);
-	const [dhaStock, setDhaStock] = useState<number>(0);
+	const [totalStock, setTotalStock] = useState(0);
+	const stockStatus = totalStock <= 0 ? "Out of Stock" : totalStock <= LOW_STOCK_THRESHOLD ? "Low Stock" : "In Stock";
 	const [hydratedId, setHydratedId] = useState<string | null>(null);
 
 	useEffect(() => {
@@ -171,15 +169,8 @@ export function EditProductForm({ productId }: EditProductFormProps) {
 		setWholesalePrice(wp);
 		setIsFixedRate(Boolean(loadedProduct.isFixedRate));
 
-		setStockStatus(loadedProduct.status || "In Stock");
-		setTotalStock(Number(loadedProduct.totalStock || 0));
-
-		const b1 = loadedProduct.branches?.find((b) => b.branchId === "main")?.stock ?? 0;
-		const b2 = loadedProduct.branches?.find((b) => b.branchId === "branch-2")?.stock ?? 0;
-		const b3 = loadedProduct.branches?.find((b) => b.branchId === "branch-3")?.stock ?? 0;
-		setSaddarStock(b1);
-		setGulshanStock(b2);
-		setDhaStock(b3);
+		originalStock.current = loadedProduct.totalStock;
+		setTotalStock(loadedProduct.totalStock);
 		setHydratedId(loadedProduct.id);
 	}, [loadedProduct, hydratedId]);
 
@@ -220,35 +211,7 @@ export function EditProductForm({ productId }: EditProductFormProps) {
 	const [isSubmitting, setIsSubmitting] = useState(false);
 	const [showSuccessBanner, setShowSuccessBanner] = useState(false);
 
-	// Automatic Stock Distribution across 3 branches
-	const autoDistributeStock = (total: number) => {
-		if (total <= 0) {
-			setSaddarStock(0);
-			setGulshanStock(0);
-			setDhaStock(0);
-			return;
-		}
-		const base = Math.floor(total / 3);
-		const remainder = total % 3;
-		const s1 = base + (remainder > 0 ? 1 : 0);
-		const s2 = base + (remainder > 1 ? 1 : 0);
-		const s3 = base;
-		setSaddarStock(s1);
-		setGulshanStock(s2);
-		setDhaStock(s3);
-	};
-
-	// Handle Total Stock Input change with automatic branch splitting
-	const handleTotalStockChange = (val: number) => {
-		const safeVal = Math.max(0, val);
-		setTotalStock(safeVal);
-
-		if (safeVal === 0) setStockStatus("Out of Stock");
-		else if (safeVal <= LOW_STOCK_THRESHOLD) setStockStatus("Low Stock");
-		else setStockStatus("In Stock");
-
-		autoDistributeStock(safeVal);
-	};
+	const handleTotalStockChange = (val: number) => setTotalStock(Math.max(0, Math.trunc(val)));
 
 	// Toggle bike model tag
 	const toggleBikeModel = (modelId: string) => {
@@ -267,6 +230,7 @@ export function EditProductForm({ productId }: EditProductFormProps) {
 	// Form Submit handler
 	const handleSubmit = async (e: React.FormEvent) => {
 		e.preventDefault();
+		if (isUploadingImage) return window.alert("Wait for the upload to finish.");
 		setIsSubmitting(true);
 		setShowSuccessBanner(false);
 
@@ -283,13 +247,11 @@ export function EditProductForm({ productId }: EditProductFormProps) {
 				wholesalePrice,
 				price: wholesalePrice,
 				totalStock,
+				originalStock: originalStock.current,
 				lowStockThreshold: LOW_STOCK_THRESHOLD,
 				status: stockStatus,
 				imageUrl: productImage || "/logo.png",
 				isFixedRate,
-				saddarStock,
-				gulshanStock,
-				dhaStock,
 			} as any);
 
 			queryClient.invalidateQueries({ queryKey: queryKeys.products.all });
@@ -380,7 +342,7 @@ export function EditProductForm({ productId }: EditProductFormProps) {
 						<div>
 							<h4 className="font-semibold text-sm">Product Updated Successfully!</h4>
 							<p className="text-xs text-emerald-700/80 dark:text-emerald-300/80 mt-0.5">
-								<strong>{productName}</strong> ({sku}) changes have been saved and synced across all 3 branches.
+								<strong>{productName}</strong> ({sku}) changes have been saved for this shop.
 							</p>
 						</div>
 					</div>
@@ -1029,7 +991,7 @@ export function EditProductForm({ productId }: EditProductFormProps) {
 						</div>
 					</div>
 
-					{/* STEP 4: Stock Levels & 3-Branch Auto-Distribution */}
+					{/* STEP 4: Shop stock */}
 					<div className="rounded-xl border bg-card p-5 shadow-xs space-y-5">
 						<div className="flex items-center justify-between border-b pb-3">
 							<div className="flex items-center gap-2">
@@ -1038,10 +1000,10 @@ export function EditProductForm({ productId }: EditProductFormProps) {
 								</div>
 								<div>
 									<h2 className="text-sm font-semibold text-foreground">
-										Step 4: Available Stock & Branch Allocation
+										Step 4: Shop stock
 									</h2>
 									<p className="text-[11px] text-muted-foreground">
-										Input total stock quantity — it automatically divides equally across all 3 branches
+										Enter the number of pieces in this shop.
 									</p>
 								</div>
 							</div>
@@ -1061,10 +1023,7 @@ export function EditProductForm({ productId }: EditProductFormProps) {
 							<div className="grid grid-cols-3 gap-3">
 								<button
 									type="button"
-									onClick={() => {
-										setStockStatus("In Stock");
-										if (totalStock === 0) handleTotalStockChange(90);
-									}}
+									disabled title="Calculated from shop stock"
 									className={`cursor-pointer rounded-lg border p-2.5 text-center flex items-center justify-center gap-2 transition-all ${
 										stockStatus === "In Stock"
 											? "border-emerald-500 bg-emerald-50/50 dark:bg-emerald-950/20 text-emerald-700 dark:text-emerald-300 font-semibold ring-2 ring-emerald-500/20"
@@ -1078,10 +1037,7 @@ export function EditProductForm({ productId }: EditProductFormProps) {
 
 								<button
 									type="button"
-									onClick={() => {
-										setStockStatus("Low Stock");
-										if (totalStock > LOW_STOCK_THRESHOLD) handleTotalStockChange(LOW_STOCK_THRESHOLD);
-									}}
+									disabled title="Calculated from shop stock"
 									className={`cursor-pointer rounded-lg border p-2.5 text-center flex items-center justify-center gap-2 transition-all ${
 										stockStatus === "Low Stock"
 											? "border-amber-500 bg-amber-50/50 dark:bg-amber-950/20 text-amber-700 dark:text-amber-300 font-semibold ring-2 ring-amber-500/20"
@@ -1095,10 +1051,7 @@ export function EditProductForm({ productId }: EditProductFormProps) {
 
 								<button
 									type="button"
-									onClick={() => {
-										setStockStatus("Out of Stock");
-										handleTotalStockChange(0);
-									}}
+									disabled title="Calculated from shop stock"
 									className={`cursor-pointer rounded-lg border p-2.5 text-center flex items-center justify-center gap-2 transition-all ${
 										stockStatus === "Out of Stock"
 											? "border-rose-500 bg-rose-50/50 dark:bg-rose-950/20 text-rose-700 dark:text-rose-300 font-semibold ring-2 ring-rose-500/20"
@@ -1122,7 +1075,7 @@ export function EditProductForm({ productId }: EditProductFormProps) {
 										onClick={() => handleTotalStockChange(90)}
 										className="text-[10px] text-primary hover:underline cursor-pointer"
 									>
-										90 (30 each)
+										90
 									</button>
 									<span className="text-muted-foreground text-[10px]">•</span>
 									<button
@@ -1156,86 +1109,8 @@ export function EditProductForm({ productId }: EditProductFormProps) {
 								</span>
 							</div>
 							<p className="text-[11px] text-muted-foreground">
-								Total inventory across shop. When you change this, branches below update automatically.
+								Enter the number of pieces in this shop.
 							</p>
-						</div>
-
-						{/* 3-Branch Breakdown */}
-						<div className="rounded-xl border p-4 bg-muted/20 space-y-3">
-							<div className="flex items-center justify-between">
-								<div>
-									<span className="text-xs font-semibold text-foreground flex items-center gap-1.5">
-										<Building2 className="size-3.5 text-primary" />
-										3-Branch Stock Allocation (Auto-Calculated)
-									</span>
-									<p className="text-[10px] text-muted-foreground mt-0.5">
-										Divided equally (e.g. 90 stock = 30 per branch; 100 stock = 34 in 1st branch, 33 in 2nd and 3rd).
-									</p>
-								</div>
-								<button
-									type="button"
-									onClick={() => autoDistributeStock(totalStock)}
-									className="text-[11px] text-primary hover:underline cursor-pointer flex items-center gap-1"
-								>
-									<RefreshCw className="size-3" /> Re-balance
-								</button>
-							</div>
-
-							<div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-1">
-								{/* Branch 1: Saddar */}
-								<div className="p-3 rounded-lg border bg-card space-y-1.5">
-									<div className="flex items-center justify-between text-xs font-medium text-foreground">
-										<span className="flex items-center gap-1.5">
-											<Store className="size-3.5 text-emerald-600" />
-											1st Branch (Saddar)
-										</span>
-										<Badge variant="outline" className="text-[10px] font-mono">Main</Badge>
-									</div>
-									<Input
-										type="number"
-										value={saddarStock}
-										onChange={(e) => setSaddarStock(Math.max(0, Number(e.target.value)))}
-										className="h-8 font-mono text-xs"
-									/>
-									<span className="text-[10px] text-muted-foreground">Head Office Counter</span>
-								</div>
-
-								{/* Branch 2: Gulshan */}
-								<div className="p-3 rounded-lg border bg-card space-y-1.5">
-									<div className="flex items-center justify-between text-xs font-medium text-foreground">
-										<span className="flex items-center gap-1.5">
-											<Building2 className="size-3.5 text-sky-600" />
-											2nd Branch (Gulshan)
-										</span>
-										<Badge variant="outline" className="text-[10px] font-mono">Branch 2</Badge>
-									</div>
-									<Input
-										type="number"
-										value={gulshanStock}
-										onChange={(e) => setGulshanStock(Math.max(0, Number(e.target.value)))}
-										className="h-8 font-mono text-xs"
-									/>
-									<span className="text-[10px] text-muted-foreground">Gulshan Auto Market</span>
-								</div>
-
-								{/* Branch 3: DHA */}
-								<div className="p-3 rounded-lg border bg-card space-y-1.5">
-									<div className="flex items-center justify-between text-xs font-medium text-foreground">
-										<span className="flex items-center gap-1.5">
-											<MapPin className="size-3.5 text-amber-600" />
-											3rd Branch (DHA)
-										</span>
-										<Badge variant="outline" className="text-[10px] font-mono">Branch 3</Badge>
-									</div>
-									<Input
-										type="number"
-										value={dhaStock}
-										onChange={(e) => setDhaStock(Math.max(0, Number(e.target.value)))}
-										className="h-8 font-mono text-xs"
-									/>
-									<span className="text-[10px] text-muted-foreground">Phase 2 Branch</span>
-								</div>
-							</div>
 						</div>
 
 						{/* Standard Warranty Notice */}
@@ -1412,33 +1287,6 @@ export function EditProductForm({ productId }: EditProductFormProps) {
 							</div>
 						</div>
 
-						{/* Quick Branch Breakdown Box */}
-						<div className="p-3 rounded-lg border bg-muted/20 space-y-1.5 text-xs">
-							<span className="text-[11px] font-semibold text-muted-foreground block">
-								Branch Inventory Allocation:
-							</span>
-							<div className="space-y-1 text-[11px]">
-								<div className="flex justify-between items-center">
-									<span className="text-muted-foreground flex items-center gap-1">
-										<Store className="size-3 text-emerald-600" /> Saddar (Main)
-									</span>
-									<span className="font-mono font-medium">{saddarStock} Pcs</span>
-								</div>
-								<div className="flex justify-between items-center">
-									<span className="text-muted-foreground flex items-center gap-1">
-										<Building2 className="size-3 text-sky-600" /> Gulshan
-									</span>
-									<span className="font-mono font-medium">{gulshanStock} Pcs</span>
-								</div>
-								<div className="flex justify-between items-center">
-									<span className="text-muted-foreground flex items-center gap-1">
-										<MapPin className="size-3 text-amber-600" /> DHA
-									</span>
-									<span className="font-mono font-medium">{dhaStock} Pcs</span>
-								</div>
-							</div>
-						</div>
-
 						{/* Warranty Badge */}
 						<div className="text-[11px] text-muted-foreground flex items-center gap-1.5 pt-1">
 							<ShieldCheck className="size-3.5 text-emerald-600" />
@@ -1473,7 +1321,7 @@ export function EditProductForm({ productId }: EditProductFormProps) {
 						</h4>
 						<ul className="list-disc list-inside text-muted-foreground space-y-1 text-[11px] leading-relaxed">
 							<li>
-								Modifying total stock updates live inventory counts across all 3 Sarfraz Autos branches.
+								Modifying total stock updates live inventory counts for this shop.
 							</li>
 							<li>
 								Price changes immediately reflect in the POS checkout counter and receipt generator.

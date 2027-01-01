@@ -1,15 +1,19 @@
+import { prepareReturn } from '@/lib/courier-accounting';
+import { previousSave, saveOnce } from '@/lib/security/idempotency';
+import { SHOP_LABEL } from '@/lib/branch-config';
+import { checkReturn, ConfirmRefund } from '@/lib/orders/check-return';
+import { ReturnError } from '@/lib/orders/refund';
 import crypto from 'node:crypto';
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { and, desc, eq, inArray, or, sql } from 'drizzle-orm';
-import { db, getTxDb } from '@/db';
+import { db } from '@/db';
 import {
 	saleReturns,
 	saleReturnItems,
 	claimItems,
 	orders,
 	products,
-	productBranchStock,
 	branches,
 	customers,
 	customerLedgerTransactions,
@@ -27,10 +31,12 @@ const createSaleReturnSchema = z.object({
 	branchId: z.string().trim().min(1).max(50).default('main'),
 	returnType: z.enum(['Normal Return', 'Claim']).default('Normal Return'),
 	deductReplacementStock: z.boolean().optional().default(false),
-	refundMode: z.enum(['Ledger Credit', 'Cash Refund', 'Bank Refund', 'Stock Replacement']).default('Ledger Credit'),
+	courierAction: z.enum(['Not collected', 'Courier refunded', 'Shop refund']).optional(),
+	refundMode: z.enum(['Courier Return', 'Ledger Credit', 'Cash Refund', 'Bank Refund', 'Stock Replacement']).default('Ledger Credit'),
 	bankAccountId: z.string().trim().max(50).nullable().optional(),
 	returnDate: z.string().trim().max(30).nullable().optional(),
 	reason: z.string().trim().max(500).nullable().optional(),
+	confirmedAmount: z.number().finite().nonnegative().optional(),
 	discountAmount: z.coerce.number().finite().min(0).max(10_000_000).optional(),
 	items: z
 		.array(
@@ -53,13 +59,10 @@ export async function GET(req: NextRequest) {
 		const search = searchParams.get('search')?.trim();
 		const page = Math.max(1, parseInt(searchParams.get('page') || '1', 10) || 1);
 		const pageSize = 12;
-		const requestedBranchId = searchParams.get('branchId');
-		const branchId =
-			authCheck.user.userType === 'staff' ? authCheck.user.branchId : requestedBranchId;
 		const customerId = searchParams.get('customerId');
 
 		const conditions = [];
-		if (branchId && branchId !== 'all') conditions.push(eq(saleReturns.branchId, branchId));
+    if (authCheck.user.userType === 'staff') conditions.push(eq(saleReturns.branchId, authCheck.user.branchId));
 		if (customerId && customerId !== 'all') conditions.push(eq(saleReturns.customerId, customerId));
 		if (search) {
 			conditions.push(
@@ -97,9 +100,11 @@ export async function GET(req: NextRequest) {
 			customerId: r.customerId,
 			customerName: r.customerName,
 			branchId: r.branchId,
-			branchName: r.branch?.shortName || r.branch?.name || r.branchId,
+			branchName: SHOP_LABEL,
 			returnType: r.returnType || 'Normal Return',
 			refundMode: r.refundMode,
+			courierCollectionStatus: r.courierCollectionStatus, refundResponsibility: r.refundResponsibility, courierAdjustmentAmount: r.courierAdjustmentAmount,
+			bankAccountId: r.bankAccountId,
 			totalItems: r.totalItems,
 			totalQuantity: r.totalQuantity,
 			totalAmount: Number(r.totalAmount || 0),
@@ -145,6 +150,8 @@ export async function POST(req: NextRequest) {
 		if (authCheck.errorResponse) return authCheck.errorResponse;
 
 		const body = await req.json();
+		const saved = await previousSave(req, body, authCheck.user.email);
+		if (saved) return saved;
 		const parsed = createSaleReturnSchema.safeParse(body);
 		if (!parsed.success) {
 			return NextResponse.json(
@@ -157,7 +164,6 @@ export async function POST(req: NextRequest) {
 			orderId,
 			invoiceNumber,
 			customerId,
-			branchId: requestedBranchId,
 			returnType,
 			deductReplacementStock,
 			refundMode,
@@ -168,8 +174,9 @@ export async function POST(req: NextRequest) {
 			items,
 		} = parsed.data;
 
-		const branchId =
-			authCheck.user.userType === 'staff' ? authCheck.user.branchId : requestedBranchId;
+		const branchId = 'main';
+    if (authCheck.user.userType === 'staff' && authCheck.user.branchId !== branchId)
+      return NextResponse.json({ success: false, error: 'Ask the owner to assign this login to the local shop.' }, { status: 403 });
 
 		const isReplacementClaim =
 			returnType === 'Claim' && (deductReplacementStock || refundMode === 'Stock Replacement');
@@ -222,63 +229,13 @@ export async function POST(req: NextRequest) {
 		}
 
 		const orderItemRateMap = new Map<string, number>();
-		const orderItemQtyMap = new Map<string, number>();
-		if (linkedOrder) {
-			if (authCheck.user.userType === 'staff' && linkedOrder.branchId !== branchId) {
-				return NextResponse.json(
-					{ success: false, error: 'Forbidden: Cannot create a return for an order from another branch.' },
-					{ status: 403 }
-				);
-			}
-			if (linkedOrder.customerId && linkedOrder.customerId !== customerId) {
-				return NextResponse.json(
-					{ success: false, error: 'Return customer does not match the linked invoice customer.' },
-					{ status: 400 }
-				);
-			}
-			if (linkedOrder.items) {
-				for (const oi of linkedOrder.items) {
-					if (oi.productId) {
-						orderItemRateMap.set(oi.productId, Number(oi.unitRate || 0));
-						orderItemQtyMap.set(oi.productId, (orderItemQtyMap.get(oi.productId) || 0) + Number(oi.quantity || 0));
-					}
-				}
-			}
-			const existingReturns = await db
-				.select({
-					productId: saleReturnItems.productId,
-					qty: saleReturnItems.quantity,
-				})
-				.from(saleReturnItems)
-				.innerJoin(saleReturns, eq(saleReturnItems.returnId, saleReturns.id))
-				.where(eq(saleReturns.orderId, linkedOrder.id));
-
-			const alreadyReturnedMap = new Map<string, number>();
-			for (const er of existingReturns) {
-				alreadyReturnedMap.set(er.productId, (alreadyReturnedMap.get(er.productId) || 0) + Number(er.qty || 0));
-			}
-
-			const requestedQtyByProd = new Map<string, number>();
-			for (const it of items) {
-				requestedQtyByProd.set(it.productId, (requestedQtyByProd.get(it.productId) || 0) + it.quantity);
-			}
-			for (const [pid, reqQty] of requestedQtyByProd.entries()) {
-				const soldQty = orderItemQtyMap.get(pid) || 0;
-				const prevRet = alreadyReturnedMap.get(pid) || 0;
-				const remaining = Math.max(0, soldQty - prevRet);
-				if (soldQty === 0 || reqQty > remaining) {
-					const pname = prodMap.get(pid)?.name || pid;
-					return NextResponse.json(
-						{
-							success: false,
-							error: `Cannot return ${reqQty} of "${pname}". Remaining returnable qty on invoice: ${remaining}.`,
-						},
-						{ status: 400 }
-					);
-				}
-			}
+		if (orderLookupKey && !linkedOrder) throw new ReturnError('Invoice not found.');
+		if (linkedOrder && cleanInvKey && linkedOrder.invoiceNumber !== cleanInvKey) throw new ReturnError('Invoice mismatch.');
+		for (const item of linkedOrder?.items ?? []) {
+			if (item.productId) orderItemRateMap.set(item.productId, Number(item.unitRate));
 		}
-
+		if (deductReplacementStock && refundMode !== 'Stock Replacement') throw new ReturnError('Choose a replacement or a refund.');
+		if (refundMode === 'Bank Refund' && !bankAccountId) throw new ReturnError('Select a bank for this refund.');
 		const effectiveReturnDate = parseBackDateInput(returnDate);
 		const returnId = `SR-${crypto.randomUUID().slice(0, 8).toUpperCase()}`;
 		const returnNumber = `SRN-${crypto.randomUUID().slice(0, 6).toUpperCase()}`;
@@ -318,17 +275,23 @@ export async function POST(req: NextRequest) {
 		});
 
 		const cleanDiscount = Math.min(totalAmount, Math.max(0, Number((discountAmount || 0).toFixed(2))));
-		const netReturnAmount = Math.max(0, Number((totalAmount - cleanDiscount).toFixed(2)));
+		let netReturnAmount = Math.max(0, Number((totalAmount - cleanDiscount).toFixed(2)));
 		const baseReason = (reason?.trim() || '')
 			.replace(/\s*\[Replacement from Stock\]/gi, '')
 			.trim();
 		const reasonTags: string[] = [];
 		if (isReplacementClaim) reasonTags.push('[Replacement from Stock]');
-		if (cleanDiscount > 0) reasonTags.push(`[Disc: -Rs. ${cleanDiscount.toLocaleString()}]`);
+		if (!linkedOrder && cleanDiscount > 0) reasonTags.push(`[Disc: -Rs. ${cleanDiscount.toLocaleString()}]`);
 		const finalReason = [baseReason, ...reasonTags].filter(Boolean).join(' ') || null;
 
-		await getTxDb().transaction(async (tx) => {
+		return await saveOnce(req, body, authCheck.user.email, [effectiveReturnDate], async (tx) => {
+			if (linkedOrder?.id) {
+				netReturnAmount = await checkReturn(tx, linkedOrder.id, customerId, isStaffUser ? branchId : null,
+					returnItemRows, parsed.data.confirmedAmount ?? netReturnAmount, refundMode, undefined, parsed.data.courierAction === 'Shop refund');
+			}
+			const courierReturn = await prepareReturn(tx, linkedOrder?.id ?? null, netReturnAmount, refundMode, parsed.data.courierAction);
 			await tx.insert(saleReturns).values({
+				...courierReturn?.details,
 				id: returnId,
 				returnNumber,
 				orderId: linkedOrder ? linkedOrder.id : null,
@@ -338,6 +301,7 @@ export async function POST(req: NextRequest) {
 				branchId,
 				returnType,
 				refundMode,
+				bankAccountId: refundMode === 'Bank Refund' ? bankAccountId : null,
 				totalItems: returnItemRows.length,
 				totalQuantity,
 				totalAmount: netReturnAmount.toFixed(2),
@@ -347,6 +311,7 @@ export async function POST(req: NextRequest) {
 				createdAt: new Date(),
 			});
 
+			await courierReturn?.post(returnId, effectiveReturnDate);
 			await tx.insert(saleReturnItems).values(returnItemRows);
 
 			if (returnType === 'Claim') {
@@ -365,7 +330,7 @@ export async function POST(req: NextRequest) {
 						branchId,
 						quantity: row.quantity,
 						unitRate: row.unitRate,
-						lineTotal: (Number(row.lineTotal) * discountScale).toFixed(2),
+						lineTotal: linkedOrder?.id ? row.lineTotal : (Number(row.lineTotal) * discountScale).toFixed(2),
 						reason: [baseReason, isReplacementClaim ? '[Replacement from Stock]' : ''].filter(Boolean).join(' ') || null,
 						status: 'Pending',
 						sentAt: null,
@@ -378,30 +343,6 @@ export async function POST(req: NextRequest) {
 				if (isReplacementClaim) {
 					// Deduct replacement piece(s) handed over from sellable branch stock
 					for (const [prodId, qty] of stockAddByProd.entries()) {
-						const existingBs = await tx.query.productBranchStock.findFirst({
-							where: and(
-								eq(productBranchStock.productId, prodId),
-								eq(productBranchStock.branchId, branchId)
-							),
-						});
-						if (existingBs) {
-							await tx
-								.update(productBranchStock)
-								.set({
-									stockQuantity: sql`${productBranchStock.stockQuantity} - ${qty}`,
-									updatedAt: new Date(),
-								})
-								.where(eq(productBranchStock.id, existingBs.id));
-						} else {
-							await tx.insert(productBranchStock).values({
-								id: `PBS-${crypto.randomUUID().slice(0, 12)}`,
-								productId: prodId,
-								branchId,
-								stockQuantity: -qty,
-								updatedAt: new Date(),
-							});
-						}
-
 						const updatedProdRows = await tx
 							.update(products)
 							.set({
@@ -430,30 +371,6 @@ export async function POST(req: NextRequest) {
 			} else {
 				// Add returned goods back to branch stock & totalStock
 				for (const [prodId, qty] of stockAddByProd.entries()) {
-					const existingBs = await tx.query.productBranchStock.findFirst({
-						where: and(
-							eq(productBranchStock.productId, prodId),
-							eq(productBranchStock.branchId, branchId)
-						),
-					});
-					if (existingBs) {
-						await tx
-							.update(productBranchStock)
-							.set({
-								stockQuantity: sql`${productBranchStock.stockQuantity} + ${qty}`,
-								updatedAt: new Date(),
-							})
-							.where(eq(productBranchStock.id, existingBs.id));
-					} else {
-						await tx.insert(productBranchStock).values({
-							id: `PBS-${crypto.randomUUID().slice(0, 12)}`,
-							productId: prodId,
-							branchId,
-							stockQuantity: qty,
-							updatedAt: new Date(),
-						});
-					}
-
 					const updatedProdRows = await tx
 						.update(products)
 						.set({
@@ -521,7 +438,7 @@ export async function POST(req: NextRequest) {
 					description: `Sale Return #${returnNumber}${
 						linkedOrder ? ` (Inv #${linkedOrder.invoiceNumber})` : ''
 					} — ${totalQuantity} pcs returned${
-						cleanDiscount > 0 ? ` (Disc -Rs. ${cleanDiscount.toLocaleString()})` : ''
+						!linkedOrder && cleanDiscount > 0 ? ` (Disc -Rs. ${cleanDiscount.toLocaleString()})` : ''
 					} [by ${authCheck.user.email}]`,
 					debitAmount: '0.00',
 					creditAmount: netReturnAmount.toFixed(2),
@@ -546,7 +463,7 @@ export async function POST(req: NextRequest) {
 						: `Sale Return #${returnNumber}`,
 				description:
 					isReplacementClaim
-						? `${totalQuantity} pcs replaced from ${branchRecord.shortName} stock & logged to Claim Pool for ${customerName}`
+						? `${totalQuantity} pcs replaced from ${SHOP_LABEL} stock & logged to Claim Pool for ${customerName}`
 						: returnType === 'Claim'
 						? `${totalQuantity} pcs logged to Claim Pool by ${customerName} (Rs. ${netReturnAmount.toLocaleString()})`
 						: `${totalQuantity} pcs returned by ${customerName} (Rs. ${netReturnAmount.toLocaleString()})`,
@@ -558,26 +475,29 @@ export async function POST(req: NextRequest) {
 				actionLabel: 'View Returns',
 				createdAt: new Date(),
 			});
-		});
 
-		return NextResponse.json({
-			success: true,
-			data: {
-				id: returnId,
-				returnNumber,
-				returnType,
-				deductReplacementStock: isReplacementClaim,
-				totalAmount: netReturnAmount,
-				totalQuantity,
-			},
-			message:
-				isReplacementClaim
-					? `Claim #${returnNumber} recorded! ${totalQuantity} pcs added to Claim Pool and deducted from ${branchRecord.shortName} sellable stock.`
-					: returnType === 'Claim'
-					? `Claim #${returnNumber} recorded! ${totalQuantity} damaged pieces added to Claim Pool (sellable stock unchanged).`
-					: `Sale Return #${returnNumber} recorded! ${totalQuantity} pieces added back to ${branchRecord.shortName} stock.`,
+			return NextResponse.json({
+				success: true,
+				data: {
+					id: returnId,
+					returnNumber,
+					returnType,
+					deductReplacementStock: isReplacementClaim,
+					totalAmount: netReturnAmount,
+					totalQuantity,
+				},
+				message:
+					isReplacementClaim
+						? `Claim #${returnNumber} recorded! ${totalQuantity} pcs added to Claim Pool and deducted from ${SHOP_LABEL} sellable stock.`
+						: returnType === 'Claim'
+						? `Claim #${returnNumber} recorded! ${totalQuantity} damaged pieces added to Claim Pool (sellable stock unchanged).`
+						: `Sale Return #${returnNumber} recorded! ${totalQuantity} pieces added back to ${SHOP_LABEL} stock.`,
+			});
 		});
 	} catch (error) {
+		if (error instanceof ReturnError) {
+			return NextResponse.json({ success: false, error: error.message, confirmedAmount: error instanceof ConfirmRefund ? error.amount : undefined }, { status: 400 });
+		}
 		console.error('POST /api/sale-returns error:', error);
 		return NextResponse.json(
 			{ success: false, error: 'Failed to record sale return' },

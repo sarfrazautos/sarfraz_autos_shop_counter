@@ -370,7 +370,7 @@ export function StaffAccessView() {
 						Generate Employee Login Credentials
 					</CardTitle>
 					<CardDescription>
-						Select an employee, assign their branch, and choose which pages they are allowed to open.
+						Select an employee and choose which pages they can open.
 					</CardDescription>
 				</CardHeader>
 				<CardContent>
@@ -441,21 +441,6 @@ export function StaffAccessView() {
 								</div>
 							</div>
 
-							<div className="space-y-1.5">
-								<label className="text-xs font-semibold text-foreground">Assigned Branch (Locked)</label>
-								<select
-									value={branchId}
-									onChange={(e) => setBranchId(e.target.value)}
-									className="w-full h-9 rounded-md border border-input bg-background px-3 text-sm"
-									required
-								>
-									{branches.map((b) => (
-										<option key={b.id} value={b.id}>
-											{b.name}
-										</option>
-									))}
-								</select>
-							</div>
 						</div>
 
 						<div className="space-y-2">
@@ -610,7 +595,7 @@ export function StaffAccessView() {
 					<DialogHeader>
 						<DialogTitle>Edit Staff Access — {editingAccount?.memberName}</DialogTitle>
 						<DialogDescription>
-							Update login email, reset password, change locked branch, or adjust allowed pages.
+							Update login details or permissions.
 						</DialogDescription>
 					</DialogHeader>
 					<div className="space-y-4 py-2">
@@ -630,20 +615,6 @@ export function StaffAccessView() {
 								value={editPassword}
 								onChange={(e) => setEditPassword(e.target.value)}
 							/>
-						</div>
-						<div className="space-y-1.5">
-							<label className="text-xs font-semibold">Assigned Branch</label>
-							<select
-								value={editBranchId}
-								onChange={(e) => setEditBranchId(e.target.value)}
-								className="w-full h-9 rounded-md border border-input bg-background px-3 text-sm"
-							>
-								{branches.map((b) => (
-									<option key={b.id} value={b.id}>
-										{b.name}
-									</option>
-								))}
-							</select>
 						</div>
 						<div className="space-y-2">
 							<label className="text-xs font-semibold">Allowed Pages</label>

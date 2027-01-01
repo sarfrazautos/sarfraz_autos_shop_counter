@@ -1,5 +1,6 @@
 "use client";
 
+import { isLocalShop } from "@/lib/branch-config";
 import { useQuery } from "@tanstack/react-query";
 import { queryKeys } from "@/lib/query-keys";
 import { fetchRiders, type RiderItem } from "@/lib/api/riders/riders-api";
@@ -36,7 +37,7 @@ const BRANCH_LOCATIONS = [
         latitude: 24.8315,
         longitude: 67.0654,
     },
-];
+].filter((_, index) => isLocalShop("Branch " + (index + 1)));
 
 interface MapDemoProps {
     className?: string;
@@ -57,7 +58,6 @@ export default function MapDemo({ className = "h-96 rounded-lg border" }: MapDem
             className={className}
             defaultViewport={{ center: [67.025, 24.875], zoom: 11.5 }}
         >
-            {/* 3 Physical Branches */}
             {BRANCH_LOCATIONS.map((b) => (
                 <MapMarker
                     key={b.id}

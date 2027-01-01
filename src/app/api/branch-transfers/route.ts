@@ -1,11 +1,12 @@
+import { previousSave, saveOnce } from '@/lib/security/idempotency';
 import crypto from 'node:crypto';
 import { requireAdmin } from '@/lib/session';
 import { NextRequest, NextResponse } from 'next/server';
-import { db, getTxDb } from '@/db';
-import { products, productBranchStock, stockTransfers, stockTransferItems } from '@/schema';
+import { db } from '@/db';
+import { products, stockTransfers, stockTransferItems } from '@/schema';
 import { and, desc, eq, inArray, sql } from 'drizzle-orm';
 import { z } from 'zod';
-import { BRANCH_DISPLAY_NAME } from '@/lib/branch-config';
+import { isLocalShop, BRANCH_DISPLAY_NAME } from '@/lib/branch-config';
 
 const transferItemSchema = z.object({
 	productId: z.string().optional(),
@@ -23,6 +24,7 @@ const sendTransferSchema = z.object({
 
 const receiveTransferSchema = z.object({
 	mode: z.literal('receive'),
+	toBranch: z.string().trim().min(1).max(80),
 	transferNumber: z.string().trim().min(1, 'Transfer number is required').max(50),
 	fromBranch: z.string().trim().min(1, 'Sender branch is required').max(80),
 	remarks: z.string().trim().max(500).optional(),
@@ -154,6 +156,8 @@ export async function POST(req: NextRequest) {
 		if (authCheck.errorResponse) return authCheck.errorResponse;
 
 		const body = await req.json();
+		const saved = await previousSave(req, body, authCheck.user.email);
+		if (saved) return saved;
 		const parsed = payloadSchema.safeParse(body);
 		if (!parsed.success) {
 			return NextResponse.json(
@@ -167,6 +171,9 @@ export async function POST(req: NextRequest) {
 
 		const data = parsed.data;
 		const isSend = data.mode === 'send';
+		if (isSend ? isLocalShop(data.toBranch) : !isLocalShop(data.toBranch) || isLocalShop(data.fromBranch)) {
+			return NextResponse.json({ success: false, error: 'Check the sending and receiving shops.' }, { status: 400 });
+		}
 		const transferId = `BT-${crypto.randomUUID().slice(0, 8).toUpperCase()}`;
 		const transferNumber = isSend
 			? `TRF-${new Date().toISOString().slice(2, 10).replace(/-/g, '')}-${crypto
@@ -219,7 +226,7 @@ export async function POST(req: NextRequest) {
 
 		for (const rawItem of data.items) {
 			const matched =
-				(rawItem.productId ? byId.get(rawItem.productId) : undefined) ||
+				(isSend && rawItem.productId ? byId.get(rawItem.productId) : undefined) ||
 				bySku.get(rawItem.sku.trim().toLowerCase());
 			if (!matched) {
 				missingSkus.push(rawItem.sku);
@@ -284,21 +291,8 @@ export async function POST(req: NextRequest) {
 			? encodeRemarks('OUT', data.toBranch, data.remarks)
 			: encodeRemarks('IN', data.fromBranch, data.remarks);
 		const targetBranchId = 'main';
-		const productIds = Array.from(resolvedAgg.keys());
-		const txDb = getTxDb();
 
-		await txDb.transaction(async (tx) => {
-			const existingStocks = await tx
-				.select({ productId: productBranchStock.productId })
-				.from(productBranchStock)
-				.where(
-					and(
-						inArray(productBranchStock.productId, productIds),
-						eq(productBranchStock.branchId, targetBranchId)
-					)
-				);
-			const existingStockSet = new Set(existingStocks.map((s) => s.productId));
-
+		return await saveOnce(req, body, authCheck.user.email, [], async (tx) => {
 			await tx.insert(stockTransfers).values({
 				id: transferId,
 				transferNumber,
@@ -316,29 +310,6 @@ export async function POST(req: NextRequest) {
 
 			for (const entry of resolvedAgg.values()) {
 				const delta = isSend ? -entry.quantity : entry.quantity;
-				if (existingStockSet.has(entry.product.id)) {
-					await tx
-						.update(productBranchStock)
-						.set({
-							stockQuantity: sql`${productBranchStock.stockQuantity} + ${delta}`,
-							updatedAt: new Date(),
-						})
-						.where(
-							and(
-								eq(productBranchStock.productId, entry.product.id),
-								eq(productBranchStock.branchId, targetBranchId)
-							)
-						);
-				} else {
-					await tx.insert(productBranchStock).values({
-						id: `pbs_${entry.product.id}_${targetBranchId}`,
-						productId: entry.product.id,
-						branchId: targetBranchId,
-						stockQuantity: delta,
-						updatedAt: new Date(),
-					});
-				}
-
 				await tx
 					.update(products)
 					.set({
@@ -348,21 +319,21 @@ export async function POST(req: NextRequest) {
 					})
 					.where(eq(products.id, entry.product.id));
 			}
-		});
 
-		return NextResponse.json({
-			success: true,
-			data: {
-				id: transferId,
-				transferNumber,
-				direction: isSend ? 'OUT' : 'IN',
-				totalItems,
-				totalQuantity,
-				totalValue,
-			},
-			message: isSend
-				? `Sent ${totalQuantity} pcs (${totalItems} items) to ${data.toBranch} — stock deducted! Transfer #${transferNumber}`
-				: `Received ${totalQuantity} pcs (${totalItems} items) from ${data.fromBranch} — stock added! Transfer #${transferNumber}`,
+			return NextResponse.json({
+				success: true,
+				data: {
+					id: transferId,
+					transferNumber,
+					direction: isSend ? 'OUT' : 'IN',
+					totalItems,
+					totalQuantity,
+					totalValue,
+				},
+				message: isSend
+					? `Sent ${totalQuantity} pcs (${totalItems} items) to ${data.toBranch} — stock deducted! Transfer #${transferNumber}`
+					: `Received ${totalQuantity} pcs (${totalItems} items) from ${data.fromBranch} — stock added! Transfer #${transferNumber}`,
+			});
 		});
 	} catch (error) {
 		console.error('POST /api/branch-transfers error:', error);

@@ -1,3 +1,4 @@
+import { BRANCH_DISPLAY_NAME, RAW_BRANCH_NAME } from "@/lib/branch-config";
 export type BranchId = "main" | "branch-2" | "branch-3";
 
 export interface BranchInfo {
@@ -9,32 +10,15 @@ export interface BranchInfo {
 	manager: string;
 }
 
-export const BRANCHES: BranchInfo[] = [
-	{
-		id: "main",
-		name: "1st Branch (Saddar - Main Counter)",
-		shortName: "Saddar Main",
-		address: "Shop #23, Taj Mahal Qasim Auto Market, Saddar, Karachi",
-		phone: "0333-1285556",
-		manager: "Sarfraz Ahmed",
-	},
-	{
-		id: "branch-2",
-		name: "2nd Branch (Gulshan-e-Iqbal Counter)",
-		shortName: "Gulshan Branch",
-		address: "Plot 14-C, Block 13-D, Gulshan-e-Iqbal, Karachi",
-		phone: "0333-2624410",
-		manager: "Tariq Mahmood",
-	},
-	{
-		id: "branch-3",
-		name: "3rd Branch (DHA Phase 2 Counter)",
-		shortName: "DHA Branch",
-		address: "Commercial Area B, Phase 2, DHA, Karachi",
-		phone: "0315-2666263",
-		manager: "Kashif Raza",
-	},
-];
+const saddar = !RAW_BRANCH_NAME || RAW_BRANCH_NAME === "branch-1";
+export const BRANCHES: BranchInfo[] = [{
+	id: "main",
+	name: saddar ? "Branch 1 (Saddar)" : BRANCH_DISPLAY_NAME,
+	shortName: saddar ? "Saddar" : BRANCH_DISPLAY_NAME,
+	address: saddar ? "Shop #23, Taj Mahal Qasim Auto Market, Saddar, Karachi" : "",
+	phone: saddar ? "0333-1285556" : "",
+	manager: saddar ? "Sarfraz Ahmed" : "",
+}];
 
 export const BIKE_MODELS = [
 	"Honda CD70",

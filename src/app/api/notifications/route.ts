@@ -1,7 +1,8 @@
+import { BRANCH_DISPLAY_NAME } from '@/lib/branch-config';
 import { requireAdmin } from '@/lib/session';
 import { NextRequest, NextResponse } from 'next/server';
 import { db } from '@/db';
-import { branches, notifications, productBranchStock, products } from '@/schema';
+import { branches, notifications, products } from '@/schema';
 import { sql, and, eq, desc, asc, lte } from 'drizzle-orm';
 
 export async function GET(req: NextRequest) {
@@ -56,24 +57,22 @@ export async function GET(req: NextRequest) {
         .offset(offset),
       db
         .select({
-          id: productBranchStock.id,
+          id: products.id,
           productId: products.id,
           productName: products.name,
           sku: products.sku,
           bikeModel: products.bikeModel,
-          branchId: productBranchStock.branchId,
-          branchName: branches.name,
-          branchShortName: branches.shortName,
-          stockQuantity: productBranchStock.stockQuantity,
+          branchId: sql<string>`'main'`,
+          branchName: sql<string>`${BRANCH_DISPLAY_NAME}::text`,
+          branchShortName: sql<string>`${BRANCH_DISPLAY_NAME}::text`,
+          stockQuantity: products.totalStock,
           lowStockThreshold: products.lowStockThreshold,
           costPrice: products.costPrice,
           unit: products.unit,
         })
-        .from(productBranchStock)
-        .innerJoin(products, eq(productBranchStock.productId, products.id))
-        .innerJoin(branches, eq(productBranchStock.branchId, branches.id))
-        .where(lte(productBranchStock.stockQuantity, products.lowStockThreshold))
-        .orderBy(asc(productBranchStock.stockQuantity), products.name)
+        .from(products)
+        .where(lte(products.totalStock, products.lowStockThreshold))
+        .orderBy(asc(products.totalStock), products.name)
         .limit(60),
     ]);
 
@@ -172,7 +171,6 @@ export async function POST(req: NextRequest) {
       title,
       description,
       type = 'system',
-      branchId = 'main',
       isUrgent = false,
       actionUrl = null,
       actionLabel = null,
@@ -213,7 +211,7 @@ export async function POST(req: NextRequest) {
       title: String(title).trim(),
       description: String(description).trim(),
       notificationType: type,
-      branchId,
+      branchId: 'main',
       isRead: false,
       isUrgent: Boolean(isUrgent),
       actionUrl: safeActionUrl,

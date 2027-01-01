@@ -1,6 +1,6 @@
 export type BranchId = "all" | "main" | "branch-2" | "branch-3";
 
-export type AttendanceStatus = "present" | "late" | "half-day" | "absent" | "on-leave";
+export type AttendanceStatus = "unmarked" | "present" | "late" | "half-day" | "absent" | "on-leave";
 
 export interface AttendanceRecord {
 	id: string;

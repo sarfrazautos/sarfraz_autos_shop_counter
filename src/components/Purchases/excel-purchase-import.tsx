@@ -1,4 +1,5 @@
 "use client";
+import { submitOnce } from "@/lib/api/submit-once";
 
 import React, { useState, useRef, useEffect } from "react";
 import { Button } from "@/components/ui/button";
@@ -736,7 +737,7 @@ export function ExcelPurchaseImport({
 		const finalInv = invoiceNumber || `BILL-${Date.now().toString().slice(-5)}`;
 
 		try {
-			const res = await fetch("/api/purchases", {
+			const res = await submitOnce("/api/purchases", {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify({

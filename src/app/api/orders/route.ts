@@ -1,12 +1,13 @@
+import { previousSave, saveOnce } from '@/lib/security/idempotency';
+import { SHOP_LABEL } from '@/lib/branch-config';
 import crypto from 'node:crypto';
 import { requirePermission } from '@/lib/session';
 import { NextRequest, NextResponse } from 'next/server';
-import { db, getTxDb } from '@/db';
+import { db } from '@/db';
 import {
   orders,
   orderItems,
   products,
-  productBranchStock,
   branches,
   customers,
   customerLedgerTransactions,
@@ -20,7 +21,6 @@ import { parseBackDateInput } from '@/lib/date-utils';
 import { createOrderSchema } from '@/lib/orders/order-validation';
 import { recordBankTransaction } from '@/lib/bank-ledger';
 import { rebuildCustomerLedgerBalances } from '@/lib/customers/recalculate-customer-ledger';
-import { getIdempotencyResponse, saveIdempotencyResponse } from '@/lib/security/idempotency';
 
 export async function GET(req: NextRequest) {
   try {
@@ -34,12 +34,10 @@ export async function GET(req: NextRequest) {
 
     const search = searchParams.get('search')?.trim().replace(/^#/, '');
     const status = searchParams.get('status');
-    const requestedBranchId = searchParams.get('branchId');
-    const branchId =
-      authCheck.user.userType === 'staff' ? authCheck.user.branchId : requestedBranchId;
     const orderType = searchParams.get('type');
 
     const conditions = [];
+    if (authCheck.user.userType === 'staff') conditions.push(eq(orders.branchId, authCheck.user.branchId));
 
     if (search) {
       conditions.push(
@@ -51,9 +49,6 @@ export async function GET(req: NextRequest) {
       conditions.push(eq(orders.orderStatus, status));
     }
 
-    if (branchId && branchId !== 'all' && branchId !== 'All') {
-      conditions.push(eq(orders.branchId, branchId));
-    }
 
     if (orderType && orderType !== 'all' && orderType !== 'All') {
       conditions.push(eq(orders.orderType, orderType));
@@ -63,7 +58,9 @@ export async function GET(req: NextRequest) {
 
     // Total Count
     const countResult = await db
-      .select({ count: sql<number>`count(*)` })
+      .select({ count: sql<number>`count(*)`,
+        revenue: sql`coalesce(sum(${orders.totalAmount}) filter (where ${orders.orderStatus} <> 'Cancelled'),0)`,
+        pending: sql`count(*) filter (where ${orders.orderStatus} in ('Pending','In-Progress'))` })
       .from(orders)
       .where(whereClause);
 
@@ -172,33 +169,10 @@ export async function GET(req: NextRequest) {
         minute: '2-digit',
       });
 
-      const branchId = o.branchId || 'main';
-      const branchShortName =
-        o.branch?.shortName ||
-        (branchId === 'main'
-          ? 'Saddar Main'
-          : branchId === 'branch-2'
-          ? 'Gulshan Branch'
-          : branchId === 'branch-3'
-          ? 'DHA Branch'
-          : 'Saddar Main');
-
-      const branchName =
-        o.branch?.name ||
-        (branchId === 'main'
-          ? '1st Branch (Saddar - Main Counter)'
-          : branchId === 'branch-2'
-          ? '2nd Branch (Gulshan-e-Iqbal Counter)'
-          : branchId === 'branch-3'
-          ? '3rd Branch (DHA Phase 2 Counter)'
-          : 'Saddar Main Counter');
-
-      const godownName =
-        o.branchId === 'main'
-          ? 'SADDAR MAIN WORKSHOP'
-          : o.branchId === 'branch-2'
-          ? 'GULSHAN AUTO HUB'
-          : 'DHA EXPRESS COUNTER';
+      const branchId = 'main';
+      const branchShortName = SHOP_LABEL;
+      const branchName = SHOP_LABEL;
+      const godownName = branchName.toUpperCase();
 
       return {
         id: `#${o.invoiceNumber}`,
@@ -260,6 +234,8 @@ export async function GET(req: NextRequest) {
       success: true,
       data: formatted,
       pagination: {
+        revenue: Number(countResult[0].revenue),
+        pending: Number(countResult[0].pending),
         page,
         pageSize,
         totalCount,
@@ -282,15 +258,9 @@ export async function POST(req: NextRequest) {
     const authCheck = await requirePermission(req, 'counter');
     if (authCheck.errorResponse) return authCheck.errorResponse;
 
-    const idempotencyKey = req.headers.get('idempotency-key')?.trim();
-    if (idempotencyKey) {
-      const cached = await getIdempotencyResponse('orders:create', idempotencyKey);
-      if (cached) {
-        return NextResponse.json(cached);
-      }
-    }
-
     const body = await req.json();
+    const saved = await previousSave(req, body, authCheck.user.email);
+    if (saved) return saved;
     const parsed = createOrderSchema.safeParse(body);
     if (!parsed.success) {
       const firstIssue = parsed.error.issues[0];
@@ -302,7 +272,6 @@ export async function POST(req: NextRequest) {
 
     const {
       customerId,
-      branchId: requestedBranchId,
       orderType,
       paymentMethod,
       items,
@@ -320,8 +289,9 @@ export async function POST(req: NextRequest) {
       orderDate,
     } = parsed.data;
 
-    const branchId =
-      authCheck.user.userType === 'staff' ? authCheck.user.branchId : requestedBranchId;
+    const branchId = 'main';
+    if (authCheck.user.userType === 'staff' && authCheck.user.branchId !== branchId)
+      return NextResponse.json({ success: false, error: 'Ask the owner to assign this login to the local shop.' }, { status: 403 });
 
     const createdByUserId = authCheck.user.email;
     const effectiveOrderDate = parseBackDateInput(orderDate);
@@ -351,18 +321,13 @@ export async function POST(req: NextRequest) {
       new Set(items.map((it) => (it.productId || it.id) as string).filter(Boolean))
     );
 
-    const [dbProducts, activeSchemes, branchStocks] = await Promise.all([
+    const [dbProducts, activeSchemes] = await Promise.all([
       db.select().from(products).where(inArray(products.id, productIds)),
       db.select().from(tradeSchemes).where(and(inArray(tradeSchemes.productId, productIds), eq(tradeSchemes.status, 'Active'))),
-      db
-        .select()
-        .from(productBranchStock)
-        .where(and(inArray(productBranchStock.productId, productIds), eq(productBranchStock.branchId, branchId))),
     ]);
 
     const productMap = new Map(dbProducts.map((p) => [p.id, p]));
     const schemeMap = new Map(activeSchemes.map((s) => [s.productId, s]));
-    const stockMap = new Map(branchStocks.map((s) => [s.productId, s]));
 
     // Validate all products exist
     for (const prodId of productIds) {
@@ -479,6 +444,8 @@ export async function POST(req: NextRequest) {
 
     const cleanShipping = Number(shippingCharges.toFixed(2));
     const computedTotal = Math.max(0, Number((computedSubtotal - cleanDiscount + cleanShipping).toFixed(2)));
+    if (paymentMethod === 'COD / Courier' && !courierId)
+      return NextResponse.json({ success: false, error: 'Choose a courier for delivery.' }, { status: 400 });
     const isCodCourier = paymentMethod === 'COD / Courier' && Boolean(courierId);
     const isCreditOrCod = paymentMethod === 'Credit / Khata' || paymentMethod === 'On Credit / COD' || isCodCourier;
     const isCashOnly = paymentMethod === 'Cash on Counter' || paymentMethod === 'Cash';
@@ -487,6 +454,13 @@ export async function POST(req: NextRequest) {
     const cleanOnline = isCreditOrCod || isCashOnly ? 0 : Number(onlineReceived.toFixed(2));
     const totalPaid = Number((cleanCash + cleanOnline).toFixed(2));
 
+    if (cleanOnline > computedTotal || (cleanOnline > 0 && !bankAccountId)) {
+      return NextResponse.json({ success: false, error: cleanOnline > computedTotal ? 'Online payment exceeds the bill.' : 'Choose the receiving bank.' }, { status: 400 });
+    }
+    const mismatch = itemRecords.find((line, i) =>
+      (items[i].unitRate !== undefined && Number(line.unitRate) !== items[i].unitRate) ||
+      line.freeQuantity !== items[i].freeQuantity);
+    if (mismatch) return NextResponse.json({ success: false, error: 'Price or offer changed for ' + mismatch.productName + '. Refresh and check the bill before collecting payment.' }, { status: 409 });
     const computedChange = totalPaid > computedTotal ? Number((totalPaid - computedTotal).toFixed(2)) : 0;
     let computedNetBalanceAdded =
       isCodCourier
@@ -496,7 +470,7 @@ export async function POST(req: NextRequest) {
         : 0;
 
     if (targetCustomerId === 'walkin' && !isCodCourier) {
-      if (computedNetBalanceAdded > 1) {
+      if (computedNetBalanceAdded > 0) {
         return NextResponse.json(
           { success: false, error: 'Walk-in customers must pay the full order amount.' },
           { status: 400 }
@@ -511,7 +485,7 @@ export async function POST(req: NextRequest) {
     let computedCourierNet = 0;
     if (paymentMethod === 'COD / Courier' && courierId) {
       const foundCourier = await db.query.couriers.findFirst({ where: eq(couriers.id, courierId) });
-      if (!foundCourier) {
+      if (!foundCourier?.isActive) {
         return NextResponse.json({ success: false, error: 'Selected courier does not exist' }, { status: 404 });
       }
       courierRec = foundCourier;
@@ -520,35 +494,13 @@ export async function POST(req: NextRequest) {
     }
 
     // 6. Execute all writes atomically in a real ACID transaction (allows minus stock)
-    await getTxDb().transaction(async (tx) => {
+    return await saveOnce(req, body, authCheck.user.email, [effectiveOrderDate], async (tx) => {
       for (const [prodId, needed] of stockNeededByProduct.entries()) {
-        if (stockMap.has(prodId)) {
-          await tx
-            .update(productBranchStock)
-            .set({
-              stockQuantity: sql`${productBranchStock.stockQuantity} - ${needed}`,
-              updatedAt: new Date(),
-            })
-            .where(
-              and(
-                eq(productBranchStock.productId, prodId),
-                eq(productBranchStock.branchId, branchId)
-              )
-            );
-        } else {
-          await tx.insert(productBranchStock).values({
-            id: `PBS-${crypto.randomUUID().slice(0, 12)}`,
-            productId: prodId,
-            branchId,
-            stockQuantity: -needed,
-            updatedAt: new Date(),
-          });
-        }
-
         await tx
           .update(products)
           .set({
             totalStock: sql`${products.totalStock} - ${needed}`,
+            status: sql`CASE WHEN ${products.totalStock} - ${needed} <= 0 THEN 'Out of Stock' WHEN ${products.totalStock} - ${needed} <= ${products.lowStockThreshold} THEN 'Low Stock' ELSE 'In Stock' END`,
             updatedAt: new Date(),
           })
           .where(eq(products.id, prodId));
@@ -710,28 +662,27 @@ export async function POST(req: NextRequest) {
         actionLabel: 'View Order',
         createdAt: new Date(),
       });
+
+      const responsePayload = {
+        success: true,
+        data: {
+          orderId,
+          invoiceNumber,
+          lines: itemRecords.map(i => ({ rate: Number(i.unitRate), total: Number(i.lineTotal), freeQuantity: i.freeQuantity })),
+          cashReceived: cleanCash,
+          onlineReceived: cleanOnline,
+          subtotalAmount: computedSubtotal,
+          discountAmount: cleanDiscount,
+          shippingCharges: cleanShipping,
+          totalAmount: computedTotal,
+          changeReturned: computedChange,
+          netBalanceAdded: computedNetBalanceAdded,
+        },
+        message: `Invoice #${invoiceNumber} generated successfully.`,
+      };
+
+      return NextResponse.json(responsePayload);
     });
-
-    const responsePayload = {
-      success: true,
-      data: {
-        orderId,
-        invoiceNumber,
-        subtotalAmount: computedSubtotal,
-        discountAmount: cleanDiscount,
-        shippingCharges: cleanShipping,
-        totalAmount: computedTotal,
-        changeReturned: computedChange,
-        netBalanceAdded: computedNetBalanceAdded,
-      },
-      message: `Invoice #${invoiceNumber} generated successfully.`,
-    };
-
-    if (idempotencyKey) {
-      await saveIdempotencyResponse('orders:create', idempotencyKey, responsePayload);
-    }
-
-    return NextResponse.json(responsePayload);
   } catch (error) {
     if (error instanceof Error && error.message.startsWith('Insufficient stock for')) {
       return NextResponse.json({ success: false, error: error.message }, { status: 409 });

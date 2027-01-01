@@ -4,11 +4,6 @@ export type ProductCategory = "Engine & Transmission" | "Electrical & Lighting" 
 
 export type ProductType = "Wholesale" | "Retail" | "Both";
 
-export type BranchStock = {
-	branchId: "main" | "branch-2" | "branch-3";
-	branchName: string;
-	stock: number;
-};
 
 export interface ProductItem {
 	id: string; // e.g. "PRD-101"
@@ -21,9 +16,7 @@ export interface ProductItem {
 	costPrice: number;
 	retailPrice?: number;
 	totalStock: number;
-	branchSpecificStock?: number;
 	lowStockThreshold: number;
-	branches: BranchStock[];
 	imageUrl?: string;
 	unit: string; // "Pcs", "Sets", "Box", "Kit"
 	status: "In Stock" | "Low Stock" | "Out of Stock";
@@ -58,11 +51,6 @@ export const INITIAL_PRODUCTS: ProductItem[] = [
 		status: "In Stock",
 		imageUrl: "/logo.png",
 		updatedAt: "12 Nov 2026",
-		branches: [
-			{ branchId: "main", branchName: "1st Branch (Saddar)", stock: 45 },
-			{ branchId: "branch-2", branchName: "2nd Branch (Gulshan)", stock: 25 },
-			{ branchId: "branch-3", branchName: "3rd Branch (DHA)", stock: 15 },
-		],
 	},
 	{
 		id: "PRD-102",
@@ -79,11 +67,6 @@ export const INITIAL_PRODUCTS: ProductItem[] = [
 		status: "In Stock",
 		imageUrl: "/logo.png",
 		updatedAt: "11 Nov 2026",
-		branches: [
-			{ branchId: "main", branchName: "1st Branch (Saddar)", stock: 34 },
-			{ branchId: "branch-2", branchName: "2nd Branch (Gulshan)", stock: 18 },
-			{ branchId: "branch-3", branchName: "3rd Branch (DHA)", stock: 12 },
-		],
 	},
 	{
 		id: "PRD-103",
@@ -100,11 +83,6 @@ export const INITIAL_PRODUCTS: ProductItem[] = [
 		status: "In Stock",
 		imageUrl: "/logo.png",
 		updatedAt: "10 Nov 2026",
-		branches: [
-			{ branchId: "main", branchName: "1st Branch (Saddar)", stock: 180 },
-			{ branchId: "branch-2", branchName: "2nd Branch (Gulshan)", stock: 90 },
-			{ branchId: "branch-3", branchName: "3rd Branch (DHA)", stock: 50 },
-		],
 	},
 	{
 		id: "PRD-104",
@@ -121,11 +99,6 @@ export const INITIAL_PRODUCTS: ProductItem[] = [
 		status: "Low Stock",
 		imageUrl: "/logo.png",
 		updatedAt: "13 Nov 2026",
-		branches: [
-			{ branchId: "main", branchName: "1st Branch (Saddar)", stock: 8 },
-			{ branchId: "branch-2", branchName: "2nd Branch (Gulshan)", stock: 4 },
-			{ branchId: "branch-3", branchName: "3rd Branch (DHA)", stock: 2 },
-		],
 	},
 	{
 		id: "PRD-105",
@@ -142,11 +115,6 @@ export const INITIAL_PRODUCTS: ProductItem[] = [
 		status: "In Stock",
 		imageUrl: "/logo.png",
 		updatedAt: "09 Nov 2026",
-		branches: [
-			{ branchId: "main", branchName: "1st Branch (Saddar)", stock: 110 },
-			{ branchId: "branch-2", branchName: "2nd Branch (Gulshan)", stock: 55 },
-			{ branchId: "branch-3", branchName: "3rd Branch (DHA)", stock: 30 },
-		],
 	},
 	{
 		id: "PRD-106",
@@ -163,11 +131,6 @@ export const INITIAL_PRODUCTS: ProductItem[] = [
 		status: "Low Stock",
 		imageUrl: "/logo.png",
 		updatedAt: "11 Nov 2026",
-		branches: [
-			{ branchId: "main", branchName: "1st Branch (Saddar)", stock: 5 },
-			{ branchId: "branch-2", branchName: "2nd Branch (Gulshan)", stock: 2 },
-			{ branchId: "branch-3", branchName: "3rd Branch (DHA)", stock: 1 },
-		],
 	},
 	{
 		id: "PRD-107",
@@ -184,11 +147,6 @@ export const INITIAL_PRODUCTS: ProductItem[] = [
 		status: "In Stock",
 		imageUrl: "/logo.png",
 		updatedAt: "10 Nov 2026",
-		branches: [
-			{ branchId: "main", branchName: "1st Branch (Saddar)", stock: 80 },
-			{ branchId: "branch-2", branchName: "2nd Branch (Gulshan)", stock: 40 },
-			{ branchId: "branch-3", branchName: "3rd Branch (DHA)", stock: 20 },
-		],
 	},
 	{
 		id: "PRD-108",
@@ -205,11 +163,6 @@ export const INITIAL_PRODUCTS: ProductItem[] = [
 		status: "In Stock",
 		imageUrl: "/logo.png",
 		updatedAt: "12 Nov 2026",
-		branches: [
-			{ branchId: "main", branchName: "1st Branch (Saddar)", stock: 24 },
-			{ branchId: "branch-2", branchName: "2nd Branch (Gulshan)", stock: 16 },
-			{ branchId: "branch-3", branchName: "3rd Branch (DHA)", stock: 8 },
-		],
 	},
 	{
 		id: "PRD-109",
@@ -226,11 +179,6 @@ export const INITIAL_PRODUCTS: ProductItem[] = [
 		status: "In Stock",
 		imageUrl: "/logo.png",
 		updatedAt: "08 Nov 2026",
-		branches: [
-			{ branchId: "main", branchName: "1st Branch (Saddar)", stock: 120 },
-			{ branchId: "branch-2", branchName: "2nd Branch (Gulshan)", stock: 60 },
-			{ branchId: "branch-3", branchName: "3rd Branch (DHA)", stock: 30 },
-		],
 	},
 	{
 		id: "PRD-110",
@@ -247,11 +195,6 @@ export const INITIAL_PRODUCTS: ProductItem[] = [
 		status: "In Stock",
 		imageUrl: "/logo.png",
 		updatedAt: "11 Nov 2026",
-		branches: [
-			{ branchId: "main", branchName: "1st Branch (Saddar)", stock: 10 },
-			{ branchId: "branch-2", branchName: "2nd Branch (Gulshan)", stock: 5 },
-			{ branchId: "branch-3", branchName: "3rd Branch (DHA)", stock: 3 },
-		],
 	},
 	{
 		id: "PRD-111",
@@ -268,11 +211,6 @@ export const INITIAL_PRODUCTS: ProductItem[] = [
 		status: "Out of Stock",
 		imageUrl: "/logo.png",
 		updatedAt: "07 Nov 2026",
-		branches: [
-			{ branchId: "main", branchName: "1st Branch (Saddar)", stock: 0 },
-			{ branchId: "branch-2", branchName: "2nd Branch (Gulshan)", stock: 0 },
-			{ branchId: "branch-3", branchName: "3rd Branch (DHA)", stock: 0 },
-		],
 	},
 	{
 		id: "PRD-112",
@@ -289,11 +227,6 @@ export const INITIAL_PRODUCTS: ProductItem[] = [
 		status: "In Stock",
 		imageUrl: "/logo.png",
 		updatedAt: "12 Nov 2026",
-		branches: [
-			{ branchId: "main", branchName: "1st Branch (Saddar)", stock: 12 },
-			{ branchId: "branch-2", branchName: "2nd Branch (Gulshan)", stock: 6 },
-			{ branchId: "branch-3", branchName: "3rd Branch (DHA)", stock: 4 },
-		],
 	},
 	{
 		id: "PRD-113",
@@ -310,11 +243,6 @@ export const INITIAL_PRODUCTS: ProductItem[] = [
 		status: "In Stock",
 		imageUrl: "/logo.png",
 		updatedAt: "10 Nov 2026",
-		branches: [
-			{ branchId: "main", branchName: "1st Branch (Saddar)", stock: 18 },
-			{ branchId: "branch-2", branchName: "2nd Branch (Gulshan)", stock: 10 },
-			{ branchId: "branch-3", branchName: "3rd Branch (DHA)", stock: 7 },
-		],
 	},
 	{
 		id: "PRD-114",
@@ -331,11 +259,6 @@ export const INITIAL_PRODUCTS: ProductItem[] = [
 		status: "In Stock",
 		imageUrl: "/logo.png",
 		updatedAt: "09 Nov 2026",
-		branches: [
-			{ branchId: "main", branchName: "1st Branch (Saddar)", stock: 14 },
-			{ branchId: "branch-2", branchName: "2nd Branch (Gulshan)", stock: 8 },
-			{ branchId: "branch-3", branchName: "3rd Branch (DHA)", stock: 6 },
-		],
 	},
 	{
 		id: "PRD-115",
@@ -352,11 +275,6 @@ export const INITIAL_PRODUCTS: ProductItem[] = [
 		status: "In Stock",
 		imageUrl: "/logo.png",
 		updatedAt: "11 Nov 2026",
-		branches: [
-			{ branchId: "main", branchName: "1st Branch (Saddar)", stock: 22 },
-			{ branchId: "branch-2", branchName: "2nd Branch (Gulshan)", stock: 12 },
-			{ branchId: "branch-3", branchName: "3rd Branch (DHA)", stock: 8 },
-		],
 	},
 	{
 		id: "PRD-116",
@@ -373,11 +291,6 @@ export const INITIAL_PRODUCTS: ProductItem[] = [
 		status: "In Stock",
 		imageUrl: "/logo.png",
 		updatedAt: "13 Nov 2026",
-		branches: [
-			{ branchId: "main", branchName: "1st Branch (Saddar)", stock: 80 },
-			{ branchId: "branch-2", branchName: "2nd Branch (Gulshan)", stock: 50 },
-			{ branchId: "branch-3", branchName: "3rd Branch (DHA)", stock: 30 },
-		],
 	},
 	{
 		id: "PRD-117",
@@ -394,11 +307,6 @@ export const INITIAL_PRODUCTS: ProductItem[] = [
 		status: "In Stock",
 		imageUrl: "/logo.png",
 		updatedAt: "13 Nov 2026",
-		branches: [
-			{ branchId: "main", branchName: "1st Branch (Saddar)", stock: 45 },
-			{ branchId: "branch-2", branchName: "2nd Branch (Gulshan)", stock: 30 },
-			{ branchId: "branch-3", branchName: "3rd Branch (DHA)", stock: 20 },
-		],
 	},
 	{
 		id: "PRD-118",
@@ -415,11 +323,6 @@ export const INITIAL_PRODUCTS: ProductItem[] = [
 		status: "In Stock",
 		imageUrl: "/logo.png",
 		updatedAt: "13 Nov 2026",
-		branches: [
-			{ branchId: "main", branchName: "1st Branch (Saddar)", stock: 35 },
-			{ branchId: "branch-2", branchName: "2nd Branch (Gulshan)", stock: 20 },
-			{ branchId: "branch-3", branchName: "3rd Branch (DHA)", stock: 15 },
-		],
 	},
 	{
 		id: "PRD-119",
@@ -436,11 +339,6 @@ export const INITIAL_PRODUCTS: ProductItem[] = [
 		status: "In Stock",
 		imageUrl: "/logo.png",
 		updatedAt: "13 Nov 2026",
-		branches: [
-			{ branchId: "main", branchName: "1st Branch (Saddar)", stock: 25 },
-			{ branchId: "branch-2", branchName: "2nd Branch (Gulshan)", stock: 15 },
-			{ branchId: "branch-3", branchName: "3rd Branch (DHA)", stock: 10 },
-		],
 	},
 	{
 		id: "PRD-120",
@@ -457,10 +355,5 @@ export const INITIAL_PRODUCTS: ProductItem[] = [
 		status: "In Stock",
 		imageUrl: "/logo.png",
 		updatedAt: "13 Nov 2026",
-		branches: [
-			{ branchId: "main", branchName: "1st Branch (Saddar)", stock: 20 },
-			{ branchId: "branch-2", branchName: "2nd Branch (Gulshan)", stock: 12 },
-			{ branchId: "branch-3", branchName: "3rd Branch (DHA)", stock: 8 },
-		],
 	},
 ];

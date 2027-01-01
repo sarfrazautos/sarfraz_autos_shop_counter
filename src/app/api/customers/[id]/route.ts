@@ -1,3 +1,4 @@
+import { financialChange } from '@/lib/financial-history';
 import { requireAdmin } from '@/lib/session';
 import { NextRequest, NextResponse } from 'next/server';
 import { db, getTxDb } from '@/db';
@@ -123,7 +124,7 @@ export async function PUT(
       const newOpeningBal = Math.max(0, parseFloat(openingBalance) || 0);
       updatePayload.openingBalance = newOpeningBal.toFixed(2);
 
-      await getTxDb().transaction(async (tx) => {
+      await financialChange('Customer', id, authCheck.user.email, async (tx) => {
         await tx.execute(sql`SELECT id FROM customers WHERE id = ${id} FOR UPDATE`);
 
         const obTx = await tx.query.customerLedgerTransactions.findFirst({
@@ -164,7 +165,7 @@ export async function PUT(
         await tx.update(customers).set(updatePayload).where(eq(customers.id, id));
       });
     } else if (Object.keys(updatePayload).length > 0) {
-      await db.update(customers).set(updatePayload).where(eq(customers.id, id));
+      await financialChange('Customer', id, authCheck.user.email, tx => tx.update(customers).set(updatePayload).where(eq(customers.id, id)));
     }
 
     return NextResponse.json({
@@ -201,7 +202,7 @@ export async function DELETE(
       );
     }
 
-    await db.delete(customers).where(eq(customers.id, id));
+    await financialChange('Customer', id, authCheck.user.email, tx => tx.delete(customers).where(eq(customers.id, id)));
 
     return NextResponse.json({
       success: true,

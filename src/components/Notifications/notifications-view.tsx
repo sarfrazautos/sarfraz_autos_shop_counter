@@ -1,5 +1,6 @@
 "use client";
 
+import { SHOP_LABEL } from "@/lib/branch-config";
 import { useState, useMemo, useEffect } from "react";
 import Link from "next/link";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -78,99 +79,7 @@ export interface NotificationItem {
 	urgent?: boolean;
 }
 
-const INITIAL_NOTIFICATIONS: NotificationItem[] = [
-	{
-		id: "NOTIF-101",
-		title: "Critical Low Stock: Crown CD70 Piston Kit",
-		description: "Only 8 kits remaining in Saddar Branch. Threshold is 15. Reorder suggested for peak weekend sales.",
-		type: "stock",
-		time: "12m ago",
-		timestamp: "Today, 03:45 PM",
-		branch: "Saddar (Main)",
-		read: false,
-		urgent: true,
-		actionUrl: "/dashboard/products",
-		actionLabel: "Restock Part",
-	},
-	{
-		id: "NOTIF-102",
-		title: "New Wholesale Order Received (#SA-64276)",
-		description: "Dealer Afraz (Karachi) created order for Rs. 1,762 (5 spare part items) via Counter Credit.",
-		type: "orders",
-		time: "35m ago",
-		timestamp: "Today, 03:22 PM",
-		branch: "Gulshan Branch",
-		read: false,
-		urgent: false,
-		actionUrl: "/dashboard/orders",
-		actionLabel: "View Invoice",
-	},
-	{
-		id: "NOTIF-103",
-		title: "Out of Stock Warning: Yamaha YBR Brake Pads",
-		description: "Stock completely depleted (0 pcs) in 3rd Branch (DHA). Walking customers requesting availability.",
-		type: "stock",
-		time: "1h ago",
-		timestamp: "Today, 02:50 PM",
-		branch: "DHA Branch",
-		read: false,
-		urgent: true,
-		actionUrl: "/dashboard/products",
-		actionLabel: "Transfer Stock",
-	},
-	{
-		id: "NOTIF-104",
-		title: "Staff Check-in: Bilal Khan (Gulshan)",
-		description: "Technician Bilal Khan clocked in at 09:12 AM (On-Time) at Gulshan Branch Counter.",
-		type: "attendance",
-		time: "4h ago",
-		timestamp: "Today, 09:12 AM",
-		branch: "Gulshan Branch",
-		read: true,
-		urgent: false,
-		actionUrl: "/dashboard/attendance/history",
-		actionLabel: "Attendance Log",
-	},
-	{
-		id: "NOTIF-105",
-		title: "Bulk Price Adjustment Applied (+10%)",
-		description: "Successfully updated retail and wholesale rates for 20 spare parts under Engine & Transmission.",
-		type: "pricing",
-		time: "Yesterday",
-		timestamp: "12 Nov, 05:40 PM",
-		branch: "Head Office",
-		read: true,
-		urgent: false,
-		actionUrl: "/dashboard/products/price-updater",
-		actionLabel: "Price Updater",
-	},
-	{
-		id: "NOTIF-106",
-		title: "Order Dispatched (#SA-56143)",
-		description: "Large shipment of Crown CD70F Clutch Gears dispatched to Zubair Auto Works. Total: Rs. 73,438.",
-		type: "orders",
-		time: "Yesterday",
-		timestamp: "12 Nov, 03:15 PM",
-		branch: "Saddar (Main)",
-		read: true,
-		urgent: false,
-		actionUrl: "/dashboard/orders",
-		actionLabel: "Order Details",
-	},
-	{
-		id: "NOTIF-107",
-		title: "POS System Health: All Terminals Synced",
-		description: "Daily automated database replication completed for 3 branches with 0 latency errors.",
-		type: "system",
-		time: "2 days ago",
-		timestamp: "11 Nov, 11:30 PM",
-		branch: "All Branches",
-		read: true,
-		urgent: false,
-		actionUrl: "/dashboard/system-health",
-		actionLabel: "System Status",
-	},
-];
+
 
 export function NotificationsView() {
 	const queryClient = useQueryClient();
@@ -203,7 +112,7 @@ export function NotificationsView() {
 					type: n.type as NotificationType,
 					time: n.formattedTime || "Just now",
 					timestamp: n.time ? new Date(n.time).toLocaleString() : "Recent",
-					branch: "Saddar (Main)",
+					branch: SHOP_LABEL,
 					read: n.isRead,
 					actionUrl: n.actionUrl || undefined,
 					actionLabel: n.actionLabel || undefined,
@@ -644,7 +553,7 @@ export function NotificationsView() {
 					) : (
 						<div className="rounded-xl border border-dashed bg-card/40 p-12 text-center flex flex-col items-center justify-center gap-3">
 							<PackageCheck className="size-8 text-emerald-600" />
-							<p className="text-sm font-semibold">All branches have healthy stock!</p>
+							<p className="text-sm font-semibold">No low stock alerts for this shop.</p>
 						</div>
 					)
 				) : filteredNotifications.length > 0 ? (

@@ -1,8 +1,8 @@
 import crypto from 'node:crypto';
 import { requireAdmin, requirePermission } from '@/lib/session';
 import { NextRequest, NextResponse } from 'next/server';
-import { db } from '@/db';
-import { products, productBranchStock, tradeSchemes } from '@/schema';
+import { db, getTxDb } from '@/db';
+import { products, tradeSchemes } from '@/schema';
 import { sql, and, eq, ilike, desc } from 'drizzle-orm';
 
 export async function GET(req: NextRequest) {
@@ -22,7 +22,6 @@ export async function GET(req: NextRequest) {
     const category = searchParams.get('category');
     const bikeModel = searchParams.get('bikeModel');
     const status = searchParams.get('status');
-    const branchId = searchParams.get('branchId');
 
     const conditions = [];
 
@@ -45,23 +44,16 @@ export async function GET(req: NextRequest) {
       conditions.push(eq(products.bikeModel, bikeModel));
     }
 
-    const hasBranchFilter = Boolean(branchId && branchId !== 'all');
-    const branchQtyExpr = hasBranchFilter
-      ? sql`COALESCE((SELECT pbs.stock_quantity FROM product_branch_stock pbs WHERE pbs.product_id = ${products.id} AND pbs.branch_id = ${branchId} LIMIT 1), 0)`
-      : products.totalStock;
+    const shopQuantity = products.totalStock;
 
     if (status && status !== 'all' && status !== 'All') {
-      if (hasBranchFilter) {
         if (status === 'Out of Stock') {
-          conditions.push(sql`${branchQtyExpr} <= 0`);
+          conditions.push(sql`${shopQuantity} <= 0`);
         } else if (status === 'Low Stock') {
-          conditions.push(sql`${branchQtyExpr} > 0 AND ${branchQtyExpr} <= ${products.lowStockThreshold}`);
+          conditions.push(sql`${shopQuantity} > 0 AND ${shopQuantity} <= ${products.lowStockThreshold}`);
         } else if (status === 'In Stock') {
-          conditions.push(sql`${branchQtyExpr} > ${products.lowStockThreshold}`);
+          conditions.push(sql`${shopQuantity} > ${products.lowStockThreshold}`);
         }
-      } else {
-        conditions.push(eq(products.status, status));
-      }
     }
 
     const whereClause = conditions.length > 0 ? and(...conditions) : undefined;
@@ -70,9 +62,9 @@ export async function GET(req: NextRequest) {
     const statsResult = await db
       .select({
         totalCount: sql<number>`count(*)`,
-        totalUnits: sql<number>`coalesce(sum(${branchQtyExpr}), 0)`,
-        lowStockCount: sql<number>`count(*) filter (where ${branchQtyExpr} <= ${products.lowStockThreshold})`,
-        totalValue: sql<number>`coalesce(sum(${products.wholesalePrice} * ${branchQtyExpr}), 0)`,
+        totalUnits: sql<number>`coalesce(sum(${shopQuantity}), 0)`,
+        lowStockCount: sql<number>`count(*) filter (where ${shopQuantity} <= ${products.lowStockThreshold})`,
+        totalValue: sql<number>`coalesce(sum(${products.wholesalePrice} * ${shopQuantity}), 0)`,
       })
       .from(products)
       .where(whereClause);
@@ -115,7 +107,6 @@ export async function GET(req: NextRequest) {
       offset: offset,
       orderBy: searchOrder,
       with: {
-        branchStock: true,
         tradeSchemes: {
           where: eq(tradeSchemes.status, 'Active'),
         },
@@ -124,16 +115,6 @@ export async function GET(req: NextRequest) {
 
     // Format for frontend
     const formatted = productRows.map((p) => {
-      const branchStockList = p.branchStock.map((bs) => ({
-        branchId: bs.branchId as 'main' | 'branch-2' | 'branch-3',
-        branchName:
-          bs.branchId === 'main'
-            ? '1st Branch (Saddar)'
-            : bs.branchId === 'branch-2'
-            ? '2nd Branch (Gulshan)'
-            : '3rd Branch (DHA)',
-        stock: bs.stockQuantity,
-      }));
 
       const activeScheme = p.tradeSchemes?.[0]
         ? {
@@ -148,33 +129,6 @@ export async function GET(req: NextRequest) {
           }
         : null;
 
-      // If filtered by a specific branch
-      if (branchId && branchId !== 'all') {
-        const specificBranchStock = branchStockList.find((b) => b.branchId === branchId)?.stock ?? 0;
-        return {
-          id: p.id,
-          sku: p.sku,
-          name: p.name,
-          brand: p.brand,
-          category: p.category,
-          type: p.listingType,
-          bikeModel: p.bikeModel,
-          price: Number(p.wholesalePrice),
-          ...(isAdmin ? { costPrice: Number(p.costPrice) } : {}),
-          retailPrice: Number(p.retailPrice),
-          totalStock: p.totalStock,
-          branchSpecificStock: specificBranchStock,
-          lowStockThreshold: p.lowStockThreshold,
-          unit: p.unit,
-          imageUrl: p.imageUrl || '/logo.png',
-          status: p.status,
-          isPinned: Boolean(p.isPinned),
-          isFixedRate: Boolean(p.isFixedRate),
-          updatedAt: p.updatedAt ? new Date(p.updatedAt).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }) : 'Recent',
-          branches: branchStockList,
-          tradeScheme: activeScheme,
-        };
-      }
 
       return {
         id: p.id,
@@ -191,11 +145,10 @@ export async function GET(req: NextRequest) {
         lowStockThreshold: p.lowStockThreshold,
         unit: p.unit,
         imageUrl: p.imageUrl || '/logo.png',
-        status: p.status,
+        status: p.totalStock <= 0 ? 'Out of Stock' : p.totalStock <= p.lowStockThreshold ? 'Low Stock' : 'In Stock',
         isPinned: Boolean(p.isPinned),
         isFixedRate: Boolean(p.isFixedRate),
         updatedAt: p.updatedAt ? new Date(p.updatedAt).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }) : 'Recent',
-        branches: branchStockList,
         tradeScheme: activeScheme,
       };
     });
@@ -243,62 +196,37 @@ export async function POST(req: NextRequest) {
       lowStockThreshold = 15,
       unit = 'Pcs',
       imageUrl = '/logo.png',
-      status = 'In Stock',
       isFixedRate = false,
-      saddarStock,
-      gulshanStock,
-      dhaStock,
     } = body;
 
     const resolvedListingType = listingType || type || 'Wholesale';
     const productId = `PRD-${crypto.randomUUID().slice(0, 8).toUpperCase()}`;
     const productSku = sku || `CRN-${crypto.randomUUID().slice(0, 6).toUpperCase()}`;
 
-    // 1. Insert product
-    await db.insert(products).values({
-      id: productId,
-      sku: productSku,
-      name,
-      brand: typeof brand === 'string' && brand.trim() ? brand.trim() : 'Crown',
-      category,
-      listingType: resolvedListingType,
-      bikeModel,
-      costPrice: String(costPrice),
-      retailPrice: String(retailPrice),
-      wholesalePrice: String(wholesalePrice),
-      totalStock: Number(totalStock),
-      lowStockThreshold: Number(lowStockThreshold),
-      unit,
-      imageUrl,
-      status: Number(totalStock) === 0 ? 'Out of Stock' : Number(totalStock) <= Number(lowStockThreshold) ? 'Low Stock' : status,
-      isFixedRate: Boolean(isFixedRate),
+    const count = Number(totalStock);
+    if (!Number.isInteger(count) || count < 0)
+      return NextResponse.json({ success: false, error: 'Enter a whole shop quantity.' }, { status: 400 });
+    await getTxDb().transaction(async (db) => {
+      // 1. Insert product
+      await db.insert(products).values({
+        id: productId,
+        sku: productSku,
+        name,
+        brand: typeof brand === 'string' && brand.trim() ? brand.trim() : 'Crown',
+        category,
+        listingType: resolvedListingType,
+        bikeModel,
+        costPrice: String(costPrice),
+        retailPrice: String(retailPrice),
+        wholesalePrice: String(wholesalePrice),
+        totalStock: count,
+        lowStockThreshold: Number(lowStockThreshold),
+        unit,
+        imageUrl,
+        status: count === 0 ? 'Out of Stock' : count <= Number(lowStockThreshold) ? 'Low Stock' : 'In Stock',
+        isFixedRate: Boolean(isFixedRate),
+      });
     });
-
-    // 2. Insert branch stocks
-    const b1 = saddarStock !== undefined ? Number(saddarStock) : Math.ceil(Number(totalStock) / 3);
-    const b2 = gulshanStock !== undefined ? Number(gulshanStock) : Math.floor(Number(totalStock) / 3);
-    const b3 = dhaStock !== undefined ? Number(dhaStock) : Number(totalStock) - b1 - b2;
-
-    await db.insert(productBranchStock).values([
-      {
-        id: `pbs_${productId}_main`,
-        productId,
-        branchId: 'main',
-        stockQuantity: Math.max(0, b1),
-      },
-      {
-        id: `pbs_${productId}_branch-2`,
-        productId,
-        branchId: 'branch-2',
-        stockQuantity: Math.max(0, b2),
-      },
-      {
-        id: `pbs_${productId}_branch-3`,
-        productId,
-        branchId: 'branch-3',
-        stockQuantity: Math.max(0, b3),
-      },
-    ]);
 
     return NextResponse.json({
       success: true,

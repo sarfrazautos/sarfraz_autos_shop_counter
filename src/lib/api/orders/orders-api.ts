@@ -1,9 +1,13 @@
+import { correctionFetch } from "@/lib/api/correction";
+import { submitOnce } from "@/lib/api/submit-once";
 import type { OrderRecord, OrderStatus, OrderType } from '@/components/Orders/types';
 
 export interface OrdersResponse {
   success: boolean;
   data: OrderRecord[];
   pagination: {
+    revenue: number;
+    pending: number;
     page: number;
     pageSize: number;
     totalCount: number;
@@ -59,10 +63,10 @@ export async function fetchOrderById(id: string): Promise<{ success: boolean; da
 
 export async function createOrder(payload: any): Promise<{
   success: boolean;
-  data: { orderId: string; invoiceNumber: string; totalAmount: number; changeReturned?: number; netBalanceAdded?: number };
+  data: { orderId: string; lines: { rate: number; total: number; freeQuantity: number }[]; subtotalAmount: number; discountAmount: number; shippingCharges: number; cashReceived: number; onlineReceived: number; invoiceNumber: string; totalAmount: number; changeReturned?: number; netBalanceAdded?: number };
   message?: string;
 }> {
-  const res = await fetch('/api/orders', {
+  const res = await submitOnce('/api/orders', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload),
@@ -80,7 +84,7 @@ export async function updateOrder(
   id: string,
   payload: any
 ): Promise<{ success: boolean; message?: string }> {
-  const res = await fetch(`/api/orders/${encodeURIComponent(id)}`, {
+  const res = await correctionFetch(`/api/orders/${encodeURIComponent(id)}`, {
     method: 'PATCH',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload),
@@ -99,7 +103,7 @@ export async function updateOrderStatus(
   status: OrderStatus,
   remarks?: string
 ): Promise<{ success: boolean; message?: string }> {
-  const res = await fetch(`/api/orders/${encodeURIComponent(id)}`, {
+  const res = await correctionFetch(`/api/orders/${encodeURIComponent(id)}`, {
     method: 'PATCH',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ status, remarks }),
@@ -114,7 +118,7 @@ export async function updateOrderStatus(
 }
 
 export async function cancelOrder(id: string): Promise<{ success: boolean; message?: string }> {
-  const res = await fetch(`/api/orders/${encodeURIComponent(id)}`, {
+  const res = await correctionFetch(`/api/orders/${encodeURIComponent(id)}`, {
     method: 'DELETE',
     headers: { 'Content-Type': 'application/json' },
   });

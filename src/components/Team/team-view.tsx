@@ -1,5 +1,6 @@
 "use client";
 
+import { BRANCH_DISPLAY_NAME } from "@/lib/branch-config";
 import { useState, useMemo, useEffect } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { queryKeys } from "@/lib/query-keys";
@@ -36,8 +37,7 @@ export function TeamView() {
 					role: m.role,
 					email: m.email,
 					phone: m.phone,
-					branchId: m.branchId as any,
-					branch: m.branchName || (m.branchId === "main" ? "1st Branch (Saddar)" : m.branchId === "branch-2" ? "2nd Branch (Gulshan)" : "3rd Branch (DHA)"),
+					branchId: "main" as const, branch: BRANCH_DISPLAY_NAME,
 					status: m.status as any,
 					avatarUrl: m.avatarUrl || "https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=150&auto=format&fit=crop&q=80",
 					joinedDate: m.joinedDate ? new Date(m.joinedDate).toLocaleDateString("en-GB", { month: "short", year: "numeric" }) : "Jan 2024",
@@ -48,6 +48,7 @@ export function TeamView() {
 
 	const addMutation = useMutation({
 		mutationFn: (payload: any) => createTeamMember(payload),
+		onError: (error) => window.alert(error.message),
 		onSuccess: () => {
 			queryClient.invalidateQueries({ queryKey: queryKeys.team.all });
 			queryClient.invalidateQueries({ queryKey: queryKeys.attendance.all });
@@ -56,6 +57,7 @@ export function TeamView() {
 
 	const deleteMut = useMutation({
 		mutationFn: (id: string) => deleteTeamMember(id),
+		onError: (error) => window.alert(error.message),
 		onSuccess: () => {
 			queryClient.invalidateQueries({ queryKey: queryKeys.team.all });
 			queryClient.invalidateQueries({ queryKey: queryKeys.attendance.all });
@@ -72,12 +74,10 @@ export function TeamView() {
 			status: newMember.status,
 			avatarUrl: newMember.avatarUrl,
 		});
-		setMembers((prev) => [newMember, ...prev]);
 	};
 
 	const handleDeleteMember = (id: string) => {
 		deleteMut.mutate(id);
-		setMembers((prev) => prev.filter((m) => m.id !== id));
 	};
 
 	const filteredMembers = useMemo(() => {
@@ -99,12 +99,6 @@ export function TeamView() {
 		});
 	}, [members, selectedBranch, searchQuery]);
 
-	const branchTabs: { id: BranchId; label: string }[] = [
-		{ id: "all", label: "All Staff" },
-		{ id: "main", label: "1st Branch (Main)" },
-		{ id: "branch-2", label: "2nd Branch" },
-		{ id: "branch-3", label: "3rd Branch" },
-	];
 
 	return (
 		<div className="flex flex-col gap-6">
@@ -120,7 +114,7 @@ export function TeamView() {
 						</Badge>
 					</div>
 					<p className="text-sm text-muted-foreground mt-0.5">
-						Manage shop counter representatives, technicians, and branch staff across all 3 locations.
+						Manage the team in this shop.
 					</p>
 				</div>
 
@@ -147,29 +141,6 @@ export function TeamView() {
 					/>
 				</div>
 
-				{/* Branch Filter Pills */}
-				<div className="flex flex-wrap items-center gap-1.5">
-					<span className="text-xs text-muted-foreground mr-1 hidden sm:inline-flex items-center gap-1">
-						<SlidersHorizontal className="size-3" /> Branch:
-					</span>
-					{branchTabs.map((tab) => {
-						const active = selectedBranch === tab.id;
-						return (
-							<button
-								key={tab.id}
-								type="button"
-								onClick={() => setSelectedBranch(tab.id)}
-								className={`rounded-full px-3 py-1 text-xs font-medium transition-all duration-150 cursor-pointer ${
-									active
-										? "bg-primary text-primary-foreground shadow-xs"
-										: "bg-muted text-muted-foreground hover:bg-muted/80 hover:text-foreground"
-								}`}
-							>
-								{tab.label}
-							</button>
-						);
-					})}
-				</div>
 			</div>
 
 			{/* Team Cards Grid */}

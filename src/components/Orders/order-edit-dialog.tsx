@@ -109,6 +109,11 @@ export function OrderEditDialog({
 	// WhatsApp Slip State
 	const [paymentSlipUrl, setPaymentSlipUrl] = useState<string | null>(null);
 	const [isUploadingSlip, setIsUploadingSlip] = useState(false);
+	const uploadVersion = useRef(0);
+	useEffect(() => {
+		uploadVersion.current++;
+		setIsUploadingSlip(false);
+	}, [isOpen, order?.id]);
 	const [previewSlipModalOpen, setPreviewSlipModalOpen] = useState(false);
 	const fileInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -366,13 +371,13 @@ export function OrderEditDialog({
 		setIsSearchOpen(false);
 	};
 
-	// Upload WhatsApp slip image to Vercel Blob
 	const handleUploadSlipFile = async (file: File) => {
 		if (!file.type.startsWith("image/")) {
 			alert("Please select a valid image file (PNG, JPG, JPEG, WEBP).");
 			return;
 		}
 
+		const version = ++uploadVersion.current;
 		setIsUploadingSlip(true);
 		try {
 			const formData = new FormData();
@@ -385,16 +390,18 @@ export function OrderEditDialog({
 			});
 
 			const data = await res.json();
+			if (version !== uploadVersion.current) return;
 			if (data.url) {
 				setPaymentSlipUrl(data.url);
 			} else {
 				throw new Error(data.error || "Upload failed");
 			}
 		} catch (err: any) {
+			if (version !== uploadVersion.current) return;
 			console.error("Slip upload error:", err);
 			alert(err.message || "Failed to upload payment slip");
 		} finally {
-			setIsUploadingSlip(false);
+			if (version === uploadVersion.current) setIsUploadingSlip(false);
 		}
 	};
 
@@ -428,6 +435,7 @@ export function OrderEditDialog({
 
 	const handleSubmit = async (e: React.FormEvent) => {
 		e.preventDefault();
+		if (isUploadingSlip) return window.alert("Wait for the upload to finish.");
 		if (!order) return;
 
 		setIsSubmitting(true);
@@ -1239,7 +1247,7 @@ export function OrderEditDialog({
 														type="button"
 														size="icon"
 														variant="ghost"
-														onClick={() => setPaymentSlipUrl(null)}
+														onClick={() => { uploadVersion.current++; setIsUploadingSlip(false); setPaymentSlipUrl(null); }}
 														className="size-7 text-rose-600 hover:text-rose-700 hover:bg-rose-50 dark:hover:bg-rose-950/40 cursor-pointer"
 														title="Remove Slip"
 													>

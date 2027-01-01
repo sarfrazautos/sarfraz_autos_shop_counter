@@ -33,12 +33,7 @@ export function TeamCard({ member, onDelete }: TeamCardProps) {
 		.join("")
 		.toUpperCase();
 
-	const branchBadgeLabel =
-		member.branchId === "main"
-			? "1st Branch"
-			: member.branchId === "branch-2"
-			? "2nd Branch"
-			: "3rd Branch";
+	const branchBadgeLabel = member.branch;
 
 	const handleDelete = () => {
 		onDelete?.(member.id);
@@ -133,7 +128,7 @@ export function TeamCard({ member, onDelete }: TeamCardProps) {
 						</div>
 						<AlertDialogTitle>Delete Staff Member</AlertDialogTitle>
 						<AlertDialogDescription>
-							Are you sure you want to delete <span className="font-semibold text-foreground">{member.name}</span> ({member.role})? This will permanently delete their staff login account and ALL historical attendance records.
+							Are you sure you want to delete <span className="font-semibold text-foreground">{member.name}</span> ({member.role})? This removes their login. Employees with attendance history cannot be deleted. Disable their login in Staff Access instead.
 						</AlertDialogDescription>
 					</AlertDialogHeader>
 					<AlertDialogFooter>

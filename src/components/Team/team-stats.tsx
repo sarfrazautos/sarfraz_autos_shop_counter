@@ -17,51 +17,21 @@ export function TeamStats({
 	onSelectBranch,
 }: TeamStatsProps) {
 	const total = members.length;
-	const mainCount = members.filter((m) => m.branchId === "main").length;
-	const branch2Count = members.filter((m) => m.branchId === "branch-2").length;
-	const branch3Count = members.filter((m) => m.branchId === "branch-3").length;
 
 	const statCards = [
 		{
 			id: "all" as BranchId,
 			title: "Total Team Force",
-			subtitle: "Across all branches",
+			subtitle: "This shop",
 			count: total,
 			icon: <Users className="size-5 text-primary" />,
-			badgeText: "All Locations",
+			badgeText: "Staff",
 			accent: "hover:border-primary/50",
-		},
-		{
-			id: "main" as BranchId,
-			title: "1st Branch (Main)",
-			subtitle: "Saddar Central Workshop",
-			count: mainCount,
-			icon: <Store className="size-5 text-emerald-600 dark:text-emerald-400" />,
-			badgeText: "HQ Workshop",
-			accent: "hover:border-emerald-500/50",
-		},
-		{
-			id: "branch-2" as BranchId,
-			title: "2nd Branch",
-			subtitle: "Gulshan Auto Hub",
-			count: branch2Count,
-			icon: <Building2 className="size-5 text-sky-600 dark:text-sky-400" />,
-			badgeText: "North Hub",
-			accent: "hover:border-sky-500/50",
-		},
-		{
-			id: "branch-3" as BranchId,
-			title: "3rd Branch",
-			subtitle: "DHA Express Counter",
-			count: branch3Count,
-			icon: <MapPin className="size-5 text-amber-600 dark:text-amber-400" />,
-			badgeText: "Express Desk",
-			accent: "hover:border-amber-500/50",
 		},
 	];
 
 	return (
-		<div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 xl:grid-cols-4">
+		<div className="grid gap-3.5">
 			{statCards.map((card) => {
 				const isSelected = selectedBranch === card.id;
 				return (

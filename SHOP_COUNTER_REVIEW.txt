@@ -1,0 +1,1285 @@
+SHOP COUNTER  |  A shop owner's guide to the project review
+===========================================================
+
+START HERE
+
+The biggest risk is that one real event can leave two different stories in
+the shop's records. A receipt may show one price while the customer account
+shows another. Correcting a supplier bill can change what you owe without
+correcting what the app says left the bank.
+
+These are findings from reading the project. I did not open the live database,
+run the shop, enter any transactions, or change application code. All rupee
+examples are made up. They show what the code allows. I could not confirm
+whether your shop lost money. The fixes below are proposed. None have been
+applied.
+
+If you only have five minutes, start with these checks
+-----------------------------------------------------
+
+  1. Compare edited or deleted supplier bills with actual bank payments. See 01.
+  2. Look at sales with returns followed by cancellation or deletion. See 04.
+  3. Compare first prints with saved invoices after a rate change. See 10.
+  4. Check bank refunds, missing bank choices and courier cash. See 06, 15, 19.
+  5. Review who can open payment slips and who still has access. See section E.
+  6. Before opening another branch, read the setup notes in section H.
+
+Use these as starting points for a read-only comparison. A difference needs
+investigation. For example, deleting a bill in the app cannot bring money
+back from a supplier's real bank account. Keep the original proof and record
+what really happened before making any correction.
+
+HOW TO READ THIS FILE
+
+  FIRST    A wrong payment, stock count, private record or access decision
+           is possible. Give these priority.
+  SOON     A report, routine task or correction can mislead or fail.
+  GROWTH   The problem gets worse as the shop adds records or users.
+  POLICY   The owner needs to choose a business rule. A suggestion is given.
+
+Sections A to C follow the money. D covers stock and offers. E covers access
+and privacy. F explains reports. G covers daily work. H covers setup and
+speed. At the end are a repair plan, examples to check, a short dictionary
+and a separate list of optional ideas for the owner.
+
+WHAT THE SHOP ALREADY DOES
+
+  Buying     A vendor supplies parts. A bill adds stock and increases the
+             amount the shop owes. Paying the vendor reduces that amount.
+  Selling    The counter handles wholesale and retail prices, offers, free
+             pieces, delivery charges, discounts and different payment modes.
+  Accounts   The shop tracks customers, suppliers, banks and couriers. It
+             records receipts, payouts, returns, claims and daily cash counts.
+  Operations Staff access, attendance, rider locations, stock transfers,
+             reorder requests, alerts, imports, printing and reports exist.
+
+A vendor is a supplier. A ledger, or khata, is the history of money added to
+and taken off one account. A running balance is what remains after each line.
+
+Some useful protections already exist. Many sales and purchase changes are
+saved together so a failed step can undo the other steps. The app checks
+staff permissions, hides product cost and masks bank numbers for staff,
+checks common uploaded file types and already divides several lists into
+pages. The problems below concern specific gaps in those protections.
+
+
+A. CORRECTING BILLS, RETURNS AND REFUNDS
+=======================================
+
+01  FIRST  Changing or deleting a paid purchase can leave a wrong bank entry
+
+Now    A new bank payment on a purchase creates a linked supplier payment and
+       bank withdrawal. Editing replaces the supplier entries with new ones
+       labelled "Cash / Bank". It does not correct the original withdrawal.
+       Deleting the bill also leaves that withdrawal behind.
+Example
+       A clerk enters Rs. 5,000 instead of Rs. 3,000 and corrects the bill.
+       The bank record can still show Rs. 5,000 leaving. The difference is
+       Rs. 2,000. Even editing a cash bill without changing its value can
+       remove the payment from the drawer calculation because the new label
+       contains the word "Bank".
+Fix    Keep the original account, method and payment reference. Show the
+       original and corrected amounts together. Correct all affected books
+       in one save. If money really moved, retain the payment as an advance
+       or record a refund when it actually arrives.
+After  A correction to Rs. 3,000 leaves exactly Rs. 3,000 recorded against
+       the right payment source, with a visible reason for the correction.
+
+02  SOON  Purchase records lose details during correction
+
+Now    Editing a bill keeps its old attachment. There is no complete way
+       to replace it during correction. An item discount goes into the buying
+       rate and the edit form reopens with that rate and zero item discount.
+       An original list price of Rs. 100 less 10% can reopen as Rs. 90.
+Fix    Store the original price, discount, final rate and document separately.
+       Show which attachment will be kept. Reopening and saving a bill with
+       no changes should leave every amount and link untouched.
+
+03  FIRST  A supplier payment can pass one check and fail another
+
+Now    A new direct supplier payment cannot exceed the debt. Editing that
+       payment through Cash Receiving rebuilds the account without the same
+       limit. Later payments also reduce the supplier balance without updating
+       which purchase bills are marked paid.
+Example
+       A Rs. 1,000 bill is paid later. The supplier account can show zero
+       while the purchase still shows Rs. 1,000 unpaid. Editing that payment
+       to Rs. 1,200 can produce a negative supplier balance.
+Fix    Check the amount still due after allowing for the old payment. Assign
+       payments to bills, with an explicit advance option for extra money.
+       Show both the amount paid on purchase day and what remains due today.
+
+04  FIRST  A sale can be undone twice after a return
+
+Now    A normal return puts parts back. Cancelling or deleting the sale can
+       then put the entire original quantity back again. The customer's
+       return credit can survive after the sale charge disappears. A cancelled
+       invoice can also pass the initial return lookup.
+Example
+       Start with 10, sell 3, receive 1 back. The shelf should show 8.
+       Cancelling all 3 now produces 11 in the app. Even if the other two
+       pieces come back, there should only be 10.
+Fix    Before cancellation, deletion, changing the buyer or reducing a sale,
+       check all linked returns, claims, refunds and payments. Show what
+       remains to be reversed. Block conflicting changes until resolved.
+       Keep the original invoice and a dated correction with the reason.
+
+05  FIRST  Return checks differ between creating and editing
+
+Now    On a linked new return the app checks the customer and how many paid
+       pieces remain. An edit can change the items, quantity or customer
+       without repeating those checks. A supplied invoice number that cannot
+       be found can also fall through as a return without a verified sale.
+Example
+       Two pieces were sold and one was returned. Editing that return to
+       three should be refused. A mistyped invoice should stop the lookup.
+Fix    Apply the same checks every time. Exclude the old version of the return
+       when counting previous returns. Make a receipt-free return a separate,
+       clearly approved action with a reason and a limit.
+
+06  FIRST  Editing a bank refund can move it to a different account
+
+Now    A refund can create a bank withdrawal, yet the return does not save
+       and reload the chosen bank. Editing starts with the first bank in the
+       list. Saving removes the original entry and may post to that first
+       bank. An empty choice can leave no bank withdrawal at all.
+Example
+       Refund Rs. 800 from Bank B. Edit only the reason. Bank A can now show
+       the withdrawal, or neither bank shows it if no account was selected.
+Fix    Require a valid bank, save its identity and reopen that exact choice.
+       A note change should leave both bank balances untouched.
+
+07  FIRST  A damaged part can earn a replacement and a refund together
+
+Now    A claim means the shop keeps a damaged piece for the supplier. Ticking
+       "Replacement given" deducts a new piece. Switching the refund choice
+       to cash, bank or khata can leave the replacement ticked.
+Example
+       A customer brings back a broken light. The app can take a new light
+       off the shelf and also record Rs. 600 returned to the customer.
+Fix    Use one decision for replacement, cash, bank or account credit. Clear
+       conflicting choices and reject them at save time. Show the exact
+       number of pieces and rupees that will move before confirmation.
+
+08  FIRST  A free piece can make a full return come up short
+
+Now    The return form spreads the price over paid plus free pieces but loads
+       only the paid quantity. The invoice check also counts only paid pieces.
+Example
+       Buy 10 at Rs. 100 and get 1 free. The customer paid Rs. 1,000 for 11.
+       The form uses Rs. 90.91 x 10 = Rs. 909.10. Entering 11 exceeds the
+       allowed 10. The normal full return cannot represent all 11 correctly.
+Fix    Track paid and free pieces separately. If all 11 are accepted back,
+       restore 11 and refund exactly Rs. 1,000. Define the partial return rule
+       and give the final piece any rounding difference.
+
+09  FIRST  Refund value is not limited to what the customer actually paid
+
+Now    The form tries to copy the invoice discount, but it can be changed.
+       The saved return checks quantities and, for staff, caps the rate near
+       the original unit rate. It does not enforce the remaining discounted
+       value. Repeated lines of the same part share the last rate found.
+Example
+       Two Rs. 500 items sold for Rs. 900 after discount. Removing the return
+       discount can allow Rs. 1,000 back. A fixed discount copied in full to
+       a partial return can also pay too little.
+Fix    Save each sale line's share of the discount. Match the exact line and
+       subtract previous refunds. In this example, two equal returns pay
+       Rs. 450 each. Record any extra goodwill payment with owner approval.
+
+
+B. SELLING AT THE COUNTER
+=========================
+
+10  FIRST  The first receipt can disagree with the saved sale
+
+Now    Staff can type a unit rate. When saving, the app accepts a positive
+       manual rate only from an admin. The first invoice comes from the
+       screen values, with only the invoice number and change updated.
+Example
+       A staff member types Rs. 90 for a Rs. 100 part and collects Rs. 90
+       from a registered buyer. The paper can show paid in full. The saved
+       bill can be Rs. 100 with Rs. 10 added to the customer's khata.
+Fix    Lock rates that the cashier cannot change. If a rate has changed,
+       show the new total before accepting payment. Print the complete saved
+       invoice. The first print, reprint and account should always agree.
+
+11  SOON  Names, dates, models and previous balances can change on reprint
+
+Now    Counter users can type a name, phone, city and bike model. Saving
+       takes details from the stored customer and product, or uses standard
+       walk-in details. The edit screen also offers contact changes that
+       are ignored. The first print uses the current date and the customer's
+       current balance even when entering an older sale.
+Example
+       Enter Monday's sale on Friday after a Wednesday payment. Friday's
+       print can show Friday and a balance that already includes Wednesday.
+Fix    Save a copy of the agreed invoice details, including a walk-in name
+       when provided. Clearly separate editing the buyer's permanent record.
+       Get the previous balance as of the sale and print the sale date.
+       Show the entry date separately if useful.
+
+12  SOON  Retail and wholesale prices can get mixed in one cart
+
+Now    Selecting a buyer changes the customer type without necessarily
+       changing the price choice. Changing that choice leaves existing lines
+       alone. Adding the same part and model again increases its old line.
+       Staff sales can then be priced as retail for the entire order.
+Example
+       Add a Rs. 100 wholesale part, switch to retail at Rs. 125, then add
+       it again. The screen can keep two at Rs. 100.
+Fix    Ask whether to reprice the cart. Keep different agreed rates on
+       separate lines and use the same choice for display and saving.
+
+13  POLICY  Credit limits and staff discounts need enforceable rules
+
+Now    A credit limit can produce a warning but does not stop the sale.
+       The system limits a bill discount to the subtotal, so even staff
+       can submit a discount equal to the whole bill. Percentage discounts
+       exclude fixed-rate items, while a flat discount can use the whole bill.
+Example
+       With Rs. 4,800 already due and a Rs. 5,000 limit, another Rs. 500 on
+       credit leaves Rs. 5,300 due. A fixed-rate item can also effectively
+       be discounted even if the label suggests its price is protected.
+Fix    Decide whether the limit is advice or a hard stop. Show the balance
+       after the sale. Require an owner's approval above the chosen credit
+       or discount limit and define which items a flat discount may cover.
+       Check these rules again when saving, including simultaneous sales.
+
+14  FIRST  Walk-in short payments and online overpayments need different rules
+
+Now    A walk-in bill up to Rs. 1 short is treated as fully paid. The screen
+       can ask to continue with larger shortages that saving then rejects.
+       Extra online money counts as change, which reduces expected cash.
+Example
+       On a Rs. 1,000 online bill the customer sends Rs. 1,050. If no cash
+       was handed out, deducting Rs. 50 from the drawer is incorrect.
+Fix    Collect the exact walk-in amount or record an approved rounding line.
+       For excess online money, ask whether to credit the customer or refund
+       it and by what method. Only cash physically given out reduces cash.
+
+15  FIRST  A payment can be recorded without its destination
+
+Now    Sales, refunds and direct customer or supplier account entries can
+       record online money with no bank selected. A bank entry is created
+       only when an account is supplied. Some forms check the choice only
+       if accounts have already loaded. New purchase bills do check it.
+Example
+       Rs. 2,000 received online clears a debt. The bank book may show
+       nothing. The same risk exists when recording money paid out.
+Fix    Require an active bank for each bank amount. If the list fails to
+       load, show Retry and keep the draft. Check valid combinations of
+       payment type, cash, online amount and destination before saving.
+
+16  FIRST  A slow connection can turn one sale into two
+
+Now    An ordinary counter sale sends no unique retry number. Returns and
+       customer receipts also lack reliable repeat protection. Where a
+       repeat check exists, it looks up an earlier answer and stores the
+       result after saving. Two simultaneous requests can both pass.
+Example
+       The sale saves, the connection drops, and the cashier tries again.
+       Two invoices can remove the same goods twice. A disabled save button
+       only helps while that screen knows it is still saving.
+Fix    Give each intended transaction one permanent reference. Reuse it on
+       retry, reserve it with the actual save and return the first result.
+       A changed request needs a new reference. Offer "Check last save".
+
+17  FIRST  Two people changing the same record can undo each other's work
+
+Now    An order edit reads the old quantities before reserving the order.
+       It later checks that the order exists but still uses the old values.
+       A return checks previous returns before it starts saving. Purchase
+       and return corrections also rely on earlier copies of the details.
+Example
+       Two cashiers both see one returnable piece. Each accepts it before
+       the other finishes. Both may issue a refund for that last piece.
+Fix    Reserve the source bill first, read its latest details and repeat
+       the checks inside the same save. Tell the second user what changed.
+       Apply this to edits, cancellations and deletions as well.
+
+
+C. COURIERS, BANKS AND THE CASH DRAWER
+======================================
+
+COD means cash on delivery. The courier collects from the buyer and later
+pays the shop. That later payment is called a settlement.
+
+18  FIRST  COD can appear as customer debt or disappear from courier records
+
+Now    The special COD rules depend on selecting a courier. Without one, a
+       named buyer can be charged on khata while the order still says COD.
+       The first print names the courier differently from the saved payment
+       label, so it can show the bill as due when a reprint excludes it.
+       The fee preview rounds to rupees while saving keeps two decimals.
+Fix    Require an active courier. Show the buyer's amount due on delivery,
+       existing khata, courier fee and amount expected by the shop separately.
+       Use the same payment label and rounding on every copy.
+After  For Rs. 1,000 with a 5% fee, the courier owes Rs. 950, the fee is
+       Rs. 50 and the buyer's earlier khata stays the same.
+
+19  FIRST  Cash paid by a courier is missing from the drawer
+
+Now    Receiving a courier payment reduces the courier debt. Choosing a bank
+       records a deposit. Choosing Cash on Counter does not add an entry
+       that the daily drawer calculation includes.
+Example
+       Rs. 950 handed over in cash makes the real drawer Rs. 950 higher
+       than expected unless someone adds it manually.
+Fix    Record one linked cash receipt in the right branch and day. Show it
+       in the cash breakdown. Match earlier manual entries before any repair
+       so the same Rs. 950 is never counted twice.
+
+20  FIRST  Reopening or returning a COD sale can leave the wrong amount due
+
+Now    Cancellation removes the courier charge. Reactivation only updates
+       an existing charge, so it may never restore it. Reducing a settled
+       sale can leave payments larger than the remaining charge. A return
+       does not ask whether the courier collected money or returned a parcel.
+Fix    Link each delivery, collection, fee, failed delivery and refund. Restore
+       a missing charge on a valid reopening. For a returned parcel, ask who
+       holds the money before adjusting either the courier or the customer.
+
+21  POLICY  A cheque is treated like money already cleared
+
+Now    A cheque can carry a future due date. When a bank is selected, the
+       app can immediately change its balance as well as the party's debt.
+Example
+       A Rs. 20,000 cheque due next week can look like spendable money today.
+Fix    Show pending, cleared and returned cheques. Keep pending amounts
+       separate from available bank money. Record the actual clearing day
+       and undo the right entries if a cheque is refused.
+
+22  FIRST  Branch cash totals can include another counter's payments
+
+Applies when several branches use one database. Separate databases do not
+automatically share these records.
+
+Now    Sales and cash returns are filtered by branch. Customer cash receipts,
+       customer payouts and supplier payments are selected by day across the
+       database. Several entries do not store a branch. The open drawer
+       calculation in the balance sheet repeats this logic for each branch.
+Example
+       Two drawers are open. One receives Rs. 700 on a customer's old debt.
+       Both can include Rs. 700, making the combined amount Rs. 1,400.
+Fix    Identify the receiving or paying drawer on every cash movement, even
+       if the original sale was elsewhere. Put older unassigned amounts in
+       a review list. Combined drawers should include this receipt once.
+
+23  FIRST  Closing a day does not freeze all the figures
+
+Now    Closing blocks some manual changes, but a backdated sale, a refund
+       or an edited payment can still change that day's calculated cash.
+       The history can show the saved closing amount while the detailed
+       view calculates it again. The counted field starts with the rounded
+       expected amount. An empty count can be saved as zero.
+Example
+       Close at Rs. 8,000. Enter yesterday's Rs. 500 sale today. Yesterday
+       may now show Rs. 8,500 expected against an Rs. 8,000 count.
+Fix    Require a real count. Save the closing breakdown and show late
+       corrections separately. Require a reason to reopen, then carry the
+       corrected figures forward. Keep the earlier close visible.
+
+24  SOON  Yesterday's cash can disappear from today's opening
+
+Now    The app suggests a recent closing count. If the first action today
+       is adding a cash entry, it can create the day with zero opening cash.
+       The balance sheet also uses the latest register day, which can still
+       be yesterday when sales start before today's drawer is opened.
+Fix    Confirm opening cash before the first movement. Show an unopened-day
+       warning and the last count date. Carry Rs. 4,000 forward once, so a
+       first expense of Rs. 200 leaves Rs. 3,800, not minus Rs. 200.
+
+25  SOON  Inactive accounts can hide money
+
+Now    The balance sheet sums active banks only. A bank can be deactivated
+       with money left in it. Some posting paths still accept an existing
+       inactive account. Hiding Rs. 10,000 can lower the reported position
+       by Rs. 10,000 without a real withdrawal.
+Fix    Keep balances visible until transferred or settled. Restrict new
+       activity on archived accounts and keep their history searchable.
+
+
+D. STOCK, PRICES, OFFERS AND BRANCH TRANSFERS
+=============================================
+
+26  FIRST  The project describes two different ways to run branches
+
+Now    The setup guide describes a separate website and database for each
+       shop, with transfers by file. Product entry and Help still divide
+       stock among three named branches inside one database. The admin
+       counter uses the local main branch. The product list totals them all.
+Example
+       Receive 90 pieces at one independent shop. Automatic distribution
+       puts 30 in each of three local locations. The counter sees 30 at
+       main. This does not send 30 to either of the other real shops.
+Fix    For independent shops, put all 90 at the local site and use transfer
+       slips for actual shipments. For shared records, let the admin select
+       the real branch and move goods between those locations. Align Help,
+       receipts, staff assignments, reports and price update messages with
+       the chosen setup. I could not establish which setup is live.
+
+27  FIRST  Product totals and branch counts can disagree
+
+Now    Changing the overall quantity redistributes stock. Changing a branch
+       box does not recalculate the overall number. The two sets of values
+       are saved independently. Product creation and location creation also
+       use separate saves. A missing branch can leave a half-created item.
+Example
+       Start at 30 + 30 + 30 = 90. Change one box to 40. The sum is 100
+       but the product can still say 90. The balance sheet uses the boxes.
+Fix    Calculate the total from the locations on every save. Save all or
+       none of the changes. Preserve actual locations during price or name
+       edits. Reject an old form if a sale changed stock while it was open.
+
+28  FIRST  Quick stock adjustments can erase a shortage
+
+Now    The counter deliberately allows negative stock so a sale can be
+       entered before the supplier bill. Quick adjustments force the result
+       up to zero, even when only part of the shortage has been covered.
+Example
+       Stock is minus 10. Add 3. The preview shows minus 7 but saving gives
+       zero. Seven missing pieces have disappeared from the records.
+Fix    Adding 3 must leave minus 7. Reserve "Set exact stock" for a physical
+       count with a reason. Prevent the same delivery being added manually
+       and again through the purchase bill.
+
+29  SOON  Stock status can be stale or change the quantity itself
+
+Now    Selling or editing an order changes quantities without consistently
+       updating the saved stock label. Some filters use that label. In the
+       product form, choosing In Stock at zero can set 90 pieces. Choosing
+       Low Stock can cut a large count to 15. Editing also sends a warning
+       level of 15 even if an item previously had a different one.
+Fix    Calculate the label from actual quantity and the item's own warning
+       level. A label should never create or remove parts. Selling the last
+       piece should immediately show zero and Out of Stock everywhere.
+
+30  POLICY  Inventory value depends on the most recently entered purchase
+
+Now    A bill calculates cost after discounts and free pieces, then replaces
+       the product cost for all units. An older bill entered later can
+       replace a newer cost. Deleting a bill does not restore the prior cost.
+       The product overview values at wholesale while the balance sheet
+       values at cost. Negative quantities can reduce the total value.
+Example
+       Keep 10 parts bought at Rs. 100 and buy 10 at Rs. 200. Their combined
+       buying cost is Rs. 3,000. Applying Rs. 200 to all 20 shows Rs. 4,000.
+Fix    Label latest buying price, stock cost and potential selling value
+       separately. If the shop wants average cost, this example gives
+       Rs. 150 each. Recalculate after old bills change. Show shortages
+       separately so the owner can investigate them.
+
+31  SOON  Missing prices can become guessed prices or zero
+
+Now    A missing buying cost can be filled with 85% of wholesale. A missing
+       retail price can be displayed as wholesale plus 15% at the counter,
+       while a staff sale can use the stored zero retail price. Importing
+       only one price can leave other selling prices at zero.
+Fix    Mark estimates clearly and require confirmation before saving a
+       purchase. Block sales with missing prices unless an approved free
+       item is intended. Use the same confirmed amount on every screen.
+
+32  FIRST  A price sheet can silently replace a good price with zero
+
+Now    The price importer converts blank, negative or unreadable prices
+       to zero. Duplicate item codes keep the last occurrence across sheets.
+       Rows without a name or code can be silently skipped.
+Example
+       One sheet says Rs. 750. A second sheet has the same item with a
+       blank price. The proposed update can become zero.
+Fix    Show a separate list of invalid and conflicting rows with sheet and
+       row numbers. Keep existing prices until someone resolves the conflict.
+       Require a second decision for zero or unusually large price changes.
+
+33  FIRST  Bulk pricing can change more products than expected
+
+Now    Preview clears the selection. With nothing selected, Save & Apply
+       targets every filtered item. The button shows a count but clearing
+       the last selection can expand the operation. Percentage adjustments
+       round the change to whole rupees. A 10% rise on Rs. 15 becomes Rs. 17.
+Fix    Make "all matching products" an explicit choice. Show the number,
+       branches affected, old and new prices, and rounding rule. With two
+       decimal places the example becomes Rs. 16.50. Show only the number
+       actually saved. A save in one database cannot update separate shops.
+
+34  FIRST  Large price updates can stop halfway
+
+Now    Prices, new products, stock locations, offers and change history are
+       written in separate steps. A later error can leave earlier changes
+       applied. A missing product can be skipped. Some history records use
+       a fixed admin identity instead of the actual person.
+Fix    Check the entire batch first. Save related changes together or use
+       numbered groups with a progress record. Show completed, failed and
+       skipped rows. Resume safely without applying a percentage twice.
+
+35  SOON  Offers can apply on the wrong dates or to the wrong buyer
+
+Now    A trade scheme is an offer such as buy 10 and get 1 free, or a lower
+       price per piece. Offers have dates and buyer types. Selection relies
+       mainly on the Active label. Multiple active offers for the same part
+       can be picked differently at display and save time. Minimum quantity
+       checks also vary between normal and discounted modes.
+Fix    Check the sale date, customer type and minimum quantity in one place.
+       Prevent overlaps or state which offer wins. A wholesale offer ending
+       Monday should not automatically discount a Tuesday retail sale.
+
+36  SOON  Editing an offer on an old bill can lose the original deal
+
+Now    The order list uses the billed price as the regular price and attaches
+       the current offer. Turning off a net price can leave the discounted
+       rate. Switching from free pieces to a lower rate and back can leave
+       the free quantity at zero.
+Fix    Keep the original regular rate, minimum quantity, free count and
+       discount with the invoice. Show a before-and-after comparison.
+       Changing an unrelated note should preserve the original offer.
+
+37  SOON  A transfer file can go to the wrong shop or be counted twice
+
+Now    The importer checks a known transfer number for duplicates. A file
+       without one gets a new number on each import. It takes the first
+       sender and number, skips invalid quantities, and does not verify that
+       every row belongs to this transfer and destination. Local movement
+       always affects main stock. Both stored branch references are main.
+Example
+       Import the same unnumbered 12-piece sheet twice. Different generated
+       numbers can add 24 pieces. A mixed file may combine two deliveries.
+Fix    Require the sender's original number and destination. Match each
+       item code and quantity, flag skipped rows and compare the totals with
+       the sending slip. Keep a received confirmation and a correction path.
+
+38  SOON  Some product choices are only temporary
+
+Now    Selected colours appear in the product preview but are absent from
+       the save request. Opening a product again can show default colours.
+Fix    Save each selected colour and load it again, or mark the choice as
+       preview only. If colours have separate stock, count them separately.
+
+
+E. SIGN-IN, STAFF ACCESS AND PRIVACY
+====================================
+
+The examples below come from the shop code. For the general safety advice,
+I checked guides from OWASP, a group that publishes software safety guidance.
+
+39  FIRST  Payment proofs use the same storage method as product photos
+
+Now    Uploaded slips and bills get a public-style address and instructions
+       allowing copies to be stored for a year. The shop does not check the
+       viewer's login when that address is opened directly. The actual file
+       service settings were not inspected.
+Example
+       If public access is enabled as the setup guide describes, a forwarded
+       slip link may still open after a staff account is disabled.
+Fix    Keep financial documents private. Check access on every view, issue
+       short-lived links, avoid shared saved copies and review older links.
+       Keep public product photos separate. Accept proof files only from the
+       shop's own storage.
+       See [Protecting uploaded files](https://cheatsheetseries.owasp.org/cheatsheets/File_Upload_Cheat_Sheet.html).
+
+40  FIRST  Changing a password does not reliably end old access
+
+Now    A sign-in can last seven days. Password changes do not invalidate
+       previously issued sign-ins. Signing out clears this browser's copy.
+       Staff checks look up an email, so reusing it for a new employee can
+       associate an earlier sign-in with the new account's permissions.
+Fix    Use a permanent account number for sign-ins. Cancel old sign-ins on
+       password reset, account replacement or removal. Give the owner a
+       "Sign out all devices" action and show recent sign-ins.
+       See [Managing sign-ins](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html).
+
+41  FIRST  A failed permission check can leave old access in use
+
+Now    Staff permissions can be reused for 15 seconds. If a fresh check
+       fails, earlier permissions can still be accepted. The screen asking
+       who is signed in reads the old sign-in details directly. An employee
+       moved to another branch may see the previous branch while the sale
+       is saved against the new one.
+Fix    Require a successful current check for sensitive actions. Pause the
+       save and preserve the cart when access cannot be confirmed. Refresh
+       menus and the branch name from the same current account details.
+       See [Checking permissions](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html).
+
+42  SOON  Staff can see more information than their task may require
+
+Now    Within a shared database, product results include stock for other
+       locations and customer search returns account details across the
+       customer list. Counter access also permits reading branch orders,
+       including payment proof links. Assigned-branch checks do exist on
+       order details and linked staff returns.
+Fix    Decide which records are shared. Return only the fields needed for
+       each job. Separate selling, seeing past proofs, viewing customer debt
+       and managing offers. Make cross-branch access an explicit choice.
+
+43  SOON  Some staff permissions lead to unusable actions
+
+Now    A person assigned only Trade Schemes can open the page but the
+       product search rejects that permission alone. The page also displays
+       Delete although deletion requires an admin. A returns-only employee
+       can choose Bank Refund but cannot load the bank list.
+Fix    Provide a limited product or bank picker for authorised tasks. Hide
+       forbidden actions and block incomplete refunds. A staff member
+       should be able to finish each permitted task without an admin login.
+
+44  SOON  Staff can type customer terms that the shop silently replaces
+
+Now    The form offers an opening debt, credit limit and default discount.
+       For staff-created customers the saved values are zero, Rs. 100,000
+       and zero. The form can pass the typed terms back to the counter.
+Example
+       A cashier enters a 5% discount. It can affect the first cart even
+       though the next customer search returns 0%.
+Fix    Show restricted fields as read-only with the owner's defaults.
+       Use the saved customer record immediately. Display a real zero limit
+       as zero instead of the fallback "50k" in search.
+
+45  FIRST  Rider links are incomplete and old access cannot reliably be revoked
+
+Now    Copy Link and WhatsApp share only the rider's identity. A rider's
+       own phone needs an additional private pass. The app creates one
+       but does not deliver it through those links. The access check also
+       ignores the saved expiry and cancellation flags.
+Example
+       The link may work on a manager's signed-in device and fail on the
+       rider's phone. A previously valid pass could still work after the
+       record says it has expired.
+Fix    Send a short-lived invitation for one rider, exchange it for a
+       device sign-in, check expiry and cancellation on every use and let
+       the owner disconnect a lost phone. Share only current delivery data.
+
+46  SOON  Sign-in limits can reset and receipts can name the wrong operator
+
+Now    Failed sign-ins are counted in temporary memory on each server.
+       Restarting or splitting traffic can weaken the limit. The owner sign-in
+       uses a fixed display name and the main login and backup login follow
+       different rules. Printed invoices also label the operator "OWNER".
+Fix    Share failed-attempt counts across servers. Give each operator an
+       individual account and show the real operator on receipts and change
+       records. Apply one sign-in policy, with a second verification step
+       for sensitive owner actions.
+
+47  SOON  Private details can travel in support and customer messages
+
+Now    Help suggests sending a screenshot or video. Screens can contain
+       customer phones, balances and proof images. Some printed account
+       descriptions include the operator's email. WhatsApp drafts can
+       include the customer's earlier debt as well as this bill. A walk-in
+       order can have a made-up phone number.
+Fix    Offer a copyable error reference. Hide private details in support
+       captures and internal notes on customer copies. Confirm the real
+       recipient and show the exact message before sharing. Disable sending
+       to a missing or placeholder number.
+
+
+F. WHICH REPORT NUMBERS CAN YOU TRUST?
+======================================
+
+48  FIRST  Page totals look like whole-shop totals
+
+Now    Orders and Purchases load 12 records per page. Their summary cards
+       count and add just that page. The purchase list's PDF also uses those
+       rows, even though the screen describes bills in the database.
+Example
+       25 bills at Rs. 100 each total Rs. 2,500. Page one can say 12 and
+       Rs. 1,200. Page three can say 1 and Rs. 100.
+Fix    Calculate totals across all matching records before taking a page.
+       Offer separate "Export this page" and "Export all matching bills".
+       Moving to another page should never change the overall total.
+
+49  SOON  "This Month", "Completed" and "Pending Payment" mean different things
+
+Now    The dashboard uses the last 30 days for This Month. Completed orders
+       include every status except Cancelled. The orders page calls pending
+       work a pending payment, even though a completed credit sale can still
+       be unpaid. Workshop buyers are treated as retail when saving sales.
+Example
+       On the second of a month the card can include most of last month.
+       A fully paid order still being packed can look unpaid.
+Fix    Show the exact start and end dates. Separate order progress, payment
+       status and customer type. Report each from the appropriate records.
+
+50  SOON  Recent orders and sales reports use different amounts
+
+Now    The recent orders panel uses the amount before discount and delivery.
+       The dashboard total includes both adjustments. Top Selling uses item
+       totals before bill discounts. Neither sales summary subtracts returns.
+       The recent list also counts product lines as pieces.
+Example
+       Three pieces on one line cost Rs. 1,000 together. Discount Rs. 100,
+       delivery Rs. 50. The invoice is Rs. 950. A later Rs. 200 refund
+       leaves Rs. 750 billed after refunds, including delivery. The screens
+       can still show Rs. 1,000, Rs. 950 and "1 parts".
+Fix    Show item value, discount, delivery, returns, final sales and actual
+       money collected separately. Count units from quantities. A credit
+       sale contributes to sales before it contributes to cash.
+
+51  SOON  Best-seller awards can change just by sorting the table
+
+Now    The report takes the top 25, 50 or 100 by the selected sort, then
+       finds all three winners inside that short list. The table search and
+       spreadsheet export also work only on the loaded winners.
+Example
+       One engine earns Rs. 80,000 but ranks 51st by quantity. In the top
+       50 by quantity it cannot win Highest Revenue even if it earned most.
+Fix    Calculate each winner across all matching sales. Apply search before
+       the limit. Label exports with their period, filters and row coverage.
+
+52  SOON  Free units and branch stock can confuse sales comparisons
+
+Now    Units sold include free pieces, while average rate divides by paid
+       pieces. A branch-filtered calculation still reads company-wide product
+       stock. A whole invoice can also include items outside a product filter.
+Example
+       Rs. 1,000 for 10 plus 1 free shows 11 units and Rs. 100 average.
+       Multiplying those two numbers suggests Rs. 1,100.
+Fix    Display 10 paid, 1 free, 11 delivered and Rs. 90.91 per delivered
+       piece. Label the average clearly. Show local availability alongside
+       sales and separate matching item value from the entire bill.
+
+53  FIRST  Customer statements can show money as paid when it was a credit
+
+Now    The PDF lists the selected dates or entry types, but its opening
+       figure and totals use the full account. "Total Paid" includes credits
+       for returns and courier sales. "Total Billed" can include payouts.
+       A historical sale added for display when its account line is missing
+       is given a running balance of zero.
+Example
+       A customer owes Rs. 1,000 and returns Rs. 300 of goods. They now owe
+       Rs. 700. Calling the Rs. 300 a payment suggests cash was collected.
+Fix    For the selected period, start at the balance just before it, show
+       sales, receipts, payouts, returns and courier adjustments separately,
+       then calculate the ending balance. Flag missing history for review.
+
+54  SOON  The last payment date can change without a payment
+
+Now    Different account recalculations count different credits. Editing a
+       receipt can allow a return credit to become the last payment date.
+       Some calculations also count a courier sale as a customer payment.
+Fix    Give "last payment" one meaning based on actual receipts. Use the
+       same rule after edits, deletion and backdated entries. Keep last
+       purchase, return and delivery dates separate.
+
+55  SOON  The aging report can put debt in the wrong week
+
+An aging report groups unpaid amounts by how long they have been outstanding.
+FIFO means the oldest outstanding debt is paid first.
+
+Now    A supplier's starting debt is stored separately. The aging calculation
+       uses payments against later bills first, then fills any gap using the
+       supplier's creation date. This can reverse the apparent age of debt.
+Example
+       A supplier starts with Rs. 1,000 due 40 days ago. Today the shop buys
+       Rs. 1,000 more and pays Rs. 1,000 toward the old balance. Under FIFO
+       the remaining Rs. 1,000 is new. It can appear over 28 days old.
+Fix    Include the starting debt with its real date before applying payments.
+       If the date is unknown, say "Age unknown". Allow a payment or return
+       tied to a specific bill to settle that bill when appropriate.
+
+56  SOON  Age labels and reminders can disagree
+
+Now    The 7+ filter begins on day 8. The 15+, 22+ and 28+ choices likewise
+       start a day later than their labels suggest. Some calculations count
+       whole 24-hour periods, others count calendar dates. The report totals
+       can count amounts over 7 days as overdue while reminders flag over 28.
+Fix    Use clear ranges such as 0 to 7, 8 to 15, 16 to 22, 23 to 28 and
+       29 or more. Use one local calendar. Show the amount actually overdue
+       separately from the entire debt of people who match the filter.
+       Use the agreed due date before calling a payment late.
+
+57  FIRST  A branch balance sheet can mix local and whole-shop money
+
+A balance sheet summarises what the business has and owes at a given time.
+
+Now    Changing the branch filters stock and register sessions. Customers,
+       suppliers, couriers and active banks still cover the whole database.
+       Customer advances also reduce what other customers appear to owe.
+Example
+       Ali owes Rs. 1,000. Sara prepaid Rs. 400. Showing only Rs. 600 hides
+       both the Rs. 1,000 still to collect and the Rs. 400 owed to Sara.
+Fix    Separate advances, debts and shared accounts. Label company totals
+       or allocate them consistently. Show the date of each drawer count.
+       The displayed net position covers the listed items only. It cannot
+       tell you profit or include unrecorded loans, rent or equipment.
+
+58  SOON  Shop dates are not handled consistently
+
+Now    The register follows Pakistan time. Some account dates are taken
+       from a world time date, some reports use the server's day, and some
+       prints use the device clock. The date checker accepts tomorrow and
+       some sales queries have no upper time limit.
+Example
+       At 1 am on Tuesday in Karachi it is still Monday in world time.
+       One payment can land on different days in two views. A future sale
+       can enter a summary even if the chart stops today.
+Fix    Define the shop day from local midnight up to the next midnight.
+       Use it for searches, statements, charts, imports and printing.
+       Separate scheduled entries from completed transactions.
+
+59  SOON  Money is rounded at different steps
+
+Now    Some screens keep extra digits, some round each line, and others
+       round totals to whole rupees. A new purchase multiplies before
+       rounding the unit price, while editing rounds the unit price first.
+Example
+       Three units at Rs. 10.004 can total Rs. 30.01 on entry. The saved
+       rate of Rs. 10.00 gives Rs. 30.00 when recalculated on edit.
+Fix    Define allowed precision and round consistently. Keep money in exact
+       decimal amounts or paisa. Assign any leftover paisa to a specific
+       line so all printed lines, refunds and totals add up exactly.
+
+
+G. DAILY WORK, STAFF, DELIVERY AND ERROR MESSAGES
+=================================================
+
+60  FIRST  Adding an employee can invent attendance
+
+Now    Adding a team member automatically records Present at 9 am that day.
+       The attendance screen then loads existing records. I found no daily
+       step in the project that lists every employee without a record for
+       the new day. The dashboard's on-duty list takes the first four team
+       members without checking today's attendance.
+Fix    Start each day with every scheduled worker marked Unrecorded. Save
+       a real arrival separately. Use today's attendance to show who is
+       working. Missing attendance should never mean present or absent.
+
+61  SOON  Attendance updates can overwrite real shift details
+
+Now    Mark All Present applies to visible people including those on leave
+       or absent. It can reset notes, checkout and overtime to defaults.
+       Half Day can fill in 1.30 pm automatically. History shows the shift
+       schedule as duration. A failed individual update can still look saved.
+Fix    Default bulk marking to unrecorded workers. Preview names, preserve
+       untouched details and report failures. Calculate hours from actual
+       arrival and departure. Keep scheduled hours separate from time worked.
+
+62  FIRST  A team member may look removed while still having access
+
+Now    The delete prompt says attendance will be erased. The project's
+       database rules instead block deleting someone with attendance.
+       The screen removes the person immediately without restoring them
+       on failure. A new member can also appear successful before saving.
+       Employment details and login permissions are kept separately.
+Example
+       A manager removes a departing worker who has attendance history.
+       The name disappears locally, the delete can fail, and the login can
+       remain active.
+Fix    Provide a single "End employment" action that disables access, ends
+       old sign-ins and keeps history. Show success only after confirmation.
+       If an action fails, keep the record visible with the reason.
+
+63  SOON  Today and attendance history can show the same saved results
+
+Now    Both views can reuse the same temporary results for a matching
+       branch and status even though one requests all days. History has
+       only an All Days choice. Export CSV has no action attached.
+Fix    Keep today and history separate, include the actual day in the
+       lookup, and add a date range. Export every matching row. CSV is a
+       plain table file that opens in a spreadsheet.
+
+64  SOON  A rider can appear active when updates are failing
+
+Now    The phone can show active tracking even after permission is denied
+       or a location update fails. A default map position can appear before
+       a real reading. The map relies on stored status. The owner tools
+       show riders but I found no complete screen to assign an order and
+       finish its delivery. Location history has no routine cleanup in
+       the project beyond removing a rider.
+Fix    Show "Waiting for first location", the last successful update and an
+       offline warning. Link assignment, delivery completion and stopping
+       tracking. Keep only the history needed for an agreed period.
+
+65  SOON  Alerts can send the owner to the wrong place
+
+Now    The notification list labels entries Saddar even when the event was
+       elsewhere. Order alerts carry an invoice search but Orders starts with
+       an empty search. A failed alert load can look like healthy stock.
+Fix    Use the recorded branch, open the exact bill and distinguish "No
+       alerts" from "Could not check". Show the last successful refresh.
+
+66  SOON  System Health can look healthy without a fresh reading
+
+Now    With missing results, the screen can display sample storage figures
+       and a healthy label. It assumes 512 MB for database capacity while
+       the setup guide describes 1 GB. Branch connection information comes
+       from stored records. The bandwidth card shows record counts.
+Fix    Mark unavailable readings Unknown. Show the measurement time and the
+       actual configured allowance. Label record counts as counts. Report
+       a branch connected only after a recent successful check.
+
+67  FIRST  An unfinished upload can attach proof to the wrong sale
+
+Now    Counter checkout remains available while a slip uploads. Resetting
+       the counter clears the old link, but a late upload can put it back
+       after a new customer starts. A product can also save before its
+       picture is ready.
+Fix    Tie each upload to its own draft. Wait for completion or ask to remove
+       the pending attachment. Ignore results arriving for a closed draft
+       and safely clean up unlinked private files.
+
+68  SOON  Cancel, delete and print can tell different stories
+
+Now    The order deletion warning mixes cancellation and permanent removal.
+       The delete action removes the invoice. A cancelled sale that is kept
+       can still produce a printout without a clear Cancelled heading.
+       Some invoice messages label the combined cash and online amount
+       "Cash Received". Return slips can show full item amounts and a
+       smaller final total with the discount buried in the reason.
+Fix    Keep cancelled financial records. Mark every cancelled copy clearly.
+       Show each payment type, change, discount and refund on separate lines.
+       Reserve deletion for drafts and keep a correction history.
+
+69  SOON  Purchasing shortcuts can lose a draft or repeat a request
+
+Now    Loading shortages replaces the current bill lines. The message can
+       say no unpurchased sales were found even though it checks only below
+       zero stock. Loading reorders takes pending requests across locations.
+       Existing lines can be skipped and purchasing does not automatically
+       close matched requests. An item marked ordered can conflict with the
+       rule allowing only one request per product and branch when reordered.
+Fix    Preview merge or replace. Keep the branch and agreed quantity. Link
+       requests to purchases, track amounts still needed and allow a new
+       request after the previous one is fulfilled.
+
+70  SOON  A supplier file can inherit details from a different bill
+
+Now    A supplier can be selected automatically. Loading another document
+       updates its number, date and notes only when detected. A missing
+       number can keep an earlier value or receive a temporary number.
+       The original uploaded document is parsed into rows but is not
+       automatically attached as the original proof.
+Fix    Start each import with clear fields. Confirm the supplier, invoice,
+       date, quantities, free items and final amount against the original.
+       Highlight missing or differing values before stock changes. Explain
+       whether a private copy of the source document was saved.
+
+71  SOON  A zero courier fee can turn into 4%
+
+Now    The first courier's saved zero fee can be treated as a missing value
+       and replaced with 4%. Choosing the same courier manually uses zero.
+       Resetting the sale can also retain the previous courier and fee.
+Example
+       On Rs. 10,000, the shop can expect Rs. 9,600 from a courier who owes
+       the full Rs. 10,000.
+Fix    Preserve an explicit zero. Load the agreed fee for each new order and
+       require confirmation for exceptions. Show the saved amount due.
+
+72  SOON  Some successful changes leave old numbers on other screens
+
+Now    Editing an invoice refreshes the orders, customer and product lists
+       but may leave earlier bank, courier, dashboard and report figures
+       in temporary memory. Different save paths refresh different screens.
+Fix    After each financial action, refresh all affected balances and periods
+       together. Show when figures were last updated and a retry on failure.
+
+
+H. SETUP, MISSING HISTORY AND SPEED
+===================================
+
+73  FIRST  A new installation cannot be recreated from the saved setup alone
+
+Now    The database setup scripts create part of an older shop. The current
+       project expects additional records for suppliers, purchases, banks,
+       couriers, returns, claims, staff sign-ins, registers and more. Some
+       newer fields and safeguards against duplicates are missing too.
+Example
+       A new shop using only the saved setup could have a product list but
+       fail when opening Purchases or saving an online sale. An existing
+       database may already have these additions. I did not inspect it.
+Fix    Compare the intended structure with each installation using a
+       read-only check. Prepare the missing changes, protect existing data
+       and prove both a fresh setup and an upgrade on separate copies.
+
+74  SOON  The project lacks a dependable setup and recovery guide
+
+Now    The main instructions describe starting a generic website. The branch
+       guide covers separate hosting. They do not give one complete path to
+       create a clean shop, recover a backup and check the figures. The
+       database command called "test" creates, edits and deletes a demo
+       record. The sample-data tool inserts example business records.
+Fix    Document setup, branch identity, private file access, how to create
+       the first real records and how to restore a backup. Keep sample data
+       isolated. Add a read-only connection check. No database commands were
+       run for this review. Live backup coverage remains unknown.
+
+75  SOON  Several lists stop early without a way to reach older results
+
+Pagination means dividing a long list into smaller pages. Search and totals
+should use the full matching list before the app shows one page.
+
+  Area                  Current behaviour             Improvement
+  --------------------  ----------------------------  -----------------------
+  Bank history          Latest 300 in date range.     Search first. Sum all
+                        Search and sums come later.   matches. Page the rows.
+  Supplier history      Screens ask for the first     Add older pages and use
+                        100. Bill and payment sums    full totals in messages
+                        can cover only that group.    and statements.
+  Product history       Up to 100 sales lines and     Calculate lifetime
+                        100 purchase lines feed       totals separately from
+                        the displayed totals.         the recent activity.
+  Receipts              Combined list stops at 40,    Add Older and Newer
+                        even after a search.          with a matching count.
+  Attendance            Default first 50 records.     Search by employee and
+                        Search covers loaded rows.    date before paging.
+  Notifications         First 12 messages. Stock      Add pages and show how
+                        warnings stop at 60.          many warnings remain.
+  Counter search        First 60 product matches.     Add Load more and exact
+                                                      item code lookup.
+  Supplier choices      Purchase entry loads 100.     Use search across the
+                        Other pickers load 200.       full supplier list.
+  Supplier overview     List stops at 1,000.          Sum all matching debts
+                                                      before paging.
+  Large product lists   "All" stops at 5,000 in       Select by filter across
+                        buying and bulk pricing.      all pages. Preview count.
+
+Example
+       A bank has 301 deposits of Rs. 100 each. With no other entries its
+       balance is Rs. 30,100. The history can show Rs. 30,000 in inflows
+       and miss the first deposit even when searching for its reference.
+After  A search finds the first deposit. All pages show Rs. 30,100 as the
+       matching total when the filter covers all 301 deposits.
+
+76  GROWTH  Some short pages still load almost everything
+
+Now    Aging loads matching accounts and their histories before selecting
+       12 rows. Supplier statements rebuild the full history before taking
+       a page. The main customer account view loads all customers plus the
+       chosen person's full history and sales. Claims, courier histories
+       and the balance sheet can also load large lists at once.
+Fix    Ask for just the needed rows, with separate totals over the entire
+       selection. Load account details when opened. For aging, calculate
+       unpaid amounts before paging so the oldest debts are still found.
+       Show a few nearby page numbers and keep filters when moving pages.
+
+77  GROWTH  Recording one payment can rewrite years of bank history
+
+Now    A dated bank posting recalculates and writes every running balance
+       for the account. Ordinary payments also supply dates. Customer and
+       supplier histories are frequently reread. Sales and bulk price changes
+       perform repeated saves per item. Large files can occupy the browser
+       while it reads all sheets and compares them with the full catalogue.
+Fix    Append ordinary entries using the last balance. For an earlier date,
+       recalculate from the first affected entry only. Group related writes,
+       put size and row limits on imports and show progress. Keep the same
+       money checks. Measure busy-day results before claiming a speed gain.
+
+78  GROWTH  Old entries with the same date can change order
+
+Now    Several lists sort only by date. Older entries often get the same
+       midday time. The order shown and the order used to calculate balances
+       can differ. With new sales arriving, pages can repeat or skip a row.
+Fix    Record the business date and actual entry time. Use a permanent unique
+       number to break ties. Show the bill before its immediate payment.
+       Load the next page from the last record seen when lists change often.
+
+79  SOON  Some mistakes leave incomplete history or a generic failure
+
+Now    A new customer and the starting debt entry are saved separately.
+       If only the first succeeds, a later account recalculation can lose
+       the starting amount. Short random invoice and return numbers can
+       repeat. Some invalid dates and duplicate records produce a general
+       failure. Different suppliers can use the same invoice number but
+       some lookups accept a bill number alone.
+Fix    Save starting balances and their history together. Use permanent
+       record numbers for changes. Check supplier plus invoice when looking
+       up a bill. Retry a generated number conflict safely. Explain which
+       field failed and keep unsaved input visible.
+
+80  SOON  The project has no automated shop calculation checks I could find
+
+Now    The same money rules appear in several places, including checkout,
+       editing, printing, and reports. Small changes can affect one copy
+       and leave another behind. The available project checks do not show
+       whether a refund, a closing count or a supplier payment is correct.
+Fix    Give each calculation one shared rule. Add repeatable examples for
+       the cases below using invented records in a separate practice shop.
+       Record results before and after changes. Include failed saves and
+       two people using the same bill at once.
+
+
+
+RECOMMENDED REPAIR ORDER
+========================
+
+1. Protect today's records
+   Check backups can be restored on a separate copy. Confirm the branch
+   setup. Review staff access and private documents. Keep an owner review
+   on paid bill corrections, high discounts, refunds and closed-day changes.
+
+2. Stop new money and stock differences
+   Fix supplier corrections, bank choices, return limits, duplicate saves,
+   receipt differences, courier payments and stock adjustments together.
+   Make every correction show who did it, when, why and what changed.
+
+3. Check existing differences before changing old transactions
+   Compare actual bank statements against saved bank entries. Match supplier
+   bills and payments by supplier and reference. Compare returned quantities
+   with original invoices and count a sample of physical stock. Keep a list
+   of unexplained differences. A software fix alone will not repair past data.
+   Never assume every difference is a loss or automatically erase it.
+
+4. Make reports agree
+   Use the same day, branch, payment rules and rounding on every screen.
+   Then repair totals, statements, search, missing pages and file exports.
+
+5. Make busy days easier
+   Improve imports, staff attendance, delivery status and speed. Choose the
+   optional additions below according to the jobs that take the most time.
+
+
+EXAMPLES FOR CHECKING FUTURE FIXES
+===================================
+
+These are expected results for a separate practice shop. They were not run
+against your records. Each example starts fresh unless it says otherwise.
+
+  A complete working day
+
+  Open with Rs. 2,000 cash and Rs. 5,000 in the bank. A buyer already owes
+  Rs. 300. There are 20 pieces on the shelf.
+
+    Sell 5 at Rs. 200 each                           Rs. 1,000
+    Less discount                                    Rs.   100
+    Add delivery                                     Rs.    50
+                                                     ---------
+    Bill                                             Rs.   950
+    Collect Rs. 500 cash and Rs. 300 online          Rs.   800
+    New unpaid amount                                Rs.   150
+
+  After the sale, the drawer should be Rs. 2,500, the bank Rs. 5,300,
+  the buyer's debt Rs. 450 and the shelf count 15. The receipt and reprint
+  should show the same sale, earlier debt and new total.
+
+  The buyer returns one piece for account credit. Assume the delivery fee
+  stays charged and the discount was shared equally. Each piece cost the
+  buyer Rs. 180 after discount. Stock becomes 16 and debt becomes Rs. 270.
+  Cash and bank stay unchanged. Collect Rs. 270 in cash. Debt becomes zero
+  and the drawer closes at Rs. 2,770. Entering the receipt twice by retry
+  should still leave Rs. 2,770.
+
+  Other useful checks
+
+  [ ] Change a supplier payment from Rs. 5,000 to Rs. 3,000. Confirm the
+      supplier, bank and drawer all show the same correction.
+  [ ] Return all 11 pieces in the free-piece example. Check that the refund
+      equals the amount paid and the sale cannot add those pieces again.
+  [ ] Give a replacement for one damaged part. Only one new piece leaves.
+      No cash moves. A second cashier cannot refund the same piece.
+  [ ] Close a day, then attempt to change an old bill. The original close
+      remains visible and any correction has a reason and an operator.
+  [ ] Work with two branches. One Rs. 700 receipt contributes Rs. 700 once.
+  [ ] Compare page 1, the final page, search and a complete export. All
+      matching totals agree, including the oldest record.
+  [ ] Check transactions around midnight in Karachi and on the last day of
+      a month. The same transaction belongs to the same day in every view.
+  [ ] Disable a worker while their phone is signed in. The next protected
+      action should be refused. Check an expired rider invitation too.
+  [ ] Interrupt an upload and a price import. The next customer receives
+      no earlier slip, and the owner can see exactly which prices changed.
+
+WHAT THIS REVIEW CAN AND CANNOT CONFIRM
+
+I read the application screens, saving and calculation rules, access checks,
+data definitions, setup scripts and project instructions. This review
+identifies behaviour visible in the code and risks under the stated
+conditions. It cannot establish real balances, past incidents, internet
+exposure, backup status, actual speed, printer output or the exact live
+database structure. No live account, external payment or shop data was used.
+Screen names describe where a shop user would notice a problem.
+
+
+QUICK DICTIONARY
+================
+
+Admin          The person who controls the shop settings and permissions.
+Invoice        A bill showing what was sold or bought and the amount due.
+Receipt        Proof that a payment was recorded.
+Voucher        A numbered record of a payment or account adjustment.
+Ledger / khata The history of charges, payments and corrections for one party.
+Opening balance  The amount already present at the start of a period.
+Running balance  The amount left immediately after a particular entry.
+Debit          In this customer khata, an entry that increases what is due.
+Credit         In this customer khata, an entry that reduces what is due.
+Credit sale    The buyer takes goods now and agrees to pay later.
+Advance        Money paid before the related goods or bills are settled.
+Receivable     Money someone owes the shop.
+Payable        Money the shop owes someone else.
+Aging report   A list of outstanding amounts grouped by how old they are.
+FIFO           First in, first out. Here, older debt is paid before newer debt.
+Gross          The amount before the stated deductions.
+Net            The amount after the stated additions and deductions.
+Revenue        The value of sales under the report's rules.
+Profit         Money left from sales after the relevant costs and expenses.
+Stock          The pieces recorded as available at a location.
+SKU            The short item code used to identify a particular product.
+Trade scheme   A special offer such as a lower rate or a free piece.
+Fixed rate     An agreed item price protected from certain discounts.
+Claim          A damaged item waiting for the supplier's decision.
+COD            Cash on delivery. The courier collects from the buyer.
+Settlement     Money handed over to clear all or part of an amount owed.
+Paisa          A hundredth of a rupee.
+Backdated      Entered today but recorded for an earlier business day.
+Reversal       A new entry that cancels the effect of an earlier one.
+Reconciliation Comparing two records and explaining every difference.
+Database       The place the app stores bills, accounts and other records.
+Server         The part of the app that checks and saves requests.
+Session        The period during which a device stays signed in.
+Backup         A separate copy from which lost records can be restored.
+Pagination     Loading a long list in smaller groups with a way to see more.
+PDF            A document that keeps its page layout when shared or printed.
+CSV            A simple table file that can be opened in a spreadsheet.
+
+
+OPTIONAL ADMIN IMPROVEMENTS
+===========================
+
+These are new conveniences. The earlier sections cover corrections. If time
+is limited, start with the first three ideas after the money rules are fixed.
+
+1. A morning action list
+   Show unsettled courier payments, low stock, due cheques, unpaid bills and
+   yesterday's unexplained cash difference. Open the relevant record in one
+   click. The owner can start the day without checking five separate screens.
+
+2. Hold and resume a sale
+   Save a named basket while a buyer finds another part. Serve the next
+   person, then restore the first basket. Recheck prices and availability
+   before checkout. Keep customer details private to the right operator.
+
+3. A guided end-of-day count
+   Enter the number of notes and coins by denomination. Show the difference
+   only after counting. Offer a single daily summary with cash, bank, credit,
+   courier, returns, expenses and unresolved items for the owner.
+
+4. Faster product finding
+   Add barcode scanning, alternative local spellings, Urdu names and a list
+   of compatible bike models. Show the shelf or bin beside the price.
+
+5. A supplier buying assistant
+   Suggest quantities using recent sales, stock on hand, parts already on
+   order and supplier delivery time. Let the owner adjust the list and
+   compare recent supplier prices before placing an order.
+
+6. A customer follow-up diary
+   Record promised payment dates, the last call and the next follow-up.
+   Prepare a polite Urdu or English reminder with only the agreed amount.
+   Let the admin check the recipient and send it personally.
+
+7. A complete claim tracker
+   Extend Pending and Sent to Company with received, replaced, credited
+   and rejected outcomes. Show how long each claim has waited, attach the
+   supplier's reply and remind the owner which cases still need action.
+
+8. An owner profit view
+   Once stock costs are reliable, show net sales, cost of goods sold,
+   courier fees, refunds and other expenses. Let the owner see which parts
+   earn the most after costs, alongside the existing best-seller list.
+
+9. Saved views and one search box
+   Find an invoice, part, receipt, customer or supplier by one number.
+   Save frequent searches such as "Unpaid this week" or "Parts below five".
+   Remember filters when the admin opens a record and comes back.
+
+10. A practice shop and short staff guide
+    Give new staff a clearly labelled practice space with invented data.
+    Include short walkthroughs for a split payment, a free-item return,
+    a supplier bill and a cash close in simple English and Urdu.

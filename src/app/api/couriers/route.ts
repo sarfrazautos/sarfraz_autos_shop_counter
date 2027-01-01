@@ -1,7 +1,9 @@
+import { financialChange } from '@/lib/financial-history';
 import { requireAdmin, requirePermission } from '@/lib/session';
 import { NextRequest, NextResponse } from 'next/server';
 import { db } from '@/db';
-import { couriers, courierLedgerTransactions } from '@/schema';
+import { invoiceBalances, money } from '@/lib/courier-amounts';
+import { courierPaymentAllocations, couriers, courierLedgerTransactions } from '@/schema';
 import { eq, desc } from 'drizzle-orm';
 
 export async function GET(req: NextRequest) {
@@ -25,6 +27,13 @@ export async function GET(req: NextRequest) {
         : undefined,
     });
 
+    const allocations = isAdmin ? await db.select().from(courierPaymentAllocations) : [];
+    const bySettlement = new Map<string, typeof allocations>();
+    for (const row of allocations) {
+      const group = bySettlement.get(row.settlementId) ?? [];
+      group.push(row);
+      bySettlement.set(row.settlementId, group);
+    }
     const formatted = rows.map((c) => {
       if (!isAdmin) {
         return {
@@ -35,6 +44,9 @@ export async function GET(req: NextRequest) {
         };
       }
       const cWithTx = c as typeof c & { transactions?: (typeof courierLedgerTransactions.$inferSelect)[] };
+      const entries = cWithTx.transactions ?? [];
+      const balances = invoiceBalances(entries, allocations);
+      const labels = new Map(entries.map(t => [t.id, t.invoiceNumber]));
       return {
         id: c.id,
         name: c.name,
@@ -46,6 +58,9 @@ export async function GET(req: NextRequest) {
         createdAt: c.createdAt,
         transactions: (cWithTx.transactions || []).map((tx) => ({
           id: tx.id,
+          due: Number(money(balances.get(tx.id)?.due ?? 0)),
+          paid: Number(money(balances.get(tx.id)?.paid ?? 0)),
+          applied: bySettlement.get(tx.id)?.map(a => labels.get(a.dispatchId) + ' Rs. ' + a.amount).join(', '),
           courierId: tx.courierId,
           orderId: tx.orderId,
           invoiceNumber: tx.invoiceNumber,
@@ -151,11 +166,11 @@ export async function PUT(req: NextRequest) {
     if (isActive !== undefined) updateFields.isActive = Boolean(isActive);
     if (notes !== undefined) updateFields.notes = String(notes).trim();
 
-    const [updated] = await db
+    const [updated] = await financialChange('Courier', id, authCheck.user.email, tx => tx
       .update(couriers)
       .set(updateFields)
       .where(eq(couriers.id, id))
-      .returning();
+      .returning());
 
     if (!updated) {
       return NextResponse.json({ success: false, error: 'Courier not found' }, { status: 404 });
@@ -182,7 +197,7 @@ export async function DELETE(req: NextRequest) {
       return NextResponse.json({ success: false, error: 'Courier ID is required' }, { status: 400 });
     }
 
-    const deleted = await db.delete(couriers).where(eq(couriers.id, id)).returning({ id: couriers.id });
+    const deleted = await financialChange('Courier', id, authCheck.user.email, tx => tx.delete(couriers).where(eq(couriers.id, id)).returning({ id: couriers.id }));
     if (deleted.length === 0) {
       return NextResponse.json({ success: false, error: 'Courier not found' }, { status: 404 });
     }

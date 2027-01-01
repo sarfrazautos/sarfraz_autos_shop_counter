@@ -16,7 +16,6 @@ export async function GET(req: NextRequest) {
 
     const dateParam = searchParams.get('date');
     const allDates = searchParams.get('allDates') === 'true';
-    const branchId = searchParams.get('branchId');
     const status = searchParams.get('status');
 
     const today = new Date(Date.now() + 5 * 60 * 60 * 1000).toISOString().split('T')[0];
@@ -28,9 +27,7 @@ export async function GET(req: NextRequest) {
       conditions.push(eq(attendanceRecords.attendanceDate, targetDate));
     }
 
-    if (branchId && branchId !== 'all') {
-      conditions.push(eq(attendanceRecords.branchId, branchId));
-    }
+
 
     if (status && status !== 'all') {
       conditions.push(eq(attendanceRecords.status, status));
@@ -117,10 +114,9 @@ export async function POST(req: NextRequest) {
     const body = await req.json();
     const {
       employeeId,
-      branchId = 'main',
       attendanceDate = new Date(Date.now() + 5 * 60 * 60 * 1000).toISOString().split('T')[0],
       status = 'present',
-      checkInTime = '09:00 AM',
+      checkInTime = '--',
       checkOutTime = '--',
       shiftTiming = '09:00 AM - 07:00 PM',
       overtimeHours = 0,
@@ -144,6 +140,7 @@ export async function POST(req: NextRequest) {
       ),
     });
 
+    if (body.onlyIfUnmarked && existing) return NextResponse.json({ success: true });
     if (existing) {
       await db
         .update(attendanceRecords)
@@ -163,10 +160,10 @@ export async function POST(req: NextRequest) {
       });
     }
 
-    await db.insert(attendanceRecords).values({
+    const insert = db.insert(attendanceRecords).values({
       id: recordId,
       employeeId,
-      branchId,
+      branchId: 'main',
       attendanceDate,
       status,
       checkInTime,
@@ -177,6 +174,8 @@ export async function POST(req: NextRequest) {
       createdAt: new Date(),
     });
 
+    if (body.onlyIfUnmarked) await insert.onConflictDoNothing();
+    else await insert;
     return NextResponse.json({
       success: true,
       data: { id: recordId },

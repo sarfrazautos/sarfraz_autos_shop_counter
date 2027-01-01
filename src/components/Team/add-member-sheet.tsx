@@ -1,5 +1,6 @@
 "use client";
 
+import { BRANCH_DISPLAY_NAME } from "@/lib/branch-config";
 import { useState } from "react";
 import {
 	Sheet,
@@ -30,7 +31,7 @@ export function AddMemberSheet({ onAddMember }: AddMemberSheetProps) {
 	const [role, setRole] = useState("");
 	const [email, setEmail] = useState("");
 	const [phone, setPhone] = useState("");
-	const [branchId, setBranchId] = useState<"main" | "branch-2" | "branch-3">("main");
+	const branchId = "main";
 	const [errors, setErrors] = useState<Record<string, string>>({});
 
 	const resetForm = () => {
@@ -38,7 +39,6 @@ export function AddMemberSheet({ onAddMember }: AddMemberSheetProps) {
 		setRole("");
 		setEmail("");
 		setPhone("");
-		setBranchId("main");
 		setErrors({});
 		setIsSuccess(false);
 	};
@@ -69,11 +69,6 @@ export function AddMemberSheet({ onAddMember }: AddMemberSheetProps) {
 			year: "numeric",
 		});
 
-		const branchNameMap: Record<"main" | "branch-2" | "branch-3", string> = {
-			main: "Main Branch (Saddar Workshop)",
-			"branch-2": "2nd Branch (Gulshan Auto Hub)",
-			"branch-3": "3rd Branch (DHA Express Outpost)",
-		};
 
 		// Simulate server delay as requested by user
 		await new Promise((resolve) => setTimeout(resolve, 1100));
@@ -84,7 +79,7 @@ export function AddMemberSheet({ onAddMember }: AddMemberSheetProps) {
 			role: role.trim(),
 			email: email.trim().toLowerCase(),
 			phone: phone.trim(),
-			branch: branchNameMap[branchId],
+			branch: BRANCH_DISPLAY_NAME,
 			branchId,
 			joinedDate: formattedDate,
 			status: "active",
@@ -212,64 +207,6 @@ export function AddMemberSheet({ onAddMember }: AddMemberSheetProps) {
 						)}
 					</div>
 
-					{/* Branch Selection */}
-					<div className="space-y-1.5 pt-1">
-						<Label className="text-xs font-medium">
-							Assign to Branch <span className="text-destructive">*</span>
-						</Label>
-						<div className="grid grid-cols-1 gap-2">
-							<button
-								type="button"
-								disabled={isSaving}
-								onClick={() => setBranchId("main")}
-								className={`flex items-center gap-3 p-2.5 rounded-lg border text-left transition-colors cursor-pointer ${
-									branchId === "main"
-										? "border-primary bg-primary/[0.04] ring-1 ring-primary"
-										: "border-border hover:bg-muted/50"
-								}`}
-							>
-								<Store className="size-4 text-emerald-600 shrink-0" />
-								<div className="min-w-0">
-									<p className="text-xs font-medium text-foreground">1st Branch (Main)</p>
-									<p className="text-[11px] text-muted-foreground truncate">Saddar Central Workshop</p>
-								</div>
-							</button>
-
-							<button
-								type="button"
-								disabled={isSaving}
-								onClick={() => setBranchId("branch-2")}
-								className={`flex items-center gap-3 p-2.5 rounded-lg border text-left transition-colors cursor-pointer ${
-									branchId === "branch-2"
-										? "border-primary bg-primary/[0.04] ring-1 ring-primary"
-										: "border-border hover:bg-muted/50"
-								}`}
-							>
-								<Building2 className="size-4 text-sky-600 shrink-0" />
-								<div className="min-w-0">
-									<p className="text-xs font-medium text-foreground">2nd Branch</p>
-									<p className="text-[11px] text-muted-foreground truncate">Gulshan Auto Hub</p>
-								</div>
-							</button>
-
-							<button
-								type="button"
-								disabled={isSaving}
-								onClick={() => setBranchId("branch-3")}
-								className={`flex items-center gap-3 p-2.5 rounded-lg border text-left transition-colors cursor-pointer ${
-									branchId === "branch-3"
-										? "border-primary bg-primary/[0.04] ring-1 ring-primary"
-										: "border-border hover:bg-muted/50"
-								}`}
-							>
-								<MapPin className="size-4 text-amber-600 shrink-0" />
-								<div className="min-w-0">
-									<p className="text-xs font-medium text-foreground">3rd Branch</p>
-									<p className="text-[11px] text-muted-foreground truncate">DHA Express Counter</p>
-								</div>
-							</button>
-						</div>
-					</div>
 
 					<SheetFooter className="p-0 pt-4 mt-auto border-t flex flex-row items-center justify-end gap-2">
 						<Button

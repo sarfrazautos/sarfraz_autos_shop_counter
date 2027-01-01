@@ -1,72 +1,71 @@
-import { and, eq, gt, lt } from 'drizzle-orm';
-import { db } from '@/db';
-import { idempotencyKeys } from '@/schema';
+import { createHash } from 'node:crypto';
+import { NextRequest, NextResponse } from 'next/server';
+import { and, eq, inArray, lt, sql } from 'drizzle-orm';
+import { formatPktDateString } from '@/lib/date-utils';
+import { db, getTxDb } from '@/db';
+import { cashRegisterSessions, idempotencyKeys } from '@/schema';
 
-const DEFAULT_TTL_MS = 10 * 60 * 1000;
+export type ShopTx = Parameters<Parameters<ReturnType<typeof getTxDb>['transaction']>[0]>[0];
 
-export async function getIdempotencyResponse<T = Record<string, unknown>>(
-	scope: string,
-	rawKey?: string | null
-): Promise<T | null> {
-	const key = rawKey?.trim();
-	if (!key || key.length > 128) return null;
-
-	try {
-		const scopedKey = `${scope}:${key}`.slice(0, 128);
-		const now = new Date();
-		const [row] = await db
-			.select({ responseJson: idempotencyKeys.responseJson })
-			.from(idempotencyKeys)
-			.where(
-				and(
-					eq(idempotencyKeys.key, scopedKey),
-					eq(idempotencyKeys.scope, scope),
-					gt(idempotencyKeys.expiresAt, now)
-				)
-			)
-			.limit(1);
-
-		return (row?.responseJson as T | undefined) ?? null;
-	} catch (err) {
-		console.warn('Idempotency lookup warning:', err);
-		return null;
-	}
+export class ClosedDay extends Error {
+  response() {
+    return NextResponse.json({ success: false, error: this.message }, { status: 409 });
+  }
 }
 
-export async function saveIdempotencyResponse(
-	scope: string,
-	rawKey: string | null | undefined,
-	payload: Record<string, unknown>,
-	ttlMs: number = DEFAULT_TTL_MS
-): Promise<void> {
-	const key = rawKey?.trim();
-	if (!key || key.length > 128) return;
+export async function checkOpenDays(tx: ShopTx, ...dates: Date[]) {
+  await tx.execute(sql`select pg_advisory_xact_lock_shared(914027)`);
+  const days = dates.map(formatPktDateString);
+  const closed = await tx.query.cashRegisterSessions.findFirst({
+    columns: { registerDate: true },
+    where: and(eq(cashRegisterSessions.branchId, 'main'), eq(cashRegisterSessions.status, 'Closed'),
+      inArray(cashRegisterSessions.registerDate, days))
+  });
+  if (closed) throw new ClosedDay('The register for ' + closed.registerDate + ' is closed. Reopen it before making changes.');
+}
 
-	try {
-		const scopedKey = `${scope}:${key}`.slice(0, 128);
-		const now = new Date();
-		const expiresAt = new Date(now.getTime() + ttlMs);
+function digest(value: unknown) {
+  return createHash('sha256').update(JSON.stringify(value)).digest('hex');
+}
 
-		// Opportunistically prune expired entries without blocking the caller on errors
-		await db.delete(idempotencyKeys).where(lt(idempotencyKeys.expiresAt, now)).catch(() => {});
+async function replay(source: typeof db | ShopTx, key: string, scope: string) {
+  const saved = await source.query.idempotencyKeys.findFirst({ where: eq(idempotencyKeys.key, key) });
+  if (!saved || saved.expiresAt.getTime() <= Date.now()) return null;
+  if (saved.scope !== scope) return NextResponse.json({ success: false, error: 'This request was already used for a different entry.' }, { status: 409 });
+  return NextResponse.json(saved.responseJson);
+}
 
-		await db
-			.insert(idempotencyKeys)
-			.values({
-				key: scopedKey,
-				scope,
-				responseJson: payload,
-				createdAt: now,
-				expiresAt,
-			})
-			.onConflictDoUpdate({
-				target: idempotencyKeys.key,
-				set: {
-					responseJson: payload,
-					expiresAt,
-				},
-			});
-	} catch (err) {
-		console.warn('Idempotency save warning:', err);
-	}
+export async function previousSave(req: NextRequest, body: unknown, actor: string) {
+  if (req.headers.get('x-shop-retry') !== '1') return null;
+  const token = req.headers.get('idempotency-key')?.trim();
+  if (!token || token.length > 128) return null;
+  return replay(db, digest([actor, req.nextUrl.pathname, token]), digest(body));
+}
+
+export async function saveOnce(req: NextRequest, body: unknown, actor: string, dates: Date[],
+  write: (tx: ShopTx) => Promise<NextResponse>, register = false) {
+  const token = req.headers.get('idempotency-key')?.trim();
+  if (!token || token.length > 128) {
+    return NextResponse.json({ success: false, error: 'Refresh the page before saving.' }, { status: 400 });
+  }
+  const key = digest([actor, req.nextUrl.pathname, token]);
+  const scope = digest(body);
+  try {
+    return await getTxDb().transaction(async tx => {
+      await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${key}, 0))`);
+      const cached = await replay(tx, key, scope);
+      if (cached) return cached;
+      if (register) await tx.execute(sql`select pg_advisory_xact_lock(914027)`);
+      else if (dates.length) await checkOpenDays(tx, ...dates);
+      const response = await write(tx);
+      if (!response.ok) return response;
+      const record = { key, scope, responseJson: await response.clone().json(), expiresAt: new Date(Date.now() + 86400000) };
+      await tx.insert(idempotencyKeys).values(record).onConflictDoUpdate({ target: idempotencyKeys.key, set: record });
+      if (key.startsWith('00')) await tx.delete(idempotencyKeys).where(lt(idempotencyKeys.expiresAt, new Date()));
+      return response;
+    });
+  } catch (error) {
+    if (error instanceof ClosedDay) return error.response();
+    throw error;
+  }
 }

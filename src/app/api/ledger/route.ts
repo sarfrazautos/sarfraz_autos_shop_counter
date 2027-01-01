@@ -77,7 +77,7 @@ export async function GET(req: NextRequest) {
           .orderBy(desc(orders.createdAt)),
       ]);
 
-      const recordedOrderIds = new Set(txRows.map((t) => t.orderId).filter(Boolean));
+      const recordedOrderIds = new Set(txRows.filter(t => t.transactionType === 'Sale Invoice').map((t) => t.orderId).filter(Boolean));
       const recordedVouchers = new Set(txRows.map((t) => t.voucherNumber));
 
       const merged = txRows.map((tx) => ({
@@ -102,7 +102,7 @@ export async function GET(req: NextRequest) {
         }
         const totalAmt = Number(ord.totalAmount || 0);
         const paidAmt =
-          targetCustomerId === 'walkin'
+          targetCustomerId === 'walkin' || ord.paymentMethod === 'COD / Courier'
             ? totalAmt
             : Math.min(
                 Number(ord.cashReceived || 0) + Number(ord.onlineReceived || 0),
@@ -125,6 +125,11 @@ export async function GET(req: NextRequest) {
       }
 
       merged.sort((a, b) => b.sortTs - a.sortTs);
+      let running = Number(allCustomerRows.find(c => c.id === targetCustomerId)?.openingBalance ?? 0);
+      for (const entry of [...merged].reverse()) {
+        if (entry.type !== 'Opening Balance') running = Number((running + entry.debit - entry.credit).toFixed(2));
+        entry.balance = running;
+      }
       transactions = merged.map(({ sortTs: _sortTs, ...rest }) => rest);
     }
 

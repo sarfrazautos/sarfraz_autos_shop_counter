@@ -1,7 +1,8 @@
+import { previousSave, saveOnce } from '@/lib/security/idempotency';
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { and, desc, eq, gte, lte } from 'drizzle-orm';
-import { db, getTxDb } from '@/db';
+import { db } from '@/db';
 import { bankAccounts, bankTransactions } from '@/schema';
 import { requireMasterAdmin, requirePermission } from '@/lib/session';
 import { parseBackDateInput } from '@/lib/date-utils';
@@ -124,6 +125,8 @@ export async function POST(
 
 		const { id: bankAccountId } = await params;
 		const body = await req.json();
+		const saved = await previousSave(req, body, authCheck.user.email);
+		if (saved) return saved;
 		const parsed = manualBankTxSchema.safeParse(body);
 		if (!parsed.success) {
 			return NextResponse.json(
@@ -143,8 +146,8 @@ export async function POST(
 		const effectiveDate = parseBackDateInput(transactionDate);
 		const voucherNumber = `BNK-${Date.now().toString().slice(-6)}`;
 
-		const result = await getTxDb().transaction(async (tx) => {
-			return recordBankTransaction(tx, {
+		return await saveOnce(req, body, authCheck.user.email, [effectiveDate], async (tx) => {
+			const result = await recordBankTransaction(tx, {
 				bankAccountId,
 				sourceType: 'Manual Adjustment',
 				voucherNumber,
@@ -155,16 +158,16 @@ export async function POST(
 				createdByUserId: authCheck.user.email,
 				transactionDate: effectiveDate,
 			});
-		});
 
-		return NextResponse.json({
-			success: true,
-			data: {
-				id: result?.id,
-				voucherNumber,
-				newBalance: result?.runningBalance ?? Number(account.currentBalance || 0),
-			},
-			message: `Bank ${entryType.toLowerCase()} of Rs. ${amount.toLocaleString()} recorded.`,
+			return NextResponse.json({
+				success: true,
+				data: {
+					id: result?.id,
+					voucherNumber,
+					newBalance: result?.runningBalance ?? Number(account.currentBalance || 0),
+				},
+				message: `Bank ${entryType.toLowerCase()} of Rs. ${amount.toLocaleString()} recorded.`,
+			});
 		});
 	} catch (error) {
 		console.error('POST /api/bank-accounts/[id]/ledger error:', error);

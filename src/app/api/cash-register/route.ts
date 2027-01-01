@@ -1,7 +1,10 @@
+import { closingHistory, financialAuditLogs } from '@/schema';
+import { previousSave, saveOnce, type ShopTx } from '@/lib/security/idempotency';
+import { SHOP_LABEL } from '@/lib/branch-config';
 import crypto from 'node:crypto';
 import { requireAdmin } from '@/lib/session';
 import { NextRequest, NextResponse } from 'next/server';
-import { db, getTxDb } from '@/db';
+import { db } from '@/db';
 import {
   cashRegisterSessions,
   cashRegisterEntries,
@@ -15,7 +18,7 @@ import {
   vendors,
 } from '@/schema';
 import { and, desc, eq, gte, lte, ne, sql } from 'drizzle-orm';
-import { pktStartOfDay, pktEndOfDay, parseBackDateInput } from '@/lib/date-utils';
+import { pktStartOfDay, pktEndOfDay, parseBackDateInput, isValidCalendarDateString } from '@/lib/date-utils';
 import { recordBankTransaction } from '@/lib/bank-ledger';
 
 function getTodayPktDate(): string {
@@ -24,7 +27,7 @@ function getTodayPktDate(): string {
   return pkt.toISOString().split('T')[0];
 }
 
-async function computeLiveDayCashFlows(branchId: string, registerDate: string) {
+async function computeLiveDayCashFlows(registerDate: string, source: typeof db | ShopTx = db) {
   const dayStart = pktStartOfDay(registerDate);
   const dayEnd = pktEndOfDay(registerDate);
 
@@ -34,11 +37,8 @@ async function computeLiveDayCashFlows(branchId: string, registerDate: string) {
     lte(orders.createdAt, dayEnd),
     ne(orders.orderStatus, 'Cancelled'),
   ];
-  if (branchId !== 'all') {
-    orderConds.push(eq(orders.branchId, branchId));
-  }
 
-  const dayOrders = await db
+  const dayOrders = await source
     .select({
       id: orders.id,
       invoiceNumber: orders.invoiceNumber,
@@ -69,7 +69,7 @@ async function computeLiveDayCashFlows(branchId: string, registerDate: string) {
   const cashSalesTotal = cashOrders.reduce((s, o) => s + o.netCash, 0);
 
   // 2. Customer Ledger Cash Recoveries (sargable PKT timestamp range)
-  const recoveryRows = await db
+  const recoveryRows = await source
     .select({
       id: customerLedgerTransactions.id,
       voucherNumber: customerLedgerTransactions.voucherNumber,
@@ -100,7 +100,7 @@ async function computeLiveDayCashFlows(branchId: string, registerDate: string) {
   const cashRecoveriesTotal = cashRecoveries.reduce((s, r) => s + r.amount, 0);
 
   // 3. Vendor Payments (Cash + Online/Bank) for the PKT date
-  const vendorPayRows = await db
+  const vendorPayRows = await source
     .select({
       id: vendorLedgerTransactions.id,
       vendorId: vendorLedgerTransactions.vendorId,
@@ -154,7 +154,7 @@ async function computeLiveDayCashFlows(branchId: string, registerDate: string) {
   const vendorOnlinePaidTotal = vendorOnlinePayments.reduce((s, v) => s + v.amount, 0);
 
   // 4. Customer Cash Payouts (sargable PKT timestamp range)
-  const customerPayoutRows = await db
+  const customerPayoutRows = await source
     .select({
       debitAmount: customerLedgerTransactions.debitAmount,
     })
@@ -177,10 +177,7 @@ async function computeLiveDayCashFlows(branchId: string, registerDate: string) {
     lte(saleReturns.returnDate, dayEnd),
     eq(saleReturns.refundMode, 'Cash Refund'),
   ];
-  if (branchId !== 'all') {
-    returnConds.push(eq(saleReturns.branchId, branchId));
-  }
-  const returnCashRows = await db
+  const returnCashRows = await source
     .select({ totalAmount: saleReturns.totalAmount })
     .from(saleReturns)
     .where(and(...returnConds));
@@ -203,188 +200,196 @@ async function computeLiveDayCashFlows(branchId: string, registerDate: string) {
   };
 }
 
+async function registerReport(registerDate: string, db: typeof import('@/db').db | ShopTx) {
+  const branchId = 'main';
+  const dayStart = pktStartOfDay(registerDate);
+  const dayEnd = pktEndOfDay(registerDate);
+
+  const [activeBranches, activeBankAccounts, bankManualTxRows, liveFlows, sessionRow, recentSessions] =
+    await Promise.all([
+      db.query.branches.findMany({ where: eq(branches.id, 'main') }),
+      db.query.bankAccounts.findMany({
+        where: eq(bankAccounts.isActive, true),
+        orderBy: [desc(bankAccounts.createdAt)],
+      }),
+      db
+        .select({
+          id: bankTransactions.id,
+          bankAccountId: bankTransactions.bankAccountId,
+          bankName: bankAccounts.bankName,
+          accountNumber: bankAccounts.accountNumber,
+          description: bankTransactions.description,
+          inflowAmount: bankTransactions.inflowAmount,
+          outflowAmount: bankTransactions.outflowAmount,
+          createdByUserId: bankTransactions.createdByUserId,
+          transactionDate: bankTransactions.transactionDate,
+        })
+        .from(bankTransactions)
+        .leftJoin(bankAccounts, eq(bankTransactions.bankAccountId, bankAccounts.id))
+        .where(
+          and(
+            gte(bankTransactions.transactionDate, dayStart),
+            lte(bankTransactions.transactionDate, dayEnd),
+            eq(bankTransactions.sourceType, 'Manual Adjustment')
+          )
+        )
+        .orderBy(desc(bankTransactions.transactionDate)),
+      computeLiveDayCashFlows(registerDate, db),
+    db.query.cashRegisterSessions.findFirst({
+          where: and(
+            eq(cashRegisterSessions.branchId, branchId),
+            eq(cashRegisterSessions.registerDate, registerDate)
+          ),
+          with: {
+            entries: {
+              orderBy: [desc(cashRegisterEntries.createdAt)],
+            },
+          },
+        }),
+    db.query.cashRegisterSessions.findMany({
+      where: eq(cashRegisterSessions.branchId, branchId),
+      orderBy: [desc(cashRegisterSessions.registerDate), desc(cashRegisterSessions.updatedAt)],
+      limit: 15,
+      with: {
+        branch: true,
+      },
+    }),
+  ]);
+
+  const formattedBankAccounts = activeBankAccounts.map((b) => ({
+    id: b.id,
+    bankName: b.bankName,
+    accountTitle: b.accountTitle,
+    accountNumber: b.accountNumber,
+    currentBalance: Number(b.currentBalance || 0),
+  }));
+  const totalBankBalance = formattedBankAccounts.reduce((s, b) => s + b.currentBalance, 0);
+  const bankAdjustments = bankManualTxRows.map((t) => ({
+    id: t.id,
+    bankAccountId: t.bankAccountId,
+    bankLabel: t.bankName ? `${t.bankName} — ${t.accountNumber || ''}` : t.bankAccountId,
+    description: t.description,
+    inflowAmount: Number(t.inflowAmount || 0),
+    outflowAmount: Number(t.outflowAmount || 0),
+    recordedBy: t.createdByUserId,
+    date: t.transactionDate.toISOString(),
+  }));
+  const bankExpensesTotal = bankAdjustments.reduce((s, t) => s + t.outflowAmount, 0);
+
+  // Suggested opening cash from previous closed session
+  let suggestedOpeningCash = 0;
+  if (!sessionRow) {
+    const prevClosed = recentSessions.find(
+      (s) => s.registerDate < registerDate && s.status === 'Closed' && s.actualCountedCash !== null
+    );
+    if (prevClosed) {
+      suggestedOpeningCash = Number(prevClosed.actualCountedCash || 0);
+    }
+  }
+
+  const openingCash = sessionRow ? Number(sessionRow.openingCash || 0) : suggestedOpeningCash;
+  const entries = sessionRow?.entries || [];
+
+  const manualCashInTotal = entries
+    .filter((e) => e.entryType === 'CASH_IN')
+    .reduce((s, e) => s + Number(e.amount || 0), 0);
+
+  const manualExpensesOutTotal = entries
+    .filter((e) => e.entryType === 'EXPENSE' || e.entryType === 'CASH_OUT')
+    .reduce((s, e) => s + Number(e.amount || 0), 0);
+
+  const expectedClosingCash = sessionRow?.status === 'Closed' ? Number(sessionRow.expectedClosingCash) :
+    openingCash +
+    liveFlows.cashSalesTotal +
+    liveFlows.cashRecoveriesTotal +
+    manualCashInTotal -
+    liveFlows.vendorCashPaidTotal -
+    liveFlows.customerCashPayoutsTotal -
+    liveFlows.saleReturnCashRefundsTotal -
+    manualExpensesOutTotal;
+
+  return {
+      branchId,
+      registerDate,
+      branches: activeBranches,
+      session: sessionRow
+        ? {
+            id: sessionRow.id,
+            branchId: sessionRow.branchId,
+            registerDate: sessionRow.registerDate,
+            openingCash: Number(sessionRow.openingCash || 0),
+            actualCountedCash:
+              sessionRow.actualCountedCash !== null ? Number(sessionRow.actualCountedCash) : null,
+            expectedClosingCash,
+            difference: Number(sessionRow.difference || 0),
+            status: sessionRow.status,
+            notes: sessionRow.notes || '',
+            openedBy: sessionRow.openedBy,
+            closedBy: sessionRow.closedBy,
+            closedAt: sessionRow.closedAt ? sessionRow.closedAt.toISOString() : null,
+          }
+        : null,
+      suggestedOpeningCash,
+      summary: {
+        openingCash,
+        cashSales: liveFlows.cashSalesTotal,
+        cashRecoveries: liveFlows.cashRecoveriesTotal,
+        manualCashIn: manualCashInTotal,
+        vendorCashPaid: liveFlows.vendorCashPaidTotal,
+        vendorOnlinePaid: liveFlows.vendorOnlinePaidTotal,
+        bankExpenses: bankExpensesTotal,
+        customerCashPayouts: liveFlows.customerCashPayoutsTotal,
+        saleReturnCashRefunds: liveFlows.saleReturnCashRefundsTotal,
+        manualExpensesOut: manualExpensesOutTotal,
+        expectedClosingCash,
+        totalBankBalance,
+      },
+      bankAccounts: formattedBankAccounts,
+      bankAdjustments,
+      entries: entries.map((e) => ({
+        id: e.id,
+        entryType: e.entryType,
+        amount: Number(e.amount || 0),
+        description: e.description,
+        recordedBy: e.recordedBy,
+        createdAt: e.createdAt.toISOString(),
+      })),
+      cashOrders: liveFlows.cashOrders,
+      cashRecoveries: liveFlows.cashRecoveries,
+      vendorCashPayments: liveFlows.vendorCashPayments,
+      vendorOnlinePayments: liveFlows.vendorOnlinePayments,
+      recentSessions: recentSessions.map((s) => ({
+        id: s.id,
+        branchId: s.branchId,
+        branchName: SHOP_LABEL,
+        registerDate: s.registerDate,
+        openingCash: Number(s.openingCash || 0),
+        expectedClosingCash: Number(s.expectedClosingCash || 0),
+        actualCountedCash: s.actualCountedCash !== null ? Number(s.actualCountedCash) : null,
+        difference: Number(s.difference || 0),
+        status: s.status,
+        closedBy: s.closedBy,
+      })),
+  };
+}
+
 export async function GET(req: NextRequest) {
   try {
     const authCheck = await requireAdmin(req);
     if (authCheck.errorResponse) return authCheck.errorResponse;
 
     const { searchParams } = new URL(req.url);
-    const branchId = searchParams.get('branchId') || 'main';
     const registerDate = searchParams.get('date') || getTodayPktDate();
-    const dayStart = pktStartOfDay(registerDate);
-    const dayEnd = pktEndOfDay(registerDate);
-
-    const [activeBranches, activeBankAccounts, bankManualTxRows, liveFlows, sessionRow, recentSessions] =
-      await Promise.all([
-        db.query.branches.findMany({ where: eq(branches.isActive, true) }),
-        db.query.bankAccounts.findMany({
-          where: eq(bankAccounts.isActive, true),
-          orderBy: [desc(bankAccounts.createdAt)],
-        }),
-        db
-          .select({
-            id: bankTransactions.id,
-            bankAccountId: bankTransactions.bankAccountId,
-            bankName: bankAccounts.bankName,
-            accountNumber: bankAccounts.accountNumber,
-            description: bankTransactions.description,
-            inflowAmount: bankTransactions.inflowAmount,
-            outflowAmount: bankTransactions.outflowAmount,
-            createdByUserId: bankTransactions.createdByUserId,
-            transactionDate: bankTransactions.transactionDate,
-          })
-          .from(bankTransactions)
-          .leftJoin(bankAccounts, eq(bankTransactions.bankAccountId, bankAccounts.id))
-          .where(
-            and(
-              gte(bankTransactions.transactionDate, dayStart),
-              lte(bankTransactions.transactionDate, dayEnd),
-              eq(bankTransactions.sourceType, 'Manual Adjustment')
-            )
-          )
-          .orderBy(desc(bankTransactions.transactionDate)),
-        computeLiveDayCashFlows(branchId, registerDate),
-      branchId !== 'all'
-        ? db.query.cashRegisterSessions.findFirst({
-            where: and(
-              eq(cashRegisterSessions.branchId, branchId),
-              eq(cashRegisterSessions.registerDate, registerDate)
-            ),
-            with: {
-              entries: {
-                orderBy: [desc(cashRegisterEntries.createdAt)],
-              },
-            },
-          })
-        : Promise.resolve(null),
-      db.query.cashRegisterSessions.findMany({
-        where: branchId !== 'all' ? eq(cashRegisterSessions.branchId, branchId) : undefined,
-        orderBy: [desc(cashRegisterSessions.registerDate), desc(cashRegisterSessions.updatedAt)],
-        limit: 15,
-        with: {
-          branch: true,
-        },
-      }),
-    ]);
-
-    const formattedBankAccounts = activeBankAccounts.map((b) => ({
-      id: b.id,
-      bankName: b.bankName,
-      accountTitle: b.accountTitle,
-      accountNumber: b.accountNumber,
-      currentBalance: Number(b.currentBalance || 0),
-    }));
-    const totalBankBalance = formattedBankAccounts.reduce((s, b) => s + b.currentBalance, 0);
-    const bankAdjustments = bankManualTxRows.map((t) => ({
-      id: t.id,
-      bankAccountId: t.bankAccountId,
-      bankLabel: t.bankName ? `${t.bankName} — ${t.accountNumber || ''}` : t.bankAccountId,
-      description: t.description,
-      inflowAmount: Number(t.inflowAmount || 0),
-      outflowAmount: Number(t.outflowAmount || 0),
-      recordedBy: t.createdByUserId,
-      date: t.transactionDate.toISOString(),
-    }));
-    const bankExpensesTotal = bankAdjustments.reduce((s, t) => s + t.outflowAmount, 0);
-
-    // Suggested opening cash from previous closed session
-    let suggestedOpeningCash = 0;
-    if (!sessionRow && branchId !== 'all') {
-      const prevClosed = recentSessions.find(
-        (s) => s.registerDate < registerDate && s.status === 'Closed' && s.actualCountedCash !== null
-      );
-      if (prevClosed) {
-        suggestedOpeningCash = Number(prevClosed.actualCountedCash || 0);
-      }
+    if (!isValidCalendarDateString(registerDate)) return NextResponse.json({ error: 'Invalid date' }, { status: 400 });
+    const data = await registerReport(registerDate, db);
+    if (data.session?.status === 'Closed') {
+      const saved = await db.query.closingHistory.findFirst({
+        where: and(eq(closingHistory.sessionId, data.session.id), eq(closingHistory.event, 'Closed')),
+        orderBy: [desc(closingHistory.id)],
+      });
+      if (saved) Object.assign(data, saved.snapshot);
     }
-
-    const openingCash = sessionRow ? Number(sessionRow.openingCash || 0) : suggestedOpeningCash;
-    const entries = sessionRow?.entries || [];
-
-    const manualCashInTotal = entries
-      .filter((e) => e.entryType === 'CASH_IN')
-      .reduce((s, e) => s + Number(e.amount || 0), 0);
-
-    const manualExpensesOutTotal = entries
-      .filter((e) => e.entryType === 'EXPENSE' || e.entryType === 'CASH_OUT')
-      .reduce((s, e) => s + Number(e.amount || 0), 0);
-
-    const expectedClosingCash =
-      openingCash +
-      liveFlows.cashSalesTotal +
-      liveFlows.cashRecoveriesTotal +
-      manualCashInTotal -
-      liveFlows.vendorCashPaidTotal -
-      liveFlows.customerCashPayoutsTotal -
-      liveFlows.saleReturnCashRefundsTotal -
-      manualExpensesOutTotal;
-
-    return NextResponse.json({
-      success: true,
-      data: {
-        branchId,
-        registerDate,
-        branches: activeBranches,
-        session: sessionRow
-          ? {
-              id: sessionRow.id,
-              branchId: sessionRow.branchId,
-              registerDate: sessionRow.registerDate,
-              openingCash: Number(sessionRow.openingCash || 0),
-              actualCountedCash:
-                sessionRow.actualCountedCash !== null ? Number(sessionRow.actualCountedCash) : null,
-              expectedClosingCash,
-              difference: Number(sessionRow.difference || 0),
-              status: sessionRow.status,
-              notes: sessionRow.notes || '',
-              openedBy: sessionRow.openedBy,
-              closedBy: sessionRow.closedBy,
-              closedAt: sessionRow.closedAt ? sessionRow.closedAt.toISOString() : null,
-            }
-          : null,
-        suggestedOpeningCash,
-        summary: {
-          openingCash,
-          cashSales: liveFlows.cashSalesTotal,
-          cashRecoveries: liveFlows.cashRecoveriesTotal,
-          manualCashIn: manualCashInTotal,
-          vendorCashPaid: liveFlows.vendorCashPaidTotal,
-          vendorOnlinePaid: liveFlows.vendorOnlinePaidTotal,
-          bankExpenses: bankExpensesTotal,
-          customerCashPayouts: liveFlows.customerCashPayoutsTotal,
-          saleReturnCashRefunds: liveFlows.saleReturnCashRefundsTotal,
-          manualExpensesOut: manualExpensesOutTotal,
-          expectedClosingCash,
-          totalBankBalance,
-        },
-        bankAccounts: formattedBankAccounts,
-        bankAdjustments,
-        entries: entries.map((e) => ({
-          id: e.id,
-          entryType: e.entryType,
-          amount: Number(e.amount || 0),
-          description: e.description,
-          recordedBy: e.recordedBy,
-          createdAt: e.createdAt.toISOString(),
-        })),
-        cashOrders: liveFlows.cashOrders,
-        cashRecoveries: liveFlows.cashRecoveries,
-        vendorCashPayments: liveFlows.vendorCashPayments,
-        vendorOnlinePayments: liveFlows.vendorOnlinePayments,
-        recentSessions: recentSessions.map((s) => ({
-          id: s.id,
-          branchId: s.branchId,
-          branchName: s.branch?.shortName || s.branch?.name || s.branchId,
-          registerDate: s.registerDate,
-          openingCash: Number(s.openingCash || 0),
-          expectedClosingCash: Number(s.expectedClosingCash || 0),
-          actualCountedCash: s.actualCountedCash !== null ? Number(s.actualCountedCash) : null,
-          difference: Number(s.difference || 0),
-          status: s.status,
-          closedBy: s.closedBy,
-        })),
-      },
-    });
+    return NextResponse.json({ success: true, data });
   } catch (error: any) {
     console.error('GET /api/cash-register error:', error);
     return NextResponse.json(
@@ -400,9 +405,10 @@ export async function POST(req: NextRequest) {
     if (authCheck.errorResponse) return authCheck.errorResponse;
 
     const body = await req.json();
+    const saved = await previousSave(req, body, authCheck.user.email);
+    if (saved) return saved;
     const {
       action,
-      branchId = 'main',
       registerDate = getTodayPktDate(),
       openingCash = 0,
       entryType = 'EXPENSE',
@@ -413,79 +419,87 @@ export async function POST(req: NextRequest) {
       entryId,
       actualCountedCash,
       notes = '',
-      userName = 'Admin',
     } = body;
+    const userName = authCheck.user.email.slice(0, 120);
+    const reason = typeof body.reason === 'string' ? body.reason.trim().slice(0, 500) : '';
 
-    if (branchId === 'all') {
-      return NextResponse.json(
-        { success: false, error: 'Please select a specific branch to update the cash register' },
-        { status: 400 }
-      );
-    }
+    const branchId = 'main';
 
-    let session = await db.query.cashRegisterSessions.findFirst({
-      where: and(
-        eq(cashRegisterSessions.branchId, branchId),
-        eq(cashRegisterSessions.registerDate, registerDate)
-      ),
-    });
+    if (typeof registerDate !== 'string' || !isValidCalendarDateString(registerDate))
+      return NextResponse.json({ success: false, error: 'Invalid register date' }, { status: 400 });
+    return await saveOnce(req, body, authCheck.user.email, [], async (db) => {
+      let session = await db.query.cashRegisterSessions.findFirst({
+        where: and(
+          eq(cashRegisterSessions.branchId, branchId),
+          eq(cashRegisterSessions.registerDate, registerDate)
+        ),
+      });
 
-    if (action === 'set_opening') {
-      const openVal = Math.max(0, parseFloat(String(openingCash)) || 0);
-      if (session?.status === 'Closed') {
-        return NextResponse.json(
-          { success: false, error: 'Cannot modify opening cash of a closed register. Reopen it first.' },
-          { status: 409 }
-        );
-      }
-      if (session) {
-        await db
-          .update(cashRegisterSessions)
-          .set({
+      if (action === 'set_opening') {
+        const openVal = Math.max(0, parseFloat(String(openingCash)) || 0);
+        if (session?.status === 'Closed') {
+          return NextResponse.json(
+            { success: false, error: 'Cannot modify opening cash of a closed register. Reopen it first.' },
+            { status: 409 }
+          );
+        }
+        if (session) {
+          if (Number(session.openingCash) !== openVal) {
+            await db.insert(financialAuditLogs).values({
+              recordType: 'Opening cash', recordId: registerDate, action: 'Changed', actor: authCheck.user.email,
+              reason, beforeData: { openingCash: session.openingCash }, afterData: { openingCash: openVal.toFixed(2) },
+            });
+          }
+          await db
+            .update(cashRegisterSessions)
+            .set({
+              openingCash: openVal.toFixed(2),
+              updatedAt: new Date(),
+            })
+            .where(eq(cashRegisterSessions.id, session.id));
+        } else {
+          const newId = `CR-${branchId}-${registerDate}`;
+          await db.insert(cashRegisterSessions).values({
+            id: newId,
+            branchId,
+            registerDate,
             openingCash: openVal.toFixed(2),
+            status: 'Open',
+            openedBy: userName,
+            createdAt: new Date(),
             updatedAt: new Date(),
-          })
-          .where(eq(cashRegisterSessions.id, session.id));
-      } else {
-        const newId = `CR-${branchId}-${registerDate}`;
-        await db.insert(cashRegisterSessions).values({
-          id: newId,
-          branchId,
-          registerDate,
-          openingCash: openVal.toFixed(2),
-          status: 'Open',
-          openedBy: userName,
-          createdAt: new Date(),
-          updatedAt: new Date(),
+          });
+        }
+        return NextResponse.json({
+          success: true,
+          message: `Opening cash set to Rs. ${openVal.toLocaleString()} for ${registerDate}`,
         });
       }
-      return NextResponse.json({
-        success: true,
-        message: `Opening cash set to Rs. ${openVal.toLocaleString()} for ${registerDate}`,
-      });
-    }
 
-    if (action === 'add_entry') {
-      const amt = Math.max(0, parseFloat(String(amount)) || 0);
-      if (amt <= 0 || !description.trim()) {
-        return NextResponse.json(
-          { success: false, error: 'Amount (> 0) and description are required' },
-          { status: 400 }
-        );
-      }
-
-      if (paymentSource === 'Online / Bank') {
-        if (!bankAccountId) {
+      if (action === 'add_entry') {
+        if (session?.status === 'Closed') return NextResponse.json({ success: false, error: 'Reopen this register before adding an entry.' }, { status: 409 });
+        if (!session && (!/^\d+(?:\.\d{1,2})?$/.test(String(body.openingCash)) && paymentSource !== 'Online / Bank'))
+          return NextResponse.json({ success: false, error: 'Confirm the opening cash before recording the first entry.' }, { status: 400 });
+        const amt = Math.max(0, parseFloat(String(amount)) || 0);
+        if (amt <= 0 || !description.trim()) {
           return NextResponse.json(
-            { success: false, error: 'Please select a bank account for online / bank expense.' },
+            { success: false, error: 'Amount (> 0) and description are required' },
             { status: 400 }
           );
         }
-        const effectiveDate = parseBackDateInput(registerDate);
-        const isInflow = entryType === 'CASH_IN';
-        const refId = `BEXP-${crypto.randomUUID().slice(0, 10).toUpperCase()}`;
-        await getTxDb().transaction(async (tx) => {
-          await recordBankTransaction(tx, {
+
+        if (paymentSource === 'Online / Bank') {
+          if (!bankAccountId) {
+            return NextResponse.json(
+              { success: false, error: 'Please select a bank account for online / bank expense.' },
+              { status: 400 }
+            );
+          }
+          const effectiveDate = parseBackDateInput(registerDate);
+          const isInflow = entryType === 'CASH_IN';
+          const refId = `BEXP-${crypto.randomUUID().slice(0, 10).toUpperCase()}`;
+
+          await recordBankTransaction(db, {
             bankAccountId: String(bankAccountId),
             sourceType: 'Manual Adjustment',
             referenceId: refId,
@@ -497,150 +511,158 @@ export async function POST(req: NextRequest) {
             createdByUserId: authCheck.user.email || userName,
             transactionDate: effectiveDate,
           });
+
+          return NextResponse.json({
+            success: true,
+            message: `Bank ${isInflow ? 'deposit' : 'expense'} of Rs. ${amt.toLocaleString()} recorded in bank ledger (cash drawer unchanged).`,
+          });
+        }
+
+
+        if (!session) {
+          const newId = `CR-${branchId}-${registerDate}`;
+          await db.insert(cashRegisterSessions).values({
+            id: newId,
+            branchId,
+            registerDate,
+            openingCash: Number(openingCash).toFixed(2),
+            status: 'Open',
+            openedBy: userName,
+            createdAt: new Date(),
+            updatedAt: new Date(),
+          });
+          session = await db.query.cashRegisterSessions.findFirst({
+            where: eq(cashRegisterSessions.id, newId),
+          });
+        }
+
+        await db.insert(cashRegisterEntries).values({
+          id: `CRE-${Date.now()}`,
+          sessionId: session!.id,
+          entryType,
+          amount: amt.toFixed(2),
+          description: description.trim(),
+          recordedBy: userName,
+          createdAt: new Date(),
         });
+
         return NextResponse.json({
           success: true,
-          message: `Bank ${isInflow ? 'deposit' : 'expense'} of Rs. ${amt.toLocaleString()} recorded in bank ledger (cash drawer unchanged).`,
+          message: 'Cash register entry recorded',
         });
       }
 
-      if (session?.status === 'Closed') {
-        return NextResponse.json(
-          { success: false, error: 'Cannot add entries to a closed register. Reopen it first.' },
-          { status: 409 }
-        );
-      }
-
-      if (!session) {
-        const newId = `CR-${branchId}-${registerDate}`;
-        await db.insert(cashRegisterSessions).values({
-          id: newId,
-          branchId,
-          registerDate,
-          openingCash: '0.00',
-          status: 'Open',
-          openedBy: userName,
-          createdAt: new Date(),
-          updatedAt: new Date(),
+      if (action === 'delete_entry' && entryId) {
+        if (String(entryId).startsWith('CTX-STL-'))
+          return NextResponse.json({ success: false, error: 'This cash receipt belongs to a courier settlement.' }, { status: 409 });
+        if (!session) {
+          return NextResponse.json({ success: false, error: 'Register session not found' }, { status: 404 });
+        }
+        if (session.status === 'Closed') {
+          return NextResponse.json(
+            { success: false, error: 'Cannot delete entries from a closed register. Reopen it first.' },
+            { status: 409 }
+          );
+        }
+        const deleted = await db
+          .delete(cashRegisterEntries)
+          .where(and(eq(cashRegisterEntries.id, entryId), eq(cashRegisterEntries.sessionId, session.id)))
+          .returning();
+        if (deleted.length === 0) {
+          return NextResponse.json({ success: false, error: 'Entry not found in this register session' }, { status: 404 });
+        }
+        await db.insert(financialAuditLogs).values({
+          recordType: 'Drawer entry', recordId: entryId, action: 'Deleted', actor: authCheck.user.email,
+          reason, beforeData: { ...deleted[0], registerDate },
         });
-        session = await db.query.cashRegisterSessions.findFirst({
-          where: eq(cashRegisterSessions.id, newId),
+        return NextResponse.json({ success: true, message: 'Entry deleted' });
+      }
+
+      if (action === 'close_register') {
+        if (session?.status === 'Closed') return NextResponse.json({ success: false, error: 'Register already closed.' }, { status: 409 });
+        if (!/^\d+(?:\.\d{1,2})?$/.test(String(actualCountedCash)) || !Number.isFinite(Number(actualCountedCash)))
+          return NextResponse.json({ success: false, error: 'Enter the actual cash count, including zero for an empty drawer.' }, { status: 400 });
+
+
+        if (!session) {
+          const newId = `CR-${branchId}-${registerDate}`;
+          const openVal = Math.max(0, parseFloat(String(openingCash)) || 0);
+          await db.insert(cashRegisterSessions).values({
+            id: newId,
+            branchId,
+            registerDate,
+            openingCash: openVal.toFixed(2),
+            status: 'Open',
+            openedBy: userName,
+            createdAt: new Date(),
+            updatedAt: new Date(),
+          });
+          session = await db.query.cashRegisterSessions.findFirst({
+            where: eq(cashRegisterSessions.id, newId),
+          });
+        }
+
+        const fullReport = await registerReport(registerDate, db);
+        const { registerDate: day, branchId: shop, summary, session: header, cashOrders, cashRecoveries, vendorCashPayments,
+          vendorOnlinePayments, bankAdjustments, bankAccounts: balances, entries } = fullReport;
+        const report = { registerDate: day, branchId: shop, summary, session: header, cashOrders, cashRecoveries,
+          vendorCashPayments, vendorOnlinePayments, bankAdjustments, bankAccounts: balances, entries };
+        const expected = Number(report.summary.expectedClosingCash.toFixed(2));
+        const counted = Number(actualCountedCash);
+        const diff = Number((counted - expected).toFixed(2));
+        const closedAt = new Date();
+        const snapshot = {
+          ...report, summary: { ...report.summary, expectedClosingCash: expected },
+          session: { ...report.session, status: 'Closed', closedBy: userName, closedAt: closedAt.toISOString(),
+            notes: notes?.trim() || '', actualCountedCash: counted, expectedClosingCash: expected, difference: diff },
+        };
+        await db.insert(closingHistory).values({
+          sessionId: session!.id, registerDate, actor: authCheck.user.email, event: 'Closed', reason: notes?.trim() || null, snapshot,
+        });
+
+        await db
+          .update(cashRegisterSessions)
+          .set({
+            expectedClosingCash: expected.toFixed(2),
+            actualCountedCash: counted.toFixed(2),
+            difference: diff.toFixed(2),
+            status: 'Closed',
+            notes: notes?.trim() || null,
+            closedBy: userName,
+            closedAt,
+            updatedAt: new Date(),
+          })
+          .where(eq(cashRegisterSessions.id, session!.id));
+
+        return NextResponse.json({
+          success: true,
+          message: `Day-End Register closed at Rs. ${counted.toLocaleString()}`,
         });
       }
 
-      await db.insert(cashRegisterEntries).values({
-        id: `CRE-${Date.now()}`,
-        sessionId: session!.id,
-        entryType,
-        amount: amt.toFixed(2),
-        description: description.trim(),
-        recordedBy: userName,
-        createdAt: new Date(),
-      });
-
-      return NextResponse.json({
-        success: true,
-        message: 'Cash register entry recorded',
-      });
-    }
-
-    if (action === 'delete_entry' && entryId) {
-      if (!session) {
-        return NextResponse.json({ success: false, error: 'Register session not found' }, { status: 404 });
-      }
-      if (session.status === 'Closed') {
-        return NextResponse.json(
-          { success: false, error: 'Cannot delete entries from a closed register. Reopen it first.' },
-          { status: 409 }
-        );
-      }
-      const deleted = await db
-        .delete(cashRegisterEntries)
-        .where(and(eq(cashRegisterEntries.id, entryId), eq(cashRegisterEntries.sessionId, session.id)))
-        .returning({ id: cashRegisterEntries.id });
-      if (deleted.length === 0) {
-        return NextResponse.json({ success: false, error: 'Entry not found in this register session' }, { status: 404 });
-      }
-      return NextResponse.json({ success: true, message: 'Entry deleted' });
-    }
-
-    if (action === 'close_register') {
-      const liveFlows = await computeLiveDayCashFlows(branchId, registerDate);
-
-      if (!session) {
-        const newId = `CR-${branchId}-${registerDate}`;
-        const openVal = Math.max(0, parseFloat(String(openingCash)) || 0);
-        await db.insert(cashRegisterSessions).values({
-          id: newId,
-          branchId,
-          registerDate,
-          openingCash: openVal.toFixed(2),
-          status: 'Open',
-          openedBy: userName,
-          createdAt: new Date(),
-          updatedAt: new Date(),
+      if (action === 'reopen_register' && session) {
+        if (session.status !== 'Closed' || !reason)
+          return NextResponse.json({ success: false, error: 'Select a closed day and enter a reopening reason.' }, { status: 409 });
+        await db.insert(closingHistory).values({
+          sessionId: session.id, registerDate, event: 'Reopened', actor: authCheck.user.email, reason, snapshot: { session },
         });
-        session = await db.query.cashRegisterSessions.findFirst({
-          where: eq(cashRegisterSessions.id, newId),
+        await db.insert(financialAuditLogs).values({
+          recordType: 'Cash register', recordId: registerDate, actor: authCheck.user.email, action: 'Reopened', reason,
+          beforeData: session, afterData: { status: 'Open', registerDate },
         });
+        await db
+          .update(cashRegisterSessions)
+          .set({
+            status: 'Open', actualCountedCash: null, expectedClosingCash: '0.00', difference: '0.00',
+            closedAt: null, closedBy: null, notes: null,
+            updatedAt: new Date(),
+          })
+          .where(eq(cashRegisterSessions.id, session.id));
+        return NextResponse.json({ success: true, message: 'Register reopened' });
       }
 
-      const entries = await db.query.cashRegisterEntries.findMany({
-        where: eq(cashRegisterEntries.sessionId, session!.id),
-      });
-
-      const manualIn = entries
-        .filter((e) => e.entryType === 'CASH_IN')
-        .reduce((s, e) => s + Number(e.amount || 0), 0);
-      const manualOut = entries
-        .filter((e) => e.entryType === 'EXPENSE' || e.entryType === 'CASH_OUT')
-        .reduce((s, e) => s + Number(e.amount || 0), 0);
-
-      const expected =
-        Number(session!.openingCash || 0) +
-        liveFlows.cashSalesTotal +
-        liveFlows.cashRecoveriesTotal +
-        manualIn -
-        liveFlows.vendorCashPaidTotal -
-        liveFlows.customerCashPayoutsTotal -
-        liveFlows.saleReturnCashRefundsTotal -
-        manualOut;
-
-      const counted = Math.max(0, parseFloat(String(actualCountedCash ?? expected)) || 0);
-      const diff = counted - expected;
-
-      await db
-        .update(cashRegisterSessions)
-        .set({
-          expectedClosingCash: expected.toFixed(2),
-          actualCountedCash: counted.toFixed(2),
-          difference: diff.toFixed(2),
-          status: 'Closed',
-          notes: notes?.trim() || null,
-          closedBy: userName,
-          closedAt: new Date(),
-          updatedAt: new Date(),
-        })
-        .where(eq(cashRegisterSessions.id, session!.id));
-
-      return NextResponse.json({
-        success: true,
-        message: `Day-End Register closed at Rs. ${counted.toLocaleString()}`,
-      });
-    }
-
-    if (action === 'reopen_register' && session) {
-      await db
-        .update(cashRegisterSessions)
-        .set({
-          status: 'Open',
-          updatedAt: new Date(),
-        })
-        .where(eq(cashRegisterSessions.id, session.id));
-      return NextResponse.json({ success: true, message: 'Register reopened' });
-    }
-
-    return NextResponse.json({ success: false, error: 'Invalid action' }, { status: 400 });
+      return NextResponse.json({ success: false, error: 'Invalid action' }, { status: 400 });
+    }, true);
   } catch (error: any) {
     console.error('POST /api/cash-register error:', error);
     return NextResponse.json(

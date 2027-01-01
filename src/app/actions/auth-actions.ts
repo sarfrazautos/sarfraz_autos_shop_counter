@@ -67,6 +67,7 @@ export async function loginAdminAction(data: {
 	const emailOk = timingSafeMatch(emailInput, targetEmail);
 	const passwordOk = timingSafeMatch(passwordInput, targetPassword);
 
+	let credential = targetPassword;
 	let authenticatedUser: AdminSessionUser | null = null;
 
 	if (emailOk && passwordOk) {
@@ -85,6 +86,7 @@ export async function loginAdminAction(data: {
 				teamMemberId: staffAccounts.teamMemberId,
 				email: staffAccounts.email,
 				passwordHash: staffAccounts.passwordHash,
+				updatedAt: staffAccounts.updatedAt,
 				role: staffAccounts.role,
 				branchId: staffAccounts.branchId,
 				allowedPages: staffAccounts.allowedPages,
@@ -98,6 +100,7 @@ export async function loginAdminAction(data: {
 			.limit(1);
 
 		if (staffRow && staffRow.isActive && (await verifyPasswordAsync(passwordInput, staffRow.passwordHash))) {
+			credential = JSON.stringify([staffRow.id, staffRow.passwordHash, staffRow.updatedAt]);
 			const pages = Array.isArray(staffRow.allowedPages) && staffRow.allowedPages.length > 0
 				? staffRow.allowedPages
 				: ["counter"];
@@ -134,7 +137,7 @@ export async function loginAdminAction(data: {
 
 	failedLoginAttempts.delete(rateKey);
 
-	const sessionToken = await signAdminSessionToken(authenticatedUser);
+	const sessionToken = await signAdminSessionToken(authenticatedUser, credential);
 
 	const cookieStore = await cookies();
 	cookieStore.set(ADMIN_COOKIE_NAME, sessionToken, {

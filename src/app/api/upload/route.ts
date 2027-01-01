@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import { requirePermission } from '@/lib/session';
 import { NextRequest, NextResponse } from 'next/server';
 import { checkRateLimit, isImageMagic, isPdfMagic } from '@/lib/security/upload-guards';
-import { getR2Config, uploadToR2 } from '@/lib/r2';
+import { getR2Config, isPublicUploadFolder, privateBucket, uploadToR2 } from '@/lib/r2';
 
 const MAX_UPLOAD_BYTES = 8 * 1024 * 1024; // 8 MB
 const ALLOWED_FOLDERS = new Set(['products', 'slips', 'payment-slips', 'bills', 'vendors', 'orders', 'general']);
@@ -94,6 +94,9 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    if (!isPublicUploadFolder(rawFolder) && !privateBucket()) {
+      return NextResponse.json({ success: false, error: 'Private storage is required for this file type.' }, { status: 503 });
+    }
     const path = `${rawFolder}/${crypto.randomUUID()}${ext}`;
     const uploaded = await uploadToR2(path, Buffer.from(bytes), mime);
 

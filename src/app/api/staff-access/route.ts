@@ -4,7 +4,7 @@ import { z } from "zod";
 import { desc, eq } from "drizzle-orm";
 import { db } from "@/db";
 import { branches, staffAccounts, teamMembers } from "@/schema";
-import { invalidateStaffSessionCache, requireMasterAdmin } from "@/lib/session";
+import { requireMasterAdmin } from "@/lib/session";
 import { hashPasswordAsync } from "@/lib/password";
 
 const ALLOWED_PAGE_KEYS = ["counter", "orders", "sale-returns", "trade-schemes"] as const;
@@ -81,7 +81,7 @@ export async function GET(req: NextRequest) {
 					name: branches.name,
 					shortName: branches.shortName,
 				})
-				.from(branches),
+				.from(branches).where(eq(branches.id, "main")),
 		]);
 
 		return NextResponse.json({
@@ -116,7 +116,8 @@ export async function POST(req: NextRequest) {
 			);
 		}
 
-		const { teamMemberId, branchId, allowedPages, password } = parsed.data;
+		const { teamMemberId, allowedPages, password } = parsed.data;
+		const branchId = "main";
 		const normalizedEmail = parsed.data.email.trim().toLowerCase();
 		const adminEmail = (process.env.ADMIN_EMAIL || "admin@sarfrazautos-counter.com")
 			.trim()
@@ -221,7 +222,8 @@ export async function PATCH(req: NextRequest) {
 			);
 		}
 
-		const { id, email, password, branchId, allowedPages, isActive } = parsed.data;
+		const { id, email, password, allowedPages, isActive } = parsed.data;
+		const branchId = "main";
 		const [existing] = await db
 			.select()
 			.from(staffAccounts)
@@ -291,10 +293,7 @@ export async function PATCH(req: NextRequest) {
 		}
 
 		await db.update(staffAccounts).set(updates).where(eq(staffAccounts.id, id));
-		await invalidateStaffSessionCache(existing.email);
-		if (typeof updates.email === "string") {
-			await invalidateStaffSessionCache(updates.email);
-		}
+
 
 		return NextResponse.json({
 			success: true,
@@ -333,7 +332,6 @@ export async function DELETE(req: NextRequest) {
 				{ status: 404 }
 			);
 		}
-		await invalidateStaffSessionCache(deleted[0].email);
 
 		return NextResponse.json({
 			success: true,

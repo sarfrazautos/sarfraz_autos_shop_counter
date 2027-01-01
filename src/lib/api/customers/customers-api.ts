@@ -1,3 +1,4 @@
+import { correctionFetch } from "@/lib/api/correction";
 import type { CustomerProfile } from '@/components/Counter/types';
 
 export interface CustomerItem {
@@ -88,7 +89,7 @@ export async function createCustomer(payload: Record<string, unknown>): Promise<
 }
 
 export async function updateCustomer(id: string, payload: Record<string, unknown>): Promise<{ success: boolean; message?: string }> {
-  const res = await fetch(`/api/customers/${encodeURIComponent(id)}`, {
+  const res = await correctionFetch(`/api/customers/${encodeURIComponent(id)}`, {
     method: 'PUT',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload),
@@ -103,7 +104,7 @@ export async function updateCustomer(id: string, payload: Record<string, unknown
 }
 
 export async function deleteCustomer(id: string): Promise<{ success: boolean; message?: string }> {
-  const res = await fetch(`/api/customers/${encodeURIComponent(id)}`, {
+  const res = await correctionFetch(`/api/customers/${encodeURIComponent(id)}`, {
     method: 'DELETE',
     headers: { 'Content-Type': 'application/json' },
   });

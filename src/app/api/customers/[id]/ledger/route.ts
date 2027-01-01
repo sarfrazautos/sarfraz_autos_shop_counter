@@ -1,3 +1,6 @@
+import { financialChange } from '@/lib/financial-history';
+import { checkOpenDays, ClosedDay } from '@/lib/security/idempotency';
+import { previousSave, saveOnce } from '@/lib/security/idempotency';
 import crypto from 'node:crypto';
 import { requireAdmin, requireMasterAdmin } from '@/lib/session';
 import { NextRequest, NextResponse } from 'next/server';
@@ -161,6 +164,8 @@ export async function POST(
 
     const { id: customerId } = await params;
     const body = await req.json();
+    const saved = await previousSave(req, body, authCheck.user.email);
+    if (saved) return saved;
     const parsed = customerLedgerPostSchema.safeParse(body);
     if (!parsed.success) {
       const firstIssue = parsed.error.issues[0];
@@ -184,6 +189,8 @@ export async function POST(
       transactionDate,
     } = parsed.data;
 
+    if (['Bank Transfer', 'Cheque Receipt', 'Online Payout', 'Cheque Payout'].includes(transactionType) && !bankAccountId)
+      return NextResponse.json({ success: false, error: 'Choose the bank account.' }, { status: 400 });
     const parsedAmount = Number(amount.toFixed(2));
 
     if (customerId === 'walkin') {
@@ -232,7 +239,7 @@ export async function POST(
     const effectiveTxDate = parseBackDateInput(transactionDate);
     const delta = isCredit ? -parsedAmount : parsedAmount;
 
-    await getTxDb().transaction(async (tx) => {
+    return await saveOnce(req, body, authCheck.user.email, [effectiveTxDate], async (tx) => {
       await tx.execute(sql`SELECT id FROM customers WHERE id = ${customerId} FOR UPDATE`);
 
       const updatedCust = await tx
@@ -318,16 +325,16 @@ export async function POST(
       if (transactionDate) {
         newBalance = await rebuildCustomerLedgerBalances(tx, customerId);
       }
-    });
 
-    return NextResponse.json({
-      success: true,
-      data: {
-        id: txId,
-        voucherNumber,
-        newBalance,
-      },
-      message: `${transactionType} of Rs. ${parsedAmount.toLocaleString()} recorded successfully`,
+      return NextResponse.json({
+        success: true,
+        data: {
+          id: txId,
+          voucherNumber,
+          newBalance,
+        },
+        message: `${transactionType} of Rs. ${parsedAmount.toLocaleString()} recorded successfully`,
+      });
     });
   } catch (error) {
     console.error('POST /api/customers/[id]/ledger error:', error);
@@ -380,7 +387,8 @@ export async function DELETE(
       );
     }
 
-    const newBalance = await getTxDb().transaction(async (tx) => {
+    const newBalance = await financialChange('Customer entry', txId, authCheck.user.email, async (tx) => {
+      await checkOpenDays(tx, existing.transactionDate);
       await reverseBankTransactionsByReference(tx, txId);
       await tx
         .delete(customerLedgerTransactions)
@@ -399,6 +407,7 @@ export async function DELETE(
       message: `Deleted ledger entry ${existing.voucherNumber}.`,
     });
   } catch (error) {
+    if (error instanceof ClosedDay) return error.response();
     console.error('DELETE /api/customers/[id]/ledger error:', error);
     return NextResponse.json(
       { success: false, error: 'Failed to delete ledger entry' },

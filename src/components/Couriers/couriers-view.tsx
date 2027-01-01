@@ -1,4 +1,6 @@
 "use client";
+import { correctionFetch } from "@/lib/api/correction";
+import { submitOnce } from "@/lib/api/submit-once";
 
 import { useState, useEffect, useMemo } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
@@ -36,6 +38,9 @@ export interface CourierTransaction {
 	orderId?: string | null;
 	invoiceNumber: string;
 	transactionType: "COD_DISPATCH" | "SETTLEMENT" | string;
+	due: number;
+	paid: number;
+	applied?: string;
 	grossAmount: number;
 	deductionPercent: number;
 	deductionAmount: number;
@@ -77,7 +82,10 @@ export function CouriersView() {
 
 	// Settlement Modal
 	const [isSettleModalOpen, setIsSettleModalOpen] = useState(false);
-	const [settleAmount, setSettleAmount] = useState<number>(0);
+	const [received, setReceived] = useState("");
+	const [parts, setParts] = useState<Record<string, string>>({});
+	const allocations = Object.entries(parts).filter(([,v]) => Number(v) > 0).map(([dispatchId,v]) => ({ dispatchId, amount: Number(v) }));
+	const settleAmount = allocations.reduce((sum, part) => sum + Math.round(part.amount * 100), 0) / 100;
 	const [settleBankName, setSettleBankName] = useState<string>("");
 	const [settleRef, setSettleRef] = useState<string>("");
 	const [settleNotes, setSettleNotes] = useState<string>("");
@@ -88,9 +96,6 @@ export function CouriersView() {
 			.then((res) => {
 				if (res.success && Array.isArray(res.data)) {
 					setBankAccounts(res.data);
-					if (res.data.length > 0) {
-						setSettleBankName(`${res.data[0].bankName} - ${res.data[0].accountNumber}`);
-					}
 				}
 			})
 			.catch(console.error);
@@ -103,7 +108,7 @@ export function CouriersView() {
 			if (!res.ok) throw new Error("Failed to fetch couriers");
 			return res.json();
 		},
-		staleTime: 1000 * 60 * 2,
+		staleTime: 0,
 	});
 
 	const couriers = useMemo(() => data?.data || [], [data]);
@@ -136,7 +141,7 @@ export function CouriersView() {
 	const saveCourierMutation = useMutation({
 		mutationFn: async (payload: any) => {
 			const method = editingCourier ? "PUT" : "POST";
-			const res = await fetch("/api/couriers", {
+			const res = await correctionFetch("/api/couriers", {
 				method,
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify(payload),
@@ -158,7 +163,7 @@ export function CouriersView() {
 
 	const deleteCourierMutation = useMutation({
 		mutationFn: async (id: string) => {
-			const res = await fetch(`/api/couriers?id=${encodeURIComponent(id)}`, { method: "DELETE" });
+			const res = await correctionFetch(`/api/couriers?id=${encodeURIComponent(id)}`, { method: "DELETE" });
 			const json = await res.json();
 			if (!res.ok || !json.success) throw new Error(json.error || "Failed to delete courier");
 			return json;
@@ -175,7 +180,7 @@ export function CouriersView() {
 
 	const settleMutation = useMutation({
 		mutationFn: async (payload: any) => {
-			const res = await fetch("/api/couriers/settle", {
+			const res = await submitOnce("/api/couriers/settle", {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify(payload),
@@ -187,6 +192,7 @@ export function CouriersView() {
 		onSuccess: () => {
 			queryClient.invalidateQueries({ queryKey: ["couriers"] });
 			queryClient.invalidateQueries({ queryKey: ["bank-accounts"] });
+			queryClient.invalidateQueries({ queryKey: ["cash-register"] });
 			queryClient.invalidateQueries({ queryKey: ["reports"] });
 			setIsSettleModalOpen(false);
 			setSettleRef("");
@@ -413,7 +419,9 @@ export function CouriersView() {
 												: "Record COD settlement received"
 										}
 										onClick={() => {
-											setSettleAmount(activeCourier.currentBalance);
+											setSettleBankName("");
+											setReceived("");
+											setParts({});
 											setIsSettleModalOpen(true);
 										}}
 										className="h-8 px-3 gap-1.5 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
@@ -484,18 +492,20 @@ export function CouriersView() {
 																	<ArrowUpRight className="size-3.5 text-amber-600 shrink-0" />
 																)}
 																<span className="font-semibold text-foreground">
-																	{isSettlement ? "Settlement Received" : "COD Dispatch"}
+																	{isSettlement ? "Settlement Received" : tx.transactionType === "COD_RETURN" ? "Courier return" : "COD Dispatch"}
 																</span>
 															</div>
 															<div className="text-[10.5px] text-muted-foreground mt-0.5">
 																{tx.description}
+																{tx.applied && <div>{tx.applied}</div>}
+																{tx.transactionType === "COD_DISPATCH" && <div>Paid Rs. {tx.paid.toFixed(2)} · Due Rs. {tx.due.toFixed(2)}</div>}
 															</div>
 														</td>
 														<td className="py-2.5 px-3 text-right font-mono">
 															Rs. {tx.grossAmount.toLocaleString()}
 														</td>
 														<td className="py-2.5 px-3 text-right font-mono text-rose-600">
-															{tx.deductionAmount > 0
+															{tx.deductionAmount < 0 ? "Fee reversed Rs. " + Math.abs(tx.deductionAmount).toFixed(2) : tx.deductionAmount > 0
 																? `-Rs. ${tx.deductionAmount.toLocaleString()} (${tx.deductionPercent}%)`
 																: "--"}
 														</td>
@@ -504,7 +514,7 @@ export function CouriersView() {
 																isSettlement ? "text-emerald-600" : "text-foreground"
 															}`}
 														>
-															{isSettlement ? "-" : "+"}Rs. {tx.netAmount.toLocaleString()}
+															{isSettlement || tx.netAmount < 0 ? "-" : "+"}Rs. {Math.abs(tx.netAmount).toLocaleString()}
 														</td>
 														<td className="py-2.5 px-3 text-right font-mono font-black text-foreground">
 															Rs. {tx.runningBalance.toLocaleString()}
@@ -598,27 +608,28 @@ export function CouriersView() {
 
 			{/* SETTLEMENT MODAL */}
 			<Dialog open={isSettleModalOpen} onOpenChange={setIsSettleModalOpen}>
-				<DialogContent className="sm:max-w-md">
+				<DialogContent className="sm:max-w-md max-h-[90vh] overflow-y-auto">
 					<DialogHeader>
 						<DialogTitle className="flex items-center gap-2">
 							<Banknote className="size-5 text-emerald-600" />
-							Record Courier COD Settlement
+							Record Courier Payment
 						</DialogTitle>
 						<DialogDescription className="text-xs">
-							Record payment received from <strong>{activeCourier?.name}</strong> into your bank account.
+							Record payment received from <strong>{activeCourier?.name}</strong> by invoice. Leave unpaid invoices blank.
 						</DialogDescription>
 					</DialogHeader>
 					<div className="space-y-3 py-2">
 						<div className="space-y-1">
 							<label className="text-xs font-semibold flex items-center gap-1">
 								<Landmark className="size-3.5 text-sky-600" />
-								Deposited Bank Account:
+								Payment destination
 							</label>
 							<select
 								value={settleBankName}
 								onChange={(e) => setSettleBankName(e.target.value)}
 								className="w-full h-9 px-2.5 text-xs font-semibold rounded-lg border bg-background"
 							>
+								<option value="">Choose deposit destination</option>
 								{bankAccounts.map((b) => {
 									const label = `${b.bankName} - ${b.accountNumber}`;
 									return (
@@ -631,14 +642,20 @@ export function CouriersView() {
 							</select>
 						</div>
 						<div className="space-y-1">
-							<label className="text-xs font-semibold">Amount Received (PKR) *</label>
-							<Input
-								type="number"
-								min={1}
-								value={settleAmount}
-								onChange={(e) => setSettleAmount(parseFloat(e.target.value) || 0)}
-								className="h-9 text-sm font-mono font-bold"
-							/>
+							<label className="text-xs font-semibold">Amount received (Rs.)
+								<Input type="number" min="0.01" step="0.01" value={received} onChange={e => setReceived(e.target.value)} />
+							</label>
+							<p className="text-xs font-semibold">Payment by invoice</p>
+							<div className="max-h-44 overflow-auto">
+								{activeCourier?.transactions.filter(t => t.transactionType === "COD_DISPATCH" && t.due > 0).map(t => (
+									<label key={t.id} className="flex items-center justify-between gap-2 py-1 text-xs">
+										<span>{t.invoiceNumber} · Rs. {t.due.toFixed(2)} due</span>
+										<Input type="number" min={0} step="0.01" max={t.due} className="w-28" placeholder="0.00"
+											value={parts[t.id] ?? ""} onChange={e => setParts({ ...parts, [t.id]: e.target.value })} />
+									</label>
+								))}
+							</div>
+							<p className="text-sm font-bold">Assigned Rs. {settleAmount.toFixed(2)} · Remaining Rs. {(Number(received) - settleAmount).toFixed(2)}</p>
 						</div>
 						<div className="space-y-1">
 							<label className="text-xs font-semibold">Reference / IBFT Slip #</label>
@@ -665,14 +682,14 @@ export function CouriersView() {
 						</Button>
 						<Button
 							size="sm"
-							disabled={settleMutation.isPending || settleAmount <= 0}
+							disabled={settleMutation.isPending || !settleBankName || settleAmount <= 0 || Number(received) !== settleAmount || allocations.some(a => a.amount > (activeCourier?.transactions.find(t => t.id === a.dispatchId)?.due ?? 0))}
 							onClick={() => {
 								const matchedBank = bankAccounts.find(
 									(b) => `${b.bankName} - ${b.accountNumber}` === settleBankName
 								);
 								settleMutation.mutate({
 									courierId: activeCourier?.id,
-									amount: settleAmount,
+									amount: Number(received), allocations,
 									bankAccountId: matchedBank?.id || null,
 									bankAccountName: settleBankName,
 									referenceNumber: settleRef,

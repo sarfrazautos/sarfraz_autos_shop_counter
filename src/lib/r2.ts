@@ -45,6 +45,15 @@ export function getR2Client(config: R2Config): S3Client {
 	return cachedClient;
 }
 
+export function isPublicUploadFolder(folder: string) {
+	return folder === 'products' || folder === 'payment-slips' || folder === 'slips';
+}
+
+export function privateBucket() {
+	const name = process.env.R2_PRIVATE_BUCKET_NAME?.trim();
+	return name && name !== process.env.R2_BUCKET_NAME?.trim() ? name : null;
+}
+
 export async function uploadToR2(
 	objectKey: string,
 	body: Buffer | Uint8Array,
@@ -56,20 +65,23 @@ export async function uploadToR2(
 	}
 
 	const normalizedKey = objectKey.replace(/^\/+/, '');
+	const privateFile = !isPublicUploadFolder(normalizedKey.split('/')[0]);
+	const bucket = privateFile ? privateBucket() : config.bucketName;
+	if (!bucket) throw new Error('Private storage missing');
 	const client = getR2Client(config);
 
 	await client.send(
 		new PutObjectCommand({
-			Bucket: config.bucketName,
+			Bucket: bucket,
 			Key: normalizedKey,
 			Body: body,
 			ContentType: contentType,
-			CacheControl: 'public, max-age=31536000, immutable',
+			CacheControl: privateFile ? 'private, no-store' : 'public, max-age=31536000, immutable',
 		})
 	);
 
 	return {
-		url: `${config.publicUrl}/${normalizedKey}`,
+		url: privateFile ? "/api/proofs/" + normalizedKey : `${config.publicUrl}/${normalizedKey}`,
 		pathname: normalizedKey,
 		contentType,
 	};

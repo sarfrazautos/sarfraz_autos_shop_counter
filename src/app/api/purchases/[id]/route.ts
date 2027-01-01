@@ -1,3 +1,8 @@
+import { financialChange } from '@/lib/financial-history';
+import { checkOpenDays, ClosedDay } from '@/lib/security/idempotency';
+import { SHOP_LABEL } from '@/lib/branch-config';
+import { bankTransactions } from "@/schema";
+import { rebuildBankAccountBalance } from "@/lib/bank-ledger";
 import crypto from "node:crypto";
 import { requireAdmin } from '@/lib/session';
 import { NextRequest, NextResponse } from "next/server";
@@ -6,7 +11,6 @@ import {
 	purchases,
 	purchaseItems,
 	products,
-	productBranchStock,
 	branches,
 	vendors,
 	vendorLedgerTransactions,
@@ -16,6 +20,8 @@ import { and, eq, inArray, or, sql } from "drizzle-orm";
 import { z } from "zod";
 import { parseBackDateInput } from "@/lib/date-utils";
 import { rebuildVendorLedgerBalances } from "@/lib/vendors/recalculate-vendor-ledger";
+
+class PurchaseConflict extends Error {}
 
 const patchPurchaseSchema = z.object({
 	vendorId: z.string().trim().min(1, "Vendor is required").max(50),
@@ -78,8 +84,8 @@ export async function GET(
 			vendorId: purchase.vendorId,
 			vendorName: purchase.vendorName,
 			branchId: purchase.branchId,
-			branchName: purchase.branch?.name || purchase.branchId,
-			branchShortName: purchase.branch?.shortName || purchase.branchId,
+			branchName: SHOP_LABEL,
+			branchShortName: SHOP_LABEL,
 			subtotalAmount: parseFloat(purchase.subtotalAmount || purchase.totalAmount || "0"),
 			discountMode: purchase.discountMode || "percent",
 			discountAmount: parseFloat(purchase.discountAmount || "0"),
@@ -109,6 +115,7 @@ export async function GET(
 
 		return NextResponse.json({ success: true, data: formatted });
 	} catch (error: unknown) {
+		if (error instanceof PurchaseConflict) return NextResponse.json({ success: false, error: error.message }, { status: 409 });
 		console.error("Error fetching purchase bill:", error);
 		return NextResponse.json(
 			{ success: false, error: "Failed to fetch purchase bill" },
@@ -131,7 +138,9 @@ export async function DELETE(
 			return NextResponse.json({ success: false, error: "Purchase ID is required" }, { status: 400 });
 		}
 
-		const deletedInfo = await getTxDb().transaction(async (tx) => {
+		const deletedInfo = await financialChange('Purchase', key, authCheck.user.email, async (tx) => {
+			await tx.select({ id: purchases.id }).from(purchases)
+				.where(or(eq(purchases.id, key), eq(purchases.invoiceNumber, key))).for("update");
 			const purchase = await tx.query.purchases.findFirst({
 				where: or(eq(purchases.id, key), eq(purchases.invoiceNumber, key)),
 				with: { items: true },
@@ -140,6 +149,11 @@ export async function DELETE(
 			if (!purchase) {
 				return null;
 			}
+
+			await checkOpenDays(tx, purchase.purchaseDate);
+			if (Number(purchase.paidAmount) > 0 || await tx.query.vendorLedgerTransactions.findFirst({
+				where: and(eq(vendorLedgerTransactions.purchaseId, purchase.id), eq(vendorLedgerTransactions.transactionType, "PAYMENT")),
+			})) throw new PurchaseConflict("This bill has a payment. Resolve the payment before deleting the bill.");
 
 			// 1. Reverse stock quantities added by this purchase
 			const qtyByProd = new Map<string, number>();
@@ -152,19 +166,6 @@ export async function DELETE(
 			}
 
 			for (const [prodId, qty] of qtyByProd.entries()) {
-				await tx
-					.update(productBranchStock)
-					.set({
-						stockQuantity: sql`${productBranchStock.stockQuantity} - ${qty}`,
-						updatedAt: new Date(),
-					})
-					.where(
-						and(
-							eq(productBranchStock.productId, prodId),
-							eq(productBranchStock.branchId, purchase.branchId)
-						)
-					);
-
 				const updatedProdRows = await tx
 					.update(products)
 					.set({
@@ -241,6 +242,8 @@ export async function DELETE(
 			data: deletedInfo,
 		});
 	} catch (error: unknown) {
+	  if (error instanceof ClosedDay) return error.response();
+		if (error instanceof PurchaseConflict) return NextResponse.json({ success: false, error: error.message }, { status: 409 });
 		console.error("Error deleting purchase bill:", error);
 		return NextResponse.json(
 			{ success: false, error: "Failed to delete purchase bill" },
@@ -276,7 +279,7 @@ export async function PATCH(
 			vendorId,
 			invoiceNumber,
 			purchaseDate,
-			branchId,
+
 			paidAmount,
 			discountMode,
 			discountInput,
@@ -285,6 +288,7 @@ export async function PATCH(
 			items,
 		} = parsed.data;
 
+		const branchId = 'main';
 		const [vendorRecord, branchRecord] = await Promise.all([
 			db.query.vendors.findFirst({ where: eq(vendors.id, vendorId) }),
 			db.query.branches.findFirst({ where: eq(branches.id, branchId) }),
@@ -370,7 +374,7 @@ export async function PATCH(
 
 		const netTotal = Math.max(0, Number((subtotal - computedDiscount).toFixed(2)));
 		const cleanPaid = Math.max(0, Number(paidAmount.toFixed(2)));
-		if (cleanPaid > netTotal + 0.01) {
+		if (cleanPaid > netTotal) {
 			return NextResponse.json(
 				{
 					success: false,
@@ -383,12 +387,39 @@ export async function PATCH(
 		const paymentStatus = cleanPaid >= netTotal ? "Paid" : cleanPaid > 0 ? "Partial" : "Unpaid";
 		const effectiveDate = parseBackDateInput(purchaseDate);
 
-		const updated = await getTxDb().transaction(async (tx) => {
+		const updated = await financialChange('Purchase', key, authCheck.user.email, async (tx) => {
+			await tx.select({ id: purchases.id }).from(purchases)
+				.where(or(eq(purchases.id, key), eq(purchases.invoiceNumber, key))).for("update");
 			const existing = await tx.query.purchases.findFirst({
 				where: or(eq(purchases.id, key), eq(purchases.invoiceNumber, key)),
 				with: { items: true },
 			});
 			if (!existing) return null;
+			await checkOpenDays(tx, existing.purchaseDate, effectiveDate);
+
+			const payments = await tx.query.vendorLedgerTransactions.findMany({
+				where: and(eq(vendorLedgerTransactions.purchaseId, existing.id), eq(vendorLedgerTransactions.transactionType, "PAYMENT")),
+			});
+			const payment = payments[0];
+			if (payments.length > 1 || Number(payment?.amount ?? 0) !== Number(existing.paidAmount) ||
+				(payment && (payment.referenceNumber !== "PAY-" + existing.invoiceNumber ||
+				!["Cash", "Online / Bank"].includes(payment.paymentMode) || vendorId !== existing.vendorId))) {
+				throw new PurchaseConflict("Check the original payment and supplier before changing this bill.");
+			}
+			const paymentId = payment?.id ?? "VTX-" + crypto.randomUUID().slice(0, 12);
+			const links = payment ? await tx.query.bankTransactions.findMany({
+				where: eq(bankTransactions.referenceId, payment.id),
+			}) : [];
+			if (payment?.paymentMode === "Online / Bank") {
+				const bank = links[0];
+				if (links.length !== 1 || Number(bank.outflowAmount) !== Number(payment.amount) || !cleanPaid)
+					throw new PurchaseConflict("Check the original bank withdrawal before removing or changing this payment.");
+				await tx.update(bankTransactions).set({
+					outflowAmount: cleanPaid.toFixed(2), transactionDate: effectiveDate,
+					voucherNumber: "PAY-" + invoiceNumber, description: "Corrected purchase payment #" + invoiceNumber,
+				}).where(eq(bankTransactions.id, bank.id));
+				await rebuildBankAccountBalance(tx, bank.bankAccountId);
+			} else if (links.length) throw new PurchaseConflict("Check the payment method against the bank withdrawal.");
 
 			// 1. Reverse old stock from existing.branchId
 			const oldQtyByProd = new Map<string, number>();
@@ -399,18 +430,6 @@ export async function PATCH(
 			}
 			for (const [pid, q] of oldQtyByProd.entries()) {
 				await tx
-					.update(productBranchStock)
-					.set({
-						stockQuantity: sql`${productBranchStock.stockQuantity} - ${q}`,
-						updatedAt: new Date(),
-					})
-					.where(
-						and(
-							eq(productBranchStock.productId, pid),
-							eq(productBranchStock.branchId, existing.branchId)
-						)
-					);
-				await tx
 					.update(products)
 					.set({
 						totalStock: sql`${products.totalStock} - ${q}`,
@@ -419,35 +438,7 @@ export async function PATCH(
 					.where(eq(products.id, pid));
 			}
 
-			// 2. Apply new stock to branchId
-			const existingBranchRows = await tx
-				.select({ productId: productBranchStock.productId })
-				.from(productBranchStock)
-				.where(
-					and(
-						inArray(productBranchStock.productId, newProdIds),
-						eq(productBranchStock.branchId, branchId)
-					)
-				);
-			const existingBranchSet = new Set(existingBranchRows.map((r) => r.productId));
-
 			for (const [pid, agg] of newStockAgg.entries()) {
-				if (existingBranchSet.has(pid)) {
-					await tx
-						.update(productBranchStock)
-						.set({
-							stockQuantity: sql`${productBranchStock.stockQuantity} + ${agg.totalQty}`,
-							updatedAt: new Date(),
-						})
-						.where(and(eq(productBranchStock.productId, pid), eq(productBranchStock.branchId, branchId)));
-				} else {
-					await tx.insert(productBranchStock).values({
-						id: `stk-${crypto.randomUUID().slice(0, 12)}`,
-						productId: pid,
-						branchId,
-						stockQuantity: agg.totalQty,
-					});
-				}
 				const billDiscountRatio =
 					discountMode === "percent"
 						? discountableSubtotal > 0
@@ -537,13 +528,13 @@ export async function PATCH(
 				});
 				if (cleanPaid > 0) {
 					await tx.insert(vendorLedgerTransactions).values({
-						id: `VTX-${crypto.randomUUID().slice(0, 12)}`,
+						id: paymentId,
 						vendorId,
 						purchaseId: existing.id,
 						transactionType: "PAYMENT",
 						amount: cleanPaid.toFixed(2),
 						balanceAfter: postBal.toFixed(2),
-						paymentMode: "Cash / Bank",
+						paymentMode: payment?.paymentMode ?? "Cash",
 						referenceNumber: `PAY-${invoiceNumber}`,
 						proofAttachmentUrl: null,
 						description: `Payment against Bill #${invoiceNumber} [by ${authCheck.user.email}]`,
@@ -590,13 +581,13 @@ export async function PATCH(
 				});
 				if (cleanPaid > 0) {
 					await tx.insert(vendorLedgerTransactions).values({
-						id: `VTX-${crypto.randomUUID().slice(0, 12)}`,
+						id: paymentId,
 						vendorId,
 						purchaseId: existing.id,
 						transactionType: "PAYMENT",
 						amount: cleanPaid.toFixed(2),
 						balanceAfter: postBal.toFixed(2),
-						paymentMode: "Cash / Bank",
+						paymentMode: payment?.paymentMode ?? "Cash",
 						referenceNumber: `PAY-${invoiceNumber}`,
 						proofAttachmentUrl: null,
 						description: `Payment against Bill #${invoiceNumber} [by ${authCheck.user.email}]`,
@@ -671,6 +662,8 @@ export async function PATCH(
 			purchase: updated,
 		});
 	} catch (error: unknown) {
+	  if (error instanceof ClosedDay) return error.response();
+		if (error instanceof PurchaseConflict) return NextResponse.json({ success: false, error: error.message }, { status: 409 });
 		console.error("Error updating purchase bill:", error);
 		return NextResponse.json(
 			{ success: false, error: "Failed to update purchase bill" },

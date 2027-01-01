@@ -1,4 +1,5 @@
 "use client";
+import { submitOnce } from "@/lib/api/submit-once";
 
 import React, { useState, useEffect } from "react";
 import { Button } from "@/components/ui/button";
@@ -53,7 +54,7 @@ export function PurchaseEntryForm({ editPurchaseId }: PurchaseEntryFormProps = {
 	const [selectedVendorId, setSelectedVendorId] = useState<string>("");
 	const [billNumber, setBillNumber] = useState<string>("");
 	const [purchaseDate, setPurchaseDate] = useState<string>("");
-	const [branchId, setBranchId] = useState<BranchId>("main");
+	const branchId = "main";
 	const [paidAmount, setPaidAmount] = useState<number>(0);
 	const [paymentMode, setPaymentMode] = useState<"Cash" | "Online / Bank">("Cash");
 	const [bankAccounts, setBankAccounts] = useState<BankAccountItem[]>([]);
@@ -127,7 +128,6 @@ export function PurchaseEntryForm({ editPurchaseId }: PurchaseEntryFormProps = {
 					if (p.purchaseDate) {
 						setPurchaseDate(new Date(p.purchaseDate).toISOString().split("T")[0]);
 					}
-					if (p.branchId) setBranchId(p.branchId as BranchId);
 					setPaidAmount(Number(p.paidAmount || 0));
 					const mode = p.discountMode === "fixed" ? "fixed" : "percent";
 					setDiscountMode(mode);
@@ -536,11 +536,10 @@ export function PurchaseEntryForm({ editPurchaseId }: PurchaseEntryFormProps = {
 			const endpoint = isEditMode && editPurchaseId
 				? `/api/purchases/${encodeURIComponent(editPurchaseId)}`
 				: "/api/purchases";
-			const res = await fetch(endpoint, {
+			const res = await submitOnce(endpoint, {
 				method: isEditMode ? "PATCH" : "POST",
 				headers: {
 					"Content-Type": "application/json",
-					...(isEditMode ? {} : { "Idempotency-Key": crypto.randomUUID() }),
 				},
 				body: JSON.stringify({
 					vendorId: selectedVendorId,
@@ -608,7 +607,7 @@ export function PurchaseEntryForm({ editPurchaseId }: PurchaseEntryFormProps = {
 						</h1>
 						<p className="text-xs text-muted-foreground mt-0.5">
 							{isEditMode
-								? "Update vendor, discount, branch, or line items — stock & vendor Khata sync automatically"
+								? "Update vendor, discount, or line items — stock & vendor Khata sync automatically"
 								: "Record vendor invoices, upload factory spreadsheets, and automatically update warehouse inventory"}
 						</p>
 					</div>
@@ -744,7 +743,7 @@ export function PurchaseEntryForm({ editPurchaseId }: PurchaseEntryFormProps = {
 									disabled={isLoadingDeficit}
 									onClick={handleLoadDeficitStock}
 									className="h-8 px-3 gap-1.5 text-xs font-bold border-amber-500/40 bg-amber-500/10 text-amber-800 dark:text-amber-300 hover:bg-amber-500/20 cursor-pointer shrink-0"
-									title="Auto-load all items with minus/sold stock in the selected branch"
+									title="Auto-load all items with minus/sold stock in this shop"
 								>
 									{isLoadingDeficit ? (
 										<Loader2 className="size-3.5 animate-spin" />
@@ -1078,20 +1077,6 @@ export function PurchaseEntryForm({ editPurchaseId }: PurchaseEntryFormProps = {
 											/>
 										</div>
 									</div>
-									<div className="space-y-1">
-										<label className="text-[11px] font-semibold text-foreground">Receiving Branch *</label>
-										<select
-											value={branchId}
-											onChange={(e) => setBranchId(e.target.value as BranchId)}
-											className="w-full h-9 px-2 rounded-lg border text-xs bg-background focus:outline-none focus:ring-1 focus:ring-primary"
-										>
-											{BRANCHES.map((b) => (
-												<option key={b.id} value={b.id}>
-													{b.name}
-												</option>
-											))}
-										</select>
-									</div>
 								</div>
 							</div>
 
@@ -1193,6 +1178,7 @@ export function PurchaseEntryForm({ editPurchaseId }: PurchaseEntryFormProps = {
 											className="h-9 text-xs font-mono font-bold"
 										/>
 									</div>
+									{isEditMode && paidAmount > 0 && <p className="text-xs">Corrections keep the original payment method. New payments here use cash.</p>}
 									{!isEditMode && paidAmount > 0 && (
 										<div className="grid grid-cols-1 gap-2 pt-1">
 											<div className="space-y-1">

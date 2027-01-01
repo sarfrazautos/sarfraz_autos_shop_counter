@@ -38,7 +38,6 @@ import type { ProductItem } from "./types";
 
 interface ProductTableProps {
 	products: ProductItem[];
-	selectedBranch?: "all" | "main" | "branch-2" | "branch-3";
 	selectedIds: string[];
 	onToggleSelectAll: () => void;
 	onToggleSelectOne: (id: string) => void;
@@ -49,7 +48,6 @@ interface ProductTableProps {
 
 export function ProductTable({
 	products,
-	selectedBranch = "all",
 	selectedIds,
 	onToggleSelectAll,
 	onToggleSelectOne,
@@ -199,22 +197,8 @@ export function ProductTable({
 						{products.length > 0 ? (
 							products.map((product) => {
 								const isSelected = selectedIds.includes(product.id);
-								const saddarStock = product.branches.find((b) => b.branchId === "main")?.stock ?? 0;
-								const gulshanStock = product.branches.find((b) => b.branchId === "branch-2")?.stock ?? 0;
-								const dhaStock = product.branches.find((b) => b.branchId === "branch-3")?.stock ?? 0;
-								const activeStock =
-									selectedBranch === "all"
-										? product.totalStock
-										: product.branchSpecificStock ??
-										  (selectedBranch === "main"
-												? saddarStock
-												: selectedBranch === "branch-2"
-												? gulshanStock
-												: dhaStock);
-								const activeStatus: ProductItem["status"] =
-									selectedBranch === "all"
-										? product.status
-										: activeStock <= 0
+								const activeStock = product.totalStock;
+								const activeStatus: ProductItem["status"] = activeStock <= 0
 										? "Out of Stock"
 										: activeStock <= product.lowStockThreshold
 										? "Low Stock"

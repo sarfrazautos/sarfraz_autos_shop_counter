@@ -48,7 +48,7 @@ export async function GET(req: NextRequest) {
 
     // 3. Fetch branch nodes & real table count
     const [nodes, tableCountRes] = await Promise.all([
-      db.query.branchNodes.findMany(),
+      db.query.branchNodes.findMany({ where: (node, { eq }) => eq(node.branchId, 'main') }),
       db.execute(
         sql`SELECT count(*)::int AS cnt FROM information_schema.tables WHERE table_schema = 'public' AND table_type = 'BASE TABLE'`
       ),
@@ -65,7 +65,6 @@ export async function GET(req: NextRequest) {
       db.select({ count: sql<number>`count(*)` }).from(customers),
       db
         .select({
-          branchId: orders.branchId,
           count: sql<number>`count(*)`,
         })
         .from(orders)
@@ -76,9 +75,8 @@ export async function GET(req: NextRequest) {
             ne(orders.orderStatus, 'Cancelled')
           )
         )
-        .groupBy(orders.branchId),
+        ,
     ]);
-    const todayTxMap = new Map(todayByBranch.map((r) => [r.branchId, Number(r.count || 0)]));
 
     return NextResponse.json({
       success: true,
@@ -127,7 +125,7 @@ export async function GET(req: NextRequest) {
         pingLatency: `${n.pingLatencyMs}ms`,
         status: n.status,
         lastSync: n.lastSyncTime.toISOString(),
-        todayTransactions: todayTxMap.get(n.branchId) ?? 0,
+        todayTransactions: Number(todayByBranch[0]?.count ?? 0),
         syncHealth: n.syncHealth,
       })),
       timestamp: new Date().toISOString(),

@@ -1,3 +1,4 @@
+import { financialChange } from '@/lib/financial-history';
 import { requireAdmin } from '@/lib/session';
 import { NextRequest, NextResponse } from 'next/server';
 import { db } from '@/db';
@@ -40,7 +41,7 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: 
     const body = await req.json();
     const { name, contactPerson, phone, email, city, address, status } = body;
 
-    const [updated] = await db
+    const [updated] = await financialChange('Supplier', id, authCheck.user.email, tx => tx
       .update(vendors)
       .set({
         name: name?.trim(),
@@ -52,7 +53,7 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: 
         status: status || 'Active',
       })
       .where(eq(vendors.id, id))
-      .returning();
+      .returning());
 
     if (!updated) {
       return NextResponse.json({ error: 'Vendor not found' }, { status: 404 });
@@ -87,7 +88,7 @@ export async function DELETE(req: NextRequest, { params }: { params: Promise<{ i
       return NextResponse.json({ error: 'Vendor not found' }, { status: 404 });
     }
 
-    await db.delete(vendors).where(eq(vendors.id, id));
+    await financialChange('Supplier', id, authCheck.user.email, tx => tx.delete(vendors).where(eq(vendors.id, id)));
 
     return NextResponse.json({
       success: true,

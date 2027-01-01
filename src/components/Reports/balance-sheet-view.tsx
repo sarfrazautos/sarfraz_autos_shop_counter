@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+
 import { useQuery } from "@tanstack/react-query";
 import Link from "next/link";
 import {
@@ -19,21 +19,14 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 
 interface BalanceSheetData {
-	branchId: string;
-	branches: Array<{
-		branchId: string;
-		branchName: string;
-		shortName: string;
-		units: number;
-		costValue: number;
-		wholesaleValue: number;
-	}>;
 	summary: {
 		totalStockUnits: number;
 		totalStockCostValue: number;
 		totalStockWholesaleValue: number;
 		negativeStockItemsCount: number;
 		negativeStockUnits: number;
+		customerAdvances: number;
+		vendorAdvances: number;
 		totalVendorPayable: number;
 		activeVendorsWithPayable: number;
 		totalVendorsCount: number;
@@ -67,12 +60,11 @@ interface BalanceSheetData {
 }
 
 export function BalanceSheetView() {
-	const [branchId, setBranchId] = useState<string>("all");
 
 	const { data, isLoading, isFetching, refetch } = useQuery<{ success: boolean; data: BalanceSheetData }>({
-		queryKey: ["reports", "balance-sheet", branchId],
+		queryKey: ["reports", "balance-sheet"],
 		queryFn: async () => {
-			const res = await fetch(`/api/reports/balance-sheet?branchId=${encodeURIComponent(branchId)}`);
+			const res = await fetch("/api/reports/balance-sheet");
 			if (!res.ok) throw new Error("Failed to load balance sheet");
 			return res.json();
 		},
@@ -106,18 +98,6 @@ export function BalanceSheetView() {
 				</div>
 
 				<div className="flex items-center gap-2 flex-wrap print:hidden">
-					<select
-						value={branchId}
-						onChange={(e) => setBranchId(e.target.value)}
-						className="h-9 px-3 text-xs font-semibold rounded-lg border bg-background text-foreground focus:outline-none focus:ring-1 focus:ring-primary cursor-pointer"
-					>
-						<option value="all">All Branches (Combined)</option>
-						{report?.branches.map((b) => (
-							<option key={b.branchId} value={b.branchId}>
-								{b.branchName}
-							</option>
-						))}
-					</select>
 
 					<Button
 						type="button"
@@ -212,7 +192,7 @@ export function BalanceSheetView() {
 								Rs. {s.netPosition.toLocaleString()}
 							</div>
 							<p className="text-[11px] text-muted-foreground">
-								(Stock + Receivables + Courier + Cash: Rs. {(s.totalCashInHand || 0).toLocaleString()} + Bank: Rs. {(s.totalBankBalance || 0).toLocaleString()}) − Payables
+								(Stock + Receivables + Courier + Cash: Rs. {(s.totalCashInHand || 0).toLocaleString()} + Bank: Rs. {(s.totalBankBalance || 0).toLocaleString()}) + supplier advances Rs. {s.vendorAdvances.toLocaleString()} − payables − customer advances Rs. {s.customerAdvances.toLocaleString()}
 							</p>
 						</div>
 					</div>
@@ -231,32 +211,6 @@ export function BalanceSheetView() {
 							</Link>
 						</div>
 					)}
-
-					{/* BRANCH-WISE STOCK BREAKDOWN */}
-					<div className="rounded-2xl border bg-card p-4 sm:p-5 shadow-xs space-y-3">
-						<h3 className="text-xs font-bold uppercase tracking-wider text-muted-foreground flex items-center gap-2">
-							<Building2 className="size-4 text-primary" />
-							Branch-wise Stock Valuation
-						</h3>
-						<div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-							{report?.branches.map((b) => (
-								<div key={b.branchId} className="rounded-xl border bg-muted/20 p-3.5 space-y-1">
-									<div className="flex items-center justify-between">
-										<span className="font-bold text-xs text-foreground">{b.branchName}</span>
-										<Badge variant="secondary" className="text-[10px] font-mono">
-											{b.units.toLocaleString()} pcs
-										</Badge>
-									</div>
-									<div className="text-lg font-mono font-black text-foreground">
-										Rs. {Math.round(b.costValue).toLocaleString()}
-									</div>
-									<div className="text-[11px] text-muted-foreground">
-										Wholesale Value: Rs. {Math.round(b.wholesaleValue).toLocaleString()}
-									</div>
-								</div>
-							))}
-						</div>
-					</div>
 
 					{/* 2-COLUMN VENDOR PAYABLES & CUSTOMER RECEIVABLES */}
 					<div className="grid grid-cols-1 lg:grid-cols-2 gap-6">

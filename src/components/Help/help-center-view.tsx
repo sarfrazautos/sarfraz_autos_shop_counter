@@ -1,5 +1,6 @@
 "use client";
 
+import { BRANCH_DISPLAY_NAME } from "@/lib/branch-config";
 import { useState } from "react";
 import Link from "next/link";
 import {
@@ -40,9 +41,9 @@ const FAQS = [
 		category: "Price Updater",
 	},
 	{
-		question: "How does 3-branch stock distribution work?",
+		question: "How does this shop count stock?",
 		answer:
-			"Whenever you add or update a product's Total Stock quantity (e.g. 90 or 100), the system automatically divides the inventory equally among the 1st Branch (Saddar - Main Counter), 2nd Branch (Gulshan), and 3rd Branch (DHA). You can also manually adjust each branch count if one branch needs more stock.",
+			"Enter the full quantity here. Sending stock reduces this shop’s count. The receiving shop adds the pieces by importing the transfer file.",
 		category: "Inventory & Stock",
 	},
 	{
@@ -332,10 +333,10 @@ export function HelpCenterView() {
 				<div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-1">
 					<div className="p-2.5 rounded-lg border bg-card space-y-1">
 						<span className="text-[10px] text-muted-foreground uppercase tracking-wider block font-semibold">
-							Active Branches
+							Current shop
 						</span>
 						<p className="font-medium text-foreground text-xs">
-							Saddar (Main), Gulshan, DHA
+							{BRANCH_DISPLAY_NAME}
 						</p>
 					</div>
 

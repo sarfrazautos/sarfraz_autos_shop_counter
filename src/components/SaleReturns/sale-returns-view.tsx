@@ -1,4 +1,7 @@
 "use client";
+import { correctionFetch } from "@/lib/api/correction";
+import { useQueryClient } from "@tanstack/react-query";
+import { submitOnce } from "@/lib/api/submit-once";
 
 import React, { useState, useEffect, useMemo, useCallback, useRef } from "react";
 import { BRANCH_LABEL, BRAND_NAME_UPPER, BRAND_NAME_WITH_BRANCH, resolveBranchLabel } from "@/lib/branch-config";
@@ -100,6 +103,10 @@ interface SaleReturnRecord {
 	branchName: string;
 	returnType?: string;
 	refundMode: string;
+	courierCollectionStatus?: string;
+	refundResponsibility?: string;
+	courierAdjustmentAmount?: string;
+	bankAccountId?: string | null;
 	totalItems: number;
 	totalQuantity: number;
 	totalAmount: number;
@@ -119,7 +126,7 @@ interface SaleReturnRecord {
 }
 
 export function SaleReturnsView() {
-	const [branches, setBranches] = useState<BranchOption[]>([]);
+	const queryClient = useQueryClient();
 	const [customers, setCustomers] = useState<CustomerProfile[]>([]);
 	const [products, setProducts] = useState<ProductItem[]>([]);
 	const [returns, setReturns] = useState<SaleReturnRecord[]>([]);
@@ -140,10 +147,12 @@ export function SaleReturnsView() {
 	// Form state
 	const [invoiceLookup, setInvoiceLookup] = useState("");
 	const [isLookingUpInv, setIsLookingUpInv] = useState(false);
+	const [isCod, setIsCod] = useState(false);
+	const [courierAction, setCourierAction] = useState("");
 	const [linkedOrderId, setLinkedOrderId] = useState<string | null>(null);
 	const [linkedInvoiceNo, setLinkedInvoiceNo] = useState<string | null>(null);
 	const [customerId, setCustomerId] = useState<string>("walkin");
-	const [branchId, setBranchId] = useState<string>("main");
+	const branchId = "main";
 	const [isStaffUser, setIsStaffUser] = useState(false);
 	const [activeTab, setActiveTab] = useState<"returns" | "claims">("returns");
 	const [pendingClaimsCount, setPendingClaimsCount] = useState<number>(0);
@@ -174,7 +183,6 @@ export function SaleReturnsView() {
 	// Edit & Delete Dialog state
 	const [editingReturn, setEditingReturn] = useState<SaleReturnRecord | null>(null);
 	const [editCustomerId, setEditCustomerId] = useState("walkin");
-	const [editBranchId, setEditBranchId] = useState("main");
 	const [editReturnType, setEditReturnType] = useState<"Normal Return" | "Claim">("Normal Return");
 	const [editDeductReplacementStock, setEditDeductReplacementStock] = useState(false);
 	const [editRefundMode, setEditRefundMode] = useState<
@@ -239,7 +247,11 @@ export function SaleReturnsView() {
 				return;
 			}
 			const ord = json.data;
+			if (ord.status === "Cancelled") return toast.error("Cancelled invoices cannot be returned.");
+			setDeductReplacementStock(false);
 			setInvoiceLookup(ord.invoiceNumber || key);
+			setIsCod(ord.paymentMethod === "COD / Courier");
+			setCourierAction("");
 			setLinkedOrderId(ord.id);
 			setLinkedInvoiceNo(ord.invoiceNumber);
 			if (ord.customerId && ord.customerId !== "walkin") {
@@ -249,7 +261,6 @@ export function SaleReturnsView() {
 				setCustomerId("walkin");
 				setRefundMode("Cash Refund");
 			}
-			if (ord.branchId) setBranchId(ord.branchId);
 			const invSubtotal = Number(ord.subtotalAmount ?? ord.totalAmount ?? 0);
 			const invDiscount = Number(ord.discountAmount ?? 0);
 			const invDiscountable = Array.isArray(ord.items)
@@ -319,7 +330,7 @@ export function SaleReturnsView() {
 									bikeModel: it.bikeModel || "Universal",
 									unitRate: effectiveRate,
 									standardRate: stdRate,
-									quantity: paidQty,
+									quantity: paidQty + freeQty,
 									tradeScheme: scheme,
 									isNetScheme: isNet,
 									isFixedRate: Boolean(it.isFixedRate ?? catalogProd?.isFixedRate),
@@ -344,28 +355,15 @@ export function SaleReturnsView() {
 	useEffect(() => {
 		let cancelled = false;
 		Promise.all([
-			fetch("/api/branches").then((r) => r.json()),
 			fetch("/api/customers?all=true").then((r) => r.json()),
 			fetch("/api/products?all=true").then((r) => r.json()),
 			fetch("/api/auth/me").then((r) => r.json()),
 		])
-			.then(([bJson, cJson, pJson, meJson]) => {
+			.then(([cJson, pJson, meJson]) => {
 				if (cancelled) return;
 				const todayPkt = new Date(Date.now() + 5 * 60 * 60 * 1000).toISOString().split("T")[0];
 				setReturnDate((prev) => prev || todayPkt);
-				const staffBranch =
-					meJson?.success && meJson?.user?.userType === "staff" ? meJson.user.branchId : null;
-				if (staffBranch) {
-					setIsStaffUser(true);
-				}
-				if (bJson.success && Array.isArray(bJson.data)) {
-					setBranches(bJson.data);
-					if (staffBranch) {
-						setBranchId(staffBranch);
-					} else if (bJson.data.length > 0) {
-						setBranchId(bJson.data[0].id);
-					}
-				}
+				setIsStaffUser(meJson?.user?.userType === "staff");
 				const custList = cJson.data || cJson.customers;
 				if (Array.isArray(custList)) setCustomers(custList);
 				const prodList = pJson.data || pJson.products;
@@ -518,7 +516,6 @@ export function SaleReturnsView() {
 	const openEditReturnDialog = (ret: SaleReturnRecord) => {
 		setEditingReturn(ret);
 		setEditCustomerId(ret.customerId || "walkin");
-		setEditBranchId(ret.branchId || "main");
 		setEditReturnType(ret.returnType === "Claim" ? "Claim" : "Normal Return");
 		const wasReplacement =
 			ret.returnType === "Claim" &&
@@ -533,7 +530,7 @@ export function SaleReturnsView() {
 				? "Bank Refund"
 				: "Cash Refund"
 		);
-		setEditBankAccountId(bankAccounts[0]?.id || "");
+		setEditBankAccountId(ret.bankAccountId || "");
 		setEditReturnDate(ret.returnDate ? new Date(ret.returnDate).toISOString().split("T")[0] : "");
 		const grossSum = ret.items.reduce((s, i) => s + Number(i.unitRate || 0) * Number(i.quantity || 0), 0);
 		const inferredDisc = Math.max(0, Number((grossSum - Number(ret.totalAmount || 0)).toFixed(2)));
@@ -584,12 +581,9 @@ export function SaleReturnsView() {
 
 		setIsSavingEdit(true);
 		try {
-			const res = await fetch(`/api/sale-returns/${encodeURIComponent(editingReturn.id)}`, {
-				method: "PATCH",
-				headers: { "Content-Type": "application/json" },
-				body: JSON.stringify({
+			const payload = {
 					customerId: editCustomerId,
-					branchId: editBranchId,
+					branchId,
 					returnType: editReturnType,
 					deductReplacementStock: editReturnType === "Claim" ? editDeductReplacementStock : false,
 					refundMode: editRefundMode,
@@ -602,9 +596,19 @@ export function SaleReturnsView() {
 						quantity: Math.max(1, Math.round(it.quantity || 1)),
 						unitRate: Math.max(0, Number(it.unitRate || 0)),
 					})),
-				}),
+			};
+			const submit = (confirmedAmount?: number) => correctionFetch(`/api/sale-returns/${encodeURIComponent(editingReturn.id)}`, {
+				method: "PATCH",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({ ...payload, confirmedAmount }),
 			});
-			const json = await res.json();
+			let res = await submit();
+			let json = await res.json();
+			if (!res.ok && typeof json.confirmedAmount === "number") {
+				if (!window.confirm(json.error)) return;
+				res = await submit(json.confirmedAmount);
+				json = await res.json();
+			}
 			if (!res.ok || !json.success) {
 				throw new Error(json.error || "Failed to update sale return");
 			}
@@ -630,7 +634,7 @@ export function SaleReturnsView() {
 		if (!deleteTarget) return;
 		setIsDeletingReturn(true);
 		try {
-			const res = await fetch(`/api/sale-returns/${encodeURIComponent(deleteTarget.id)}`, {
+			const res = await correctionFetch(`/api/sale-returns/${encodeURIComponent(deleteTarget.id)}`, {
 				method: "DELETE",
 			});
 			const json = await res.json();
@@ -665,25 +669,31 @@ export function SaleReturnsView() {
 			toast.error("All returned item quantities must be greater than 0.");
 			return;
 		}
-		if (refundMode === "Ledger Credit" && customerId === "walkin") {
+		const needsDecision = isCod && refundMode !== "Stock Replacement";
+		if (needsDecision && !courierAction) return toast.error("Confirm what happened to the delivery payment.");
+		const courierHandles = needsDecision && courierAction !== "Shop refund";
+		if (needsDecision && !window.confirm((courierHandles ? courierAction + ". Reduce courier dues using the proportional fee." : "The buyer paid the courier. The shop will issue " + refundMode + ".") + " Posted courier returns cannot be edited or deleted. Continue?")) return;
+		if (!courierHandles && refundMode === "Ledger Credit" && customerId === "walkin") {
 			toast.error("Walk-in returns must use Cash Refund, Bank Refund, or Stock Replacement.");
 			return;
 		}
 
+		if (invoiceLookup.trim().replace(/^#/, "") !== (linkedInvoiceNo || "")) {
+			toast.error("Load the invoice before saving or clear the invoice field for an unlinked return.");
+			return;
+		}
 		setIsSubmitting(true);
 		try {
-			const res = await fetch("/api/sale-returns", {
-				method: "POST",
-				headers: { "Content-Type": "application/json" },
-				body: JSON.stringify({
+			const payload = {
 					orderId: linkedOrderId,
 					invoiceNumber: linkedInvoiceNo,
 					customerId,
 					branchId,
 					returnType,
 					deductReplacementStock: returnType === "Claim" ? deductReplacementStock : false,
-					refundMode,
-					bankAccountId: refundMode === "Bank Refund" ? selectedBankId || null : null,
+					refundMode: courierHandles ? "Courier Return" : refundMode,
+					courierAction: needsDecision ? courierAction : undefined,
+					bankAccountId: !courierHandles && refundMode === "Bank Refund" ? selectedBankId || null : null,
 					returnDate: returnDate || undefined,
 					reason: reason || undefined,
 					discountAmount,
@@ -692,17 +702,30 @@ export function SaleReturnsView() {
 						quantity: c.quantity,
 						unitRate: c.unitRate,
 					})),
-				}),
+			};
+			const submit = (confirmedAmount?: number) => submitOnce("/api/sale-returns", {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({ ...payload, confirmedAmount }),
 			});
-			const json = await res.json();
+			let res = await submit();
+			let json = await res.json();
+			if (!res.ok && typeof json.confirmedAmount === "number") {
+				if (!window.confirm(json.error)) return;
+				res = await submit(json.confirmedAmount);
+				json = await res.json();
+			}
 			if (!res.ok || !json.success) {
 				throw new Error(json.error || "Failed to save sale return");
 			}
+			void queryClient.invalidateQueries({ queryKey: ["couriers"] });
 			toast.success(json.message || "Sale return recorded!");
 			const wasClaim = returnType === "Claim";
 			setCart([]);
 			setReason("");
 			setDiscountInput("");
+			setIsCod(false);
+			setCourierAction("");
 			setLinkedOrderId(null);
 			setLinkedInvoiceNo(null);
 			setInvoiceLookup("");
@@ -821,7 +844,7 @@ export function SaleReturnsView() {
 						</h1>
 					</div>
 					<p className="text-xs text-muted-foreground mt-0.5">
-						Process returned spare parts, add quantities back to branch stock, or log damaged items to Claim Pool
+						Process returned spare parts, add quantities back to shop stock, or log damaged items to Claim Pool
 					</p>
 				</div>
 				<div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
@@ -987,8 +1010,8 @@ export function SaleReturnsView() {
 									</td>
 								</tr>
 							) : (
-								cart.map((item) => (
-									<tr key={item.productId} className="hover:bg-muted/20">
+								cart.map((item, lineIndex) => (
+									<tr key={item.productId + "-" + lineIndex} className="hover:bg-muted/20">
 										<td className="py-2.5 px-3">
 											<div className="font-semibold text-foreground">{item.productName}</div>
 											<div className="text-[10px] text-muted-foreground">
@@ -1045,8 +1068,7 @@ export function SaleReturnsView() {
 													const cleaned = e.target.value.replace(/[^0-9.]/g, "");
 													const val = cleaned === "" ? 0 : parseFloat(cleaned) || 0;
 													setCart((prev) =>
-														prev.map((c) =>
-															c.productId === item.productId ? { ...c, unitRate: val } : c
+														prev.map((c, index) => index === lineIndex ? { ...c, unitRate: val } : c
 														)
 													);
 												}}
@@ -1063,8 +1085,7 @@ export function SaleReturnsView() {
 													const cleaned = e.target.value.replace(/[^0-9]/g, "");
 													const val = cleaned === "" ? 0 : parseInt(cleaned, 10) || 0;
 													setCart((prev) =>
-														prev.map((c) =>
-															c.productId === item.productId ? { ...c, quantity: val } : c
+														prev.map((c, index) => index === lineIndex ? { ...c, quantity: val } : c
 														)
 													);
 												}}
@@ -1080,7 +1101,7 @@ export function SaleReturnsView() {
 											<button
 												type="button"
 												onClick={() =>
-													setCart((prev) => prev.filter((c) => c.productId !== item.productId))
+													setCart((prev) => prev.filter((_, index) => index !== lineIndex))
 												}
 												className="text-muted-foreground hover:text-rose-600 p-1 cursor-pointer"
 											>
@@ -1137,9 +1158,9 @@ export function SaleReturnsView() {
 								<p className="text-[10px] text-muted-foreground">
 									{returnType === "Claim"
 										? deductReplacementStock
-											? "Broken piece goes to Claim Pool AND replacement piece is deducted from branch stock."
+											? "Broken piece goes to Claim Pool AND replacement piece is deducted from shop stock."
 											: "Logged to Claim Pool for company replacement — sellable stock is NOT changed."
-										: "Restores returned quantities back to branch sellable stock."}
+										: "Restores returned quantities back to shop sellable stock."}
 								</p>
 								{returnType === "Claim" && (
 									<label className="mt-2 flex items-start gap-2 rounded-lg border border-amber-500/40 bg-amber-500/10 p-2.5 cursor-pointer select-none">
@@ -1159,7 +1180,7 @@ export function SaleReturnsView() {
 										/>
 										<div className="space-y-0.5">
 											<span className="text-[11px] font-bold text-amber-900 dark:text-amber-200 block leading-tight">
-												Replacement given from new stock (minus from branch stock)
+												Replacement given from new stock (minus from shop stock)
 											</span>
 											<span className="text-[10px] text-amber-800/80 dark:text-amber-300/80 block leading-snug">
 												Check this when handing a brand-new piece from shelf stock (walk-in or credit).
@@ -1188,23 +1209,6 @@ export function SaleReturnsView() {
 										}
 									}}
 								/>
-							</div>
-							<div className="space-y-1">
-								<label className="text-[11px] font-semibold text-foreground">Return to Branch *</label>
-								<select
-									value={branchId}
-									disabled={isStaffUser}
-									onChange={(e) => {
-										if (!isStaffUser) setBranchId(e.target.value);
-									}}
-									className="w-full h-9 px-2.5 rounded-lg border text-xs bg-background font-semibold disabled:opacity-70"
-								>
-									{branches.map((b) => (
-										<option key={b.id} value={b.id}>
-											{b.shortName} — {b.name}
-										</option>
-									))}
-								</select>
 							</div>
 							<div className="space-y-1">
 								<label className="text-[11px] font-semibold text-foreground">Return Date</label>
@@ -1253,6 +1257,18 @@ export function SaleReturnsView() {
 						<h3 className="font-heading font-bold text-sm text-foreground">
 							Refund Summary &amp; Action
 						</h3>
+						{isCod && refundMode !== "Stock Replacement" && <label className="block text-xs font-semibold">
+							Delivery payment
+							<select className="block w-full rounded border bg-background p-2" value={courierAction} onChange={e => setCourierAction(e.target.value)}>
+								<option value="">Choose what happened</option>
+								<option>Not collected</option>
+								<option>Courier refunded</option>
+								<option value="Shop refund">Buyer paid courier, shop refunds buyer</option>
+							</select>
+							{courierAction && courierAction !== "Shop refund" && <span>Reduce courier dues after reversing the proportional fee. No shop refund or customer credit.</span>}
+							{courierAction === "Shop refund" && <span>Courier dues stay unchanged. Choose how the shop refunds the customer.</span>}
+						</label>}
+						{(!isCod || courierAction === "Shop refund" || refundMode === "Stock Replacement") && (<>
 						<div className="space-y-1">
 							<label className="text-[11px] font-semibold text-foreground">Refund / Adjustment *</label>
 							<select
@@ -1264,9 +1280,7 @@ export function SaleReturnsView() {
 										| "Bank Refund"
 										| "Stock Replacement";
 									setRefundMode(nextMode);
-									if (nextMode === "Stock Replacement") {
-										setDeductReplacementStock(true);
-									}
+									setDeductReplacementStock(nextMode === "Stock Replacement");
 								}}
 								className="w-full h-9 px-2.5 rounded-lg border text-xs bg-background font-semibold"
 							>
@@ -1280,7 +1294,8 @@ export function SaleReturnsView() {
 								<option value="Bank Refund">Bank Refund</option>
 							</select>
 						</div>
-						{refundMode === "Bank Refund" && (
+						</>)}
+						{(!isCod || courierAction === "Shop refund") && refundMode === "Bank Refund" && (
 							<div className="space-y-1">
 								<label className="text-[11px] font-semibold text-foreground">
 									Select Bank Account (for Refund Outflow)
@@ -1515,7 +1530,7 @@ export function SaleReturnsView() {
 										<td className="py-3 px-3">
 											<div className="font-semibold text-foreground">{ret.customerName}</div>
 											<div className="text-[10px] text-muted-foreground">
-												{ret.branchName} • {ret.refundMode}
+												{ret.branchName} • {ret.refundMode}{ret.courierCollectionStatus && <span> · {ret.courierCollectionStatus} · Refund by {ret.refundResponsibility} · Courier reduction Rs. {ret.courierAdjustmentAmount}</span>}
 												{ret.invoiceNumber ? ` • Inv #${ret.invoiceNumber}` : ""}
 											</div>
 										</td>
@@ -1563,7 +1578,7 @@ export function SaleReturnsView() {
 													<FileDown className="size-3" />
 													PDF
 												</Button>
-												{!isStaffUser && (
+												{!isStaffUser && !ret.courierCollectionStatus && (
 													<>
 														<Button
 															type="button"
@@ -1689,7 +1704,7 @@ export function SaleReturnsView() {
 							Edit Sale Return #{editingReturn?.returnNumber}
 						</DialogTitle>
 						<DialogDescription className="text-xs">
-							Update returned items, quantities, rates, refund mode, or branch. Stock and customer Khata adjust automatically.
+							Update returned items, quantities, rates, or refund mode. Stock and customer Khata adjust automatically.
 						</DialogDescription>
 					</DialogHeader>
 
@@ -1707,20 +1722,6 @@ export function SaleReturnsView() {
 										}
 									}}
 								/>
-							</div>
-							<div className="space-y-1">
-								<label className="text-[11px] font-semibold">Branch</label>
-								<select
-									value={editBranchId}
-									onChange={(e) => setEditBranchId(e.target.value)}
-									className="w-full h-9 px-2.5 rounded-lg border text-xs bg-background font-semibold"
-								>
-									{branches.map((b) => (
-										<option key={b.id} value={b.id}>
-											{b.shortName} — {b.name}
-										</option>
-									))}
-								</select>
 							</div>
 							<div className="space-y-1">
 								<label className="text-[11px] font-semibold">Return Type</label>
@@ -1753,9 +1754,7 @@ export function SaleReturnsView() {
 											| "Bank Refund"
 											| "Stock Replacement";
 										setEditRefundMode(nextMode);
-										if (nextMode === "Stock Replacement") {
-											setEditDeductReplacementStock(true);
-										}
+										setEditDeductReplacementStock(nextMode === "Stock Replacement");
 									}}
 									className="w-full h-9 px-2.5 rounded-lg border text-xs bg-background font-semibold"
 								>
@@ -1786,7 +1785,7 @@ export function SaleReturnsView() {
 										className="mt-0.5 size-3.5 accent-amber-600 cursor-pointer"
 									/>
 									<span className="text-[11px] font-semibold text-amber-900 dark:text-amber-200 leading-snug">
-										Replacement given from new stock (minus from branch sellable stock)
+										Replacement given from new stock (minus from shop sellable stock)
 									</span>
 								</label>
 							)}

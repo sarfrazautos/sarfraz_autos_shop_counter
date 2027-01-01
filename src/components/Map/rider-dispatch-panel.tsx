@@ -115,10 +115,28 @@ export function RiderDispatchPanel() {
         },
     });
 
-    const handleCopyLink = (rider: RiderItem) => {
-        const origin = typeof window !== "undefined" ? window.location.origin : "";
-        const url = `${origin}/rider/${rider.id}`;
-        navigator.clipboard.writeText(url);
+    async function changeLink(rider: RiderItem, action: "replace" | "revoke") {
+        if (!window.confirm(action === "replace" ? "Create a 24-hour link? This stops all previous links for this rider." : "Stop all tracking links for this rider?")) return;
+        try {
+            const res = await fetch("/api/riders/" + encodeURIComponent(rider.id) + "/link", {
+                method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action })
+            });
+            if (!res.ok) throw new Error();
+            if (action === "revoke") {
+                toast.add({ title: "Tracking links stopped", type: "success" });
+                return;
+            }
+            return window.location.origin + "/rider/" + encodeURIComponent(rider.id) + "#token=" + (await res.json()).token;
+        } catch {
+            toast.add({ title: "Could not update tracking link", type: "error" });
+        }
+    }
+
+    const handleCopyLink = async (rider: RiderItem) => {
+        const url = await changeLink(rider, "replace");
+        if (!url) return;
+        try { await navigator.clipboard.writeText(url); }
+        catch { window.prompt("Copy this private link", url); return; }
         setCopiedRiderId(rider.id);
         setTimeout(() => setCopiedRiderId(null), 2500);
 
@@ -129,9 +147,9 @@ export function RiderDispatchPanel() {
         });
     };
 
-    const handleWhatsAppLink = (rider: RiderItem) => {
-        const origin = typeof window !== "undefined" ? window.location.origin : "";
-        const link = `${origin}/rider/${rider.id}`;
+    const handleWhatsAppLink = async (rider: RiderItem) => {
+        const link = await changeLink(rider, "replace");
+        if (!link) return;
         const cleanPhone = rider.phone.replace(/[^0-9]/g, "");
         const formattedPhone = cleanPhone.startsWith("0")
             ? `92${cleanPhone.slice(1)}`
@@ -141,7 +159,7 @@ export function RiderDispatchPanel() {
             `Assalam-o-Alaikum ${rider.name},\n\nPlease open your Sarfraz Autos Live Delivery Tracking link and tap "START LIVE TRACKING":\n👉 ${link}\n\nKeep this tab open while on delivery.`
         );
 
-        window.open(`https://wa.me/${formattedPhone}?text=${message}`, "_blank", "noopener,noreferrer");
+        window.location.assign(`https://wa.me/${formattedPhone}?text=${message}`);
     };
 
     const handleCreateRider = (e: React.FormEvent) => {
@@ -383,7 +401,7 @@ export function RiderDispatchPanel() {
                                     </a>
                                 </div>
 
-                                {/* Full Width Delete Rider Button (shadcn destructive) */}
+                                <Button variant="outline" size="sm" onClick={() => changeLink(r, "revoke")}>Stop tracking links</Button>
                                 <Button
                                     variant="destructive"
                                     size="sm"

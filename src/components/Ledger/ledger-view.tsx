@@ -1,4 +1,5 @@
 "use client";
+import { correctionFetch } from "@/lib/api/correction";
 
 import { useState, useMemo, useEffect, useRef } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
@@ -464,7 +465,7 @@ export function LedgerView() {
 	}, [currentAccount]);
 
 	const totalCredits = useMemo(() => {
-		return currentAccount.transactions.reduce((sum, tx) => sum + tx.credit, 0);
+		return currentAccount.transactions.filter(tx => tx.type !== "Opening Balance").reduce((sum, tx) => sum + tx.credit, 0);
 	}, [currentAccount]);
 
 	// Credit limit utilization %
@@ -585,12 +586,21 @@ export function LedgerView() {
 
 		// KPI Summary Line
 		doc.setFont("helvetica", "bold");
-		doc.text(`Opening: Rs. ${currentAccount.openingBalance.toLocaleString()}`, 14, 48);
-		doc.text(`Total Billed (Dr): Rs. ${totalDebits.toLocaleString()}`, 65, 48);
-		doc.text(`Total Paid (Cr): Rs. ${totalCredits.toLocaleString()}`, 122, 48);
-		doc.setTextColor(180, 20, 20);
-		doc.text(`Net Due: Rs. ${currentAccount.currentBalance.toLocaleString()}`, 196, 48, { align: "right" });
-		doc.setTextColor(0, 0, 0);
+		const entries = filteredTransactions.filter(tx => tx.type !== "Opening Balance");
+		const opening = currentAccount.transactions.reduce((sum, tx) =>
+			fromDate && tx.date.slice(0, 10) < fromDate && tx.type !== "Opening Balance"
+				? sum + tx.debit - tx.credit : sum, currentAccount.openingBalance);
+		const debit = entries.reduce((sum, tx) => sum + tx.debit, 0);
+		const credit = entries.reduce((sum, tx) => sum + tx.credit, 0);
+		doc.setFontSize(8);
+		doc.text("Debits Rs. " + debit.toLocaleString(), 70, 48);
+		doc.text("Credits Rs. " + credit.toLocaleString(), 120, 48);
+		if (searchFilter.trim()) {
+			doc.text("Search results", 14, 48);
+		} else {
+			doc.text("Opening Rs. " + opening.toLocaleString(), 14, 48);
+			doc.text("Closing Rs. " + (opening + debit - credit).toLocaleString(), 196, 48, { align: "right" });
+		}
 
 		const agingEntries = currentAccount.transactions
 			.map((tx) => {
@@ -611,7 +621,7 @@ export function LedgerView() {
 		doc.setFont("helvetica", "bold");
 		doc.setTextColor(71, 85, 105);
 		doc.text(
-			`Aging: 0-7d: Rs. ${aging.bucket0To7.toLocaleString()} | 8-15d: Rs. ${aging.bucket8To15.toLocaleString()} | 16-22d: Rs. ${aging.bucket16To22.toLocaleString()} | 23-28d: Rs. ${aging.bucket23To28.toLocaleString()} | 28+d: Rs. ${aging.bucketAbove28.toLocaleString()}`,
+			`Current account aging: 0-7d: Rs. ${aging.bucket0To7.toLocaleString()} | 8-15d: Rs. ${aging.bucket8To15.toLocaleString()} | 16-22d: Rs. ${aging.bucket16To22.toLocaleString()} | 23-28d: Rs. ${aging.bucket23To28.toLocaleString()} | 28+d: Rs. ${aging.bucketAbove28.toLocaleString()}`,
 			14,
 			53.5
 		);
@@ -664,8 +674,8 @@ export function LedgerView() {
 			`*Recovery Officer:* ${currentAccount.salesman}\n` +
 			`*Statement Date:* ${new Date().toLocaleDateString("en-GB")}\n\n` +
 			`*Opening Balance:* Rs. ${currentAccount.openingBalance.toLocaleString()}\n` +
-			`*Total Purchases (Dr):* Rs. ${totalDebits.toLocaleString()}\n` +
-			`*Total Payments (Cr):* Rs. ${totalCredits.toLocaleString()}\n` +
+			`*Total debits (including payouts):* Rs. ${totalDebits.toLocaleString()}\n` +
+			`*Total credits (including returns):* Rs. ${totalCredits.toLocaleString()}\n` +
 			`━━━━━━━━━━━━━━━━━━━━━━━━━\n` +
 			`*NET OUTSTANDING DUES:* Rs. ${currentAccount.currentBalance.toLocaleString()}\n` +
 			`━━━━━━━━━━━━━━━━━━━━━━━━━\n` +
@@ -1277,7 +1287,7 @@ export function LedgerView() {
 						{/* Total Invoiced (Debits) */}
 						<div className="rounded-2xl border bg-card p-4 shadow-xs space-y-1">
 							<span className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground block">
-								Total Invoiced (Debits +)
+								Account debits (+)
 							</span>
 							<div className="flex items-baseline justify-between">
 								<span className="text-2xl font-mono font-black text-rose-600 dark:text-rose-400">
@@ -1285,13 +1295,13 @@ export function LedgerView() {
 								</span>
 								<ArrowUpRight className="size-4 text-rose-600" />
 							</div>
-							<p className="text-[11px] text-muted-foreground">New spare parts billed to account</p>
+							<p className="text-[11px] text-muted-foreground">Invoices and payouts</p>
 						</div>
 
 						{/* Total Recovered (Credits) */}
 						<div className="rounded-2xl border bg-card p-4 shadow-xs space-y-1">
 							<span className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground block">
-								Total Recovered (Credits -)
+								Account credits (-)
 							</span>
 							<div className="flex items-baseline justify-between">
 								<span className="text-2xl font-mono font-black text-emerald-600 dark:text-emerald-400">
@@ -1299,7 +1309,7 @@ export function LedgerView() {
 								</span>
 								<ArrowDownLeft className="size-4 text-emerald-600" />
 							</div>
-							<p className="text-[11px] text-muted-foreground">Cash received by salesmen & banks</p>
+							<p className="text-[11px] text-muted-foreground">Includes returns and adjustments</p>
 						</div>
 
 						{/* Net Outstanding Balance */}
@@ -1565,8 +1575,8 @@ export function LedgerView() {
 								Showing running ledger for <strong>{currentAccount.name}</strong>
 							</span>
 							<div className="flex items-center gap-6 font-mono">
-								<span>Total Billed: <strong className="text-rose-600 font-bold">Rs. {totalDebits.toLocaleString()}</strong></span>
-								<span>Total Paid: <strong className="text-emerald-600 font-bold">Rs. {totalCredits.toLocaleString()}</strong></span>
+								<span>Account debits: <strong className="text-rose-600 font-bold">Rs. {totalDebits.toLocaleString()}</strong></span>
+								<span>Account credits: <strong className="text-emerald-600 font-bold">Rs. {totalCredits.toLocaleString()}</strong></span>
 								<span>Current Dues: <strong className="text-foreground font-black text-sm">Rs. {currentAccount.currentBalance.toLocaleString()}</strong></span>
 							</div>
 						</div>
@@ -1978,7 +1988,7 @@ export function LedgerView() {
 								if (!deleteTargetTx) return;
 								setIsDeletingTx(true);
 								try {
-									const res = await fetch(
+									const res = await correctionFetch(
 										`/api/customers/${encodeURIComponent(currentAccount.id)}/ledger?txId=${encodeURIComponent(deleteTargetTx.id)}`,
 										{ method: "DELETE" }
 									);

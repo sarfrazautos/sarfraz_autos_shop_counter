@@ -421,8 +421,7 @@ export function AttendanceTable({
 										<Button
 											aria-label="Delete Attendance Entry"
 											className="h-8 w-8 text-muted-foreground hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-950/30 cursor-pointer"
-											disabled={busy}
-											onClick={() => setStaffToDelete(record)}
+											disabled={busy || record.status === "unmarked"} onClick={() => setStaffToDelete(record)}
 											size="icon"
 											variant="outline"
 										/>

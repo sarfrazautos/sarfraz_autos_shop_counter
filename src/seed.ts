@@ -3,7 +3,6 @@ import { db } from './db';
 import {
   branches,
   products,
-  productBranchStock,
   customers,
   orders,
   orderItems,
@@ -44,8 +43,8 @@ async function seed() {
       .onConflictDoNothing();
   }
 
-  // 2. Seed Products & Branch Stock
-  console.log('Seeding products and branch stocks...');
+  // 2. Seed products
+  console.log('Seeding products...');
   for (const p of INITIAL_PRODUCTS) {
     await db
       .insert(products)
@@ -67,18 +66,6 @@ async function seed() {
       })
       .onConflictDoNothing();
 
-    // Insert 3 branch stocks for this product
-    for (const bs of p.branches) {
-      await db
-        .insert(productBranchStock)
-        .values({
-          id: `pbs_${p.id}_${bs.branchId}`,
-          productId: p.id,
-          branchId: bs.branchId,
-          stockQuantity: bs.stock,
-        })
-        .onConflictDoNothing();
-    }
   }
 
   // 3. Seed Customers
@@ -214,7 +201,7 @@ async function seed() {
         role: m.role,
         email: m.email,
         phone: m.phone,
-        branchId: m.branchId,
+        branchId: 'main',
         avatarUrl: m.avatarUrl,
         status: m.status,
       })
@@ -229,7 +216,7 @@ async function seed() {
       .values({
         id: a.id,
         employeeId: a.employeeId,
-        branchId: a.branchId,
+        branchId: 'main',
         attendanceDate: '2026-11-15',
         status: a.status,
         checkInTime: a.checkInTime,
@@ -306,24 +293,6 @@ async function seed() {
       counterName: 'Saddar Head Office Main Terminal',
       ipAddress: '192.168.1.10',
       pingLatencyMs: 12,
-      status: 'online',
-      syncHealth: 'Fully Operational',
-    },
-    {
-      id: 'branch-2',
-      branchId: 'branch-2',
-      counterName: 'Gulshan Branch Counter #1',
-      ipAddress: '192.168.2.15',
-      pingLatencyMs: 24,
-      status: 'online',
-      syncHealth: 'Fully Operational',
-    },
-    {
-      id: 'branch-3',
-      branchId: 'branch-3',
-      counterName: 'DHA Express Counter #1',
-      ipAddress: '192.168.3.22',
-      pingLatencyMs: 18,
       status: 'online',
       syncHealth: 'Fully Operational',
     },

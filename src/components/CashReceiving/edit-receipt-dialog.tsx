@@ -126,6 +126,7 @@ export function EditReceiptDialog({
 
 	const handleSave = async (e: React.FormEvent) => {
 		e.preventDefault();
+		if (isSaving || isUploading) return;
 		setError(null);
 
 		if (!Number.isFinite(amountNumber) || amountNumber <= 0) {

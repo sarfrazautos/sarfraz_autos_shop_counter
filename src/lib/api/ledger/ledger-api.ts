@@ -1,3 +1,4 @@
+import { submitOnce } from "@/lib/api/submit-once";
 import type { CustomerLedgerAccount, LedgerTransaction } from '@/components/Ledger/types';
 
 export interface LedgerAccountsResponse {
@@ -90,7 +91,7 @@ export async function addLedgerTransaction(
     transactionDate?: string;
   }
 ): Promise<{ success: boolean; data: any; message?: string }> {
-  const res = await fetch(`/api/customers/${encodeURIComponent(customerId)}/ledger`, {
+  const res = await submitOnce(`/api/customers/${encodeURIComponent(customerId)}/ledger`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload),

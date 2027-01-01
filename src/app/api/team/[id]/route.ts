@@ -65,7 +65,7 @@ export async function PUT(
     if (role !== undefined) updatePayload.role = role;
     if (email !== undefined) updatePayload.email = email;
     if (phone !== undefined) updatePayload.phone = phone;
-    if (branchId !== undefined) updatePayload.branchId = branchId;
+    if (branchId !== undefined) updatePayload.branchId = 'main';
     if (status !== undefined) updatePayload.status = status;
     if (avatarUrl !== undefined) updatePayload.avatarUrl = avatarUrl;
 
@@ -105,6 +105,9 @@ export async function DELETE(
       );
     }
 
+    if (await db.query.attendanceRecords.findFirst({ where: (record, { eq }) => eq(record.employeeId, id) })) {
+      return NextResponse.json({ success: false, error: 'Employee has attendance history. Disable the login in Staff Access instead.' }, { status: 409 });
+    }
     await db.delete(teamMembers).where(eq(teamMembers.id, id));
 
     return NextResponse.json({

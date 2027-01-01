@@ -1,9 +1,11 @@
 "use client";
 
+import { BRANCH_DISPLAY_NAME } from "@/lib/branch-config";
 import { useState, useMemo, useEffect } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { queryKeys } from "@/lib/query-keys";
-import { fetchAttendanceRecords, markAttendance } from "@/lib/api/attendance/attendance-api";
+import { fetchTeamMembers } from "@/lib/api/team/team-api";
+import { fetchTodayAttendance, markAttendance } from "@/lib/api/attendance/attendance-api";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -33,17 +35,11 @@ export function AttendanceView() {
 	const [isMarkingAll, setIsMarkingAll] = useState(false);
 	const [todayDateString, setTodayDateString] = useState("Today's Roster");
 
+	const { data: team } = useQuery({ queryKey: queryKeys.team.all, queryFn: () => fetchTeamMembers() });
 	const { data: attData } = useQuery({
-		queryKey: queryKeys.attendance.list({
-			branchId: selectedBranch,
-			status: selectedStatus,
-		}),
-		queryFn: () =>
-			fetchAttendanceRecords({
-				branchId: selectedBranch,
-				status: selectedStatus,
-			}),
-		staleTime: 1000 * 15,
+		queryKey: [...queryKeys.attendance.all, "today"],
+		queryFn: fetchTodayAttendance,
+		refetchInterval: 60000,
 	});
 
 	const [records, setRecords] = useState<AttendanceRecord[]>([]);
@@ -51,26 +47,30 @@ export function AttendanceView() {
 	useEffect(() => {
 		if (attData?.data) {
 			setRecords(
-				attData.data.map((r) => ({
+				[...(team?.data ?? []).filter(m => !attData.data.some(a => a.employeeId === m.id)).map(m => ({
+					id: "pending-" + m.id, employeeId: m.id, employeeName: m.name, employeeRole: m.role,
+					branchId: "main" as const, branchName: BRANCH_DISPLAY_NAME, status: "unmarked" as const,
+					checkInTime: "--", checkOutTime: "--", shiftTiming: "--", notes: "", overtimeHours: 0,
+				})), ...attData.data.map((r) => ({
 					id: r.id,
 					employeeId: r.employeeId,
 					employeeName: r.name,
 					employeeRole: r.role,
-					branchId: (r.branchId || (r.branch.includes("Saddar") ? "main" : r.branch.includes("Gulshan") ? "branch-2" : "branch-3")) as any,
-					branchName: r.branch,
+					branchId: "main" as const, branchName: BRANCH_DISPLAY_NAME,
 					status: r.status as AttendanceStatus,
 					checkInTime: r.checkIn,
 					checkOutTime: r.checkOut,
 					shiftTiming: r.shift,
 					notes: r.notes,
 					overtimeHours: r.overtime,
-				}))
+				}))]
 			);
 		}
-	}, [attData]);
+	}, [attData, team]);
 
 	const markMutation = useMutation({
 		mutationFn: (payload: any) => markAttendance(payload),
+		onError: (error) => window.alert(error.message),
 		onSuccess: () => {
 			queryClient.invalidateQueries({ queryKey: queryKeys.attendance.all });
 		},
@@ -87,12 +87,6 @@ export function AttendanceView() {
 		);
 	}, []);
 
-	const branchTabs: { id: BranchId; label: string }[] = [
-		{ id: "all", label: "All Branches" },
-		{ id: "main", label: "1st Branch (Saddar)" },
-		{ id: "branch-2", label: "2nd Branch (Gulshan)" },
-		{ id: "branch-3", label: "3rd Branch (DHA)" },
-	];
 
 	const handleStatusChange = (
 		recordId: string,
@@ -112,17 +106,6 @@ export function AttendanceView() {
 			});
 		}
 
-		setRecords((prev) =>
-			prev.map((r) => {
-				if (r.id !== recordId) return r;
-				return {
-					...r,
-					status,
-					checkInTime: checkInTime !== undefined ? checkInTime : r.checkInTime,
-					checkOutTime: checkOutTime !== undefined ? checkOutTime : r.checkOutTime,
-				};
-			})
-		);
 	};
 
 	const deleteAttendanceMut = useMutation({
@@ -147,11 +130,10 @@ export function AttendanceView() {
 
 	const handleDeleteRecord = (recordId: string) => {
 		deleteAttendanceMut.mutate(recordId);
-		setRecords((prev) => prev.filter((r) => r.id !== recordId));
 	};
 
 	const handleMarkAllPresent = async () => {
-		const targets = filteredRecords.filter((r) => r.status !== "present");
+		const targets = filteredRecords.filter((r) => r.status === "unmarked");
 		if (targets.length === 0) return;
 		setIsMarkingAll(true);
 		const now = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
@@ -164,6 +146,7 @@ export function AttendanceView() {
 						branchId: r.branchId,
 						attendanceDate: pktToday,
 						status: "present",
+						onlyIfUnmarked: true,
 						checkInTime: r.checkInTime === "--" ? now : r.checkInTime,
 					})
 				)
@@ -211,7 +194,7 @@ export function AttendanceView() {
 						<CalendarIcon className="size-3.5" />
 						<span>Today: {todayDateString}</span>
 						<span>•</span>
-						<span>3 Auto Branches Operating</span>
+						<span>{BRANCH_DISPLAY_NAME}</span>
 					</div>
 				</div>
 
@@ -228,7 +211,7 @@ export function AttendanceView() {
 						) : (
 							<CheckCheck className="size-3.5 text-emerald-600" />
 						)}
-						Mark All Present
+						Mark Unmarked Staff Present
 					</Button>
 				</div>
 			</div>
@@ -249,29 +232,6 @@ export function AttendanceView() {
 					/>
 				</div>
 
-				{/* Branch Filter Pills */}
-				<div className="flex flex-wrap items-center gap-1.5">
-					<span className="text-xs text-muted-foreground mr-1 hidden sm:inline-flex items-center gap-1">
-						<Building2 className="size-3" /> Branch:
-					</span>
-					{branchTabs.map((tab) => {
-						const active = selectedBranch === tab.id;
-						return (
-							<button
-								key={tab.id}
-								type="button"
-								onClick={() => setSelectedBranch(tab.id)}
-								className={`rounded-full px-3 py-1 text-xs font-medium transition-all duration-150 cursor-pointer ${
-									active
-										? "bg-primary text-primary-foreground shadow-2xs"
-										: "bg-muted text-muted-foreground hover:bg-muted/80 hover:text-foreground"
-								}`}
-							>
-								{tab.label}
-							</button>
-						);
-					})}
-				</div>
 			</div>
 
 			{/* Attendance Table */}

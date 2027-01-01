@@ -1,3 +1,5 @@
+import { correctionFetch } from "@/lib/api/correction";
+import { submitOnce } from "@/lib/api/submit-once";
 export interface BankAccountItem {
   id: string;
   bankName: string;
@@ -74,7 +76,7 @@ export async function createBankAccount(data: Partial<BankAccountItem>): Promise
 }
 
 export async function updateBankAccount(data: Partial<BankAccountItem> & { id: string }): Promise<{ success: boolean; message?: string }> {
-  const res = await fetch('/api/bank-accounts', {
+  const res = await correctionFetch('/api/bank-accounts', {
     method: 'PUT',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(data),
@@ -89,7 +91,7 @@ export async function updateBankAccount(data: Partial<BankAccountItem> & { id: s
 }
 
 export async function deleteBankAccount(id: string): Promise<{ success: boolean; message?: string }> {
-  const res = await fetch(`/api/bank-accounts?id=${encodeURIComponent(id)}`, {
+  const res = await correctionFetch(`/api/bank-accounts?id=${encodeURIComponent(id)}`, {
     method: 'DELETE',
     headers: { 'Content-Type': 'application/json' },
   });
@@ -134,7 +136,7 @@ export async function addBankLedgerEntry(
     transactionDate?: string;
   }
 ): Promise<{ success: boolean; data: { id?: string; voucherNumber: string; newBalance: number }; message?: string }> {
-  const res = await fetch(`/api/bank-accounts/${encodeURIComponent(bankAccountId)}/ledger`, {
+  const res = await submitOnce(`/api/bank-accounts/${encodeURIComponent(bankAccountId)}/ledger`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload),

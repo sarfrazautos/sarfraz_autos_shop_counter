@@ -1,3 +1,8 @@
+import { financialChange } from '@/lib/financial-history';
+import { checkOpenDays, ClosedDay } from '@/lib/security/idempotency';
+import { recordSnapshot } from '@/lib/orders/refund';
+import { checkReturn, ConfirmRefund } from '@/lib/orders/check-return';
+import { ReturnError } from '@/lib/orders/refund';
 import crypto from 'node:crypto';
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
@@ -8,7 +13,6 @@ import {
 	saleReturnItems,
 	claimItems,
 	products,
-	productBranchStock,
 	branches,
 	customers,
 	customerLedgerTransactions,
@@ -40,6 +44,7 @@ const patchSaleReturnSchema = z.object({
 	bankAccountId: z.string().trim().max(50).nullable().optional(),
 	returnDate: z.string().trim().max(30).nullable().optional(),
 	reason: z.string().trim().max(500).nullable().optional(),
+	confirmedAmount: z.number().finite().nonnegative().optional(),
 	discountAmount: z.coerce.number().finite().min(0).max(10_000_000).optional(),
 	items: z
 		.array(
@@ -83,7 +88,7 @@ export async function PATCH(
 
 		const data = parsed.data;
 		const nextCustomerId = data.customerId ?? existing.customerId;
-		const nextBranchId = data.branchId ?? existing.branchId;
+		const nextBranchId = 'main';
 		const nextReturnType = (data.returnType ?? existing.returnType ?? 'Normal Return') as 'Normal Return' | 'Claim';
 		const nextRefundMode = (data.refundMode ?? existing.refundMode) as
 			| 'Ledger Credit'
@@ -91,12 +96,11 @@ export async function PATCH(
 			| 'Bank Refund'
 			| 'Stock Replacement';
 		const prevWasReplacement = isReplacementClaimRecord(existing.returnType, existing.refundMode, existing.reason);
-		const nextIsReplacement =
-			nextReturnType === 'Claim' &&
-			(data.deductReplacementStock !== undefined
-				? data.deductReplacementStock || nextRefundMode === 'Stock Replacement'
-				: prevWasReplacement || nextRefundMode === 'Stock Replacement');
-		const nextBankAccountId = data.bankAccountId ?? null;
+		const nextIsReplacement = nextRefundMode === 'Stock Replacement';
+		if (data.deductReplacementStock && !nextIsReplacement) throw new ReturnError('Choose a replacement or a refund.');
+		const nextBankAccountId = nextRefundMode === 'Bank Refund' ? data.bankAccountId ?? existing.bankAccountId : null;
+		if (nextRefundMode === 'Bank Refund' && !nextBankAccountId) throw new ReturnError('Select a bank for this refund.');
+		if (!existing.orderId && existing.invoiceNumber) throw new ReturnError('Check the missing original invoice before editing.');
 		const effectiveReturnDate = data.returnDate ? parseBackDateInput(data.returnDate) : existing.returnDate;
 
 		if (nextRefundMode === 'Stock Replacement' && nextReturnType !== 'Claim') {
@@ -161,7 +165,7 @@ export async function PATCH(
 		});
 
 		const cleanDiscount = Math.min(grossTotal, Math.max(0, Number((data.discountAmount ?? 0).toFixed(2))));
-		const netReturnAmount = Math.max(0, Number((grossTotal - cleanDiscount).toFixed(2)));
+		let netReturnAmount = Math.max(0, Number((grossTotal - cleanDiscount).toFixed(2)));
 		const nextCustomerName = customerRecord ? customerRecord.name : 'Walk-in Retail Rider';
 		const rawReason = (
 			data.reason !== undefined
@@ -173,10 +177,20 @@ export async function PATCH(
 			.trim();
 		const reasonTags: string[] = [];
 		if (nextIsReplacement) reasonTags.push(REPLACEMENT_MARKER);
-		if (cleanDiscount > 0) reasonTags.push(`[Disc: -Rs. ${cleanDiscount.toLocaleString()}]`);
+		if (!existing.orderId && cleanDiscount > 0) reasonTags.push(`[Disc: -Rs. ${cleanDiscount.toLocaleString()}]`);
 		const finalReason = [rawReason, ...reasonTags].filter(Boolean).join(' ') || null;
 
-		await getTxDb().transaction(async (tx) => {
+		await financialChange('Return', existing.id, authCheck.user.email, async (tx) => {
+			if (existing.courierCollectionStatus) throw new ReturnError('Posted courier returns are locked to preserve payment history.');
+			await checkOpenDays(tx, existing.returnDate, effectiveReturnDate);
+			await tx.select({ id: saleReturns.id }).from(saleReturns).where(eq(saleReturns.id, existing.id)).for('update');
+			const latest = await tx.query.saleReturns.findFirst({ where: eq(saleReturns.id, existing.id), with: { items: true } });
+			if (!latest || recordSnapshot(latest) !== recordSnapshot(existing))
+				throw new ReturnError('Return changed. Refresh before trying again.');
+			if (existing.orderId) {
+				netReturnAmount = await checkReturn(tx, existing.orderId, nextCustomerId, null,
+					newItemRows, data.confirmedAmount ?? netReturnAmount, nextRefundMode, existing.id);
+			}
 			// Preserve existing claim dispatch metadata when editing a Claim return
 			const existingClaimsByProd = new Map<
 				string,
@@ -211,14 +225,6 @@ export async function PATCH(
 					}
 					for (const [prodId, qty] of oldQtyByProd.entries()) {
 						if (qty <= 0) continue;
-						await tx
-							.update(productBranchStock)
-							.set({
-								stockQuantity: sql`${productBranchStock.stockQuantity} + ${qty}`,
-								updatedAt: new Date(),
-							})
-							.where(and(eq(productBranchStock.productId, prodId), eq(productBranchStock.branchId, existing.branchId)));
-
 						const updatedProd = await tx
 							.update(products)
 							.set({
@@ -246,14 +252,6 @@ export async function PATCH(
 				}
 				for (const [prodId, qty] of oldQtyByProd.entries()) {
 					if (qty <= 0) continue;
-					await tx
-						.update(productBranchStock)
-						.set({
-							stockQuantity: sql`${productBranchStock.stockQuantity} - ${qty}`,
-							updatedAt: new Date(),
-						})
-						.where(and(eq(productBranchStock.productId, prodId), eq(productBranchStock.branchId, existing.branchId)));
-
 					const updatedProd = await tx
 						.update(products)
 						.set({
@@ -290,7 +288,7 @@ export async function PATCH(
 						branchId: nextBranchId,
 						quantity: row.quantity,
 						unitRate: row.unitRate,
-						lineTotal: (Number(row.lineTotal) * discountScale).toFixed(2),
+						lineTotal: existing.orderId ? row.lineTotal : (Number(row.lineTotal) * discountScale).toFixed(2),
 						reason: [rawReason, nextIsReplacement ? REPLACEMENT_MARKER : ''].filter(Boolean).join(' ') || null,
 						status: existingClaimsByProd.get(row.productId)?.status || 'Pending',
 						sentAt: existingClaimsByProd.get(row.productId)?.sentAt ?? null,
@@ -301,27 +299,6 @@ export async function PATCH(
 				);
 				if (nextIsReplacement) {
 					for (const [prodId, qty] of newStockAddByProd.entries()) {
-						const existingBs = await tx.query.productBranchStock.findFirst({
-							where: and(eq(productBranchStock.productId, prodId), eq(productBranchStock.branchId, nextBranchId)),
-						});
-						if (existingBs) {
-							await tx
-								.update(productBranchStock)
-								.set({
-									stockQuantity: sql`${productBranchStock.stockQuantity} - ${qty}`,
-									updatedAt: new Date(),
-								})
-								.where(eq(productBranchStock.id, existingBs.id));
-						} else {
-							await tx.insert(productBranchStock).values({
-								id: `PBS-${crypto.randomUUID().slice(0, 12)}`,
-								productId: prodId,
-								branchId: nextBranchId,
-								stockQuantity: -qty,
-								updatedAt: new Date(),
-							});
-						}
-
 						const updatedProd = await tx
 							.update(products)
 							.set({
@@ -342,27 +319,6 @@ export async function PATCH(
 				}
 			} else {
 				for (const [prodId, qty] of newStockAddByProd.entries()) {
-					const existingBs = await tx.query.productBranchStock.findFirst({
-						where: and(eq(productBranchStock.productId, prodId), eq(productBranchStock.branchId, nextBranchId)),
-					});
-					if (existingBs) {
-						await tx
-							.update(productBranchStock)
-							.set({
-								stockQuantity: sql`${productBranchStock.stockQuantity} + ${qty}`,
-								updatedAt: new Date(),
-							})
-							.where(eq(productBranchStock.id, existingBs.id));
-					} else {
-						await tx.insert(productBranchStock).values({
-							id: `PBS-${crypto.randomUUID().slice(0, 12)}`,
-							productId: prodId,
-							branchId: nextBranchId,
-							stockQuantity: qty,
-							updatedAt: new Date(),
-						});
-					}
-
 					const updatedProd = await tx
 						.update(products)
 						.set({
@@ -394,6 +350,7 @@ export async function PATCH(
 					branchId: nextBranchId,
 					returnType: nextReturnType,
 					refundMode: nextRefundMode,
+					bankAccountId: nextBankAccountId,
 					totalItems: newItemRows.length,
 					totalQuantity,
 					totalAmount: netReturnAmount.toFixed(2),
@@ -426,7 +383,7 @@ export async function PATCH(
 					description: `Sale Return #${existing.returnNumber}${
 						existing.invoiceNumber ? ` (Inv #${existing.invoiceNumber})` : ''
 					} — ${totalQuantity} pcs returned${
-						cleanDiscount > 0 ? ` (Disc -Rs. ${cleanDiscount.toLocaleString()})` : ''
+						!existing.orderId && cleanDiscount > 0 ? ` (Disc -Rs. ${cleanDiscount.toLocaleString()})` : ''
 					} [edited by ${authCheck.user.email}]`,
 					debitAmount: '0.00',
 					creditAmount: netReturnAmount.toFixed(2),
@@ -464,6 +421,10 @@ export async function PATCH(
 			message: `Sale Return #${existing.returnNumber} updated successfully!`,
 		});
 	} catch (error) {
+	  if (error instanceof ClosedDay) return error.response();
+		if (error instanceof ReturnError) {
+			return NextResponse.json({ success: false, error: error.message, confirmedAmount: error instanceof ConfirmRefund ? error.amount : undefined }, { status: 400 });
+		}
 		console.error('PATCH /api/sale-returns/[id] error:', error);
 		return NextResponse.json(
 			{ success: false, error: 'Failed to update sale return' },
@@ -493,12 +454,14 @@ export async function DELETE(
 		}
 
 		let alreadyDeleted = false;
-		await getTxDb().transaction(async (tx) => {
-			const lockRes = await tx.execute(sql`SELECT id FROM sale_returns WHERE id = ${existing.id} FOR UPDATE`);
-			if (!lockRes.rows || lockRes.rows.length === 0) {
-				alreadyDeleted = true;
-				return;
-			}
+		await financialChange('Return', existing.id, authCheck.user.email, async (tx) => {
+			if (existing.courierCollectionStatus) throw new ReturnError('Posted courier returns are locked to preserve payment history.');
+			await checkOpenDays(tx, existing.returnDate);
+			await tx.select({ id: saleReturns.id }).from(saleReturns).where(eq(saleReturns.id, existing.id)).for('update');
+			const latest = await tx.query.saleReturns.findFirst({ where: eq(saleReturns.id, existing.id), with: { items: true } });
+			if (!latest || recordSnapshot(latest) !== recordSnapshot(existing))
+				throw new ReturnError('Return changed. Refresh before trying again.');
+
 			// 1. Reverse claimItems or Normal Return stock
 			if (existing.returnType === 'Claim') {
 				await tx.delete(claimItems).where(eq(claimItems.returnId, existing.id));
@@ -511,14 +474,6 @@ export async function DELETE(
 					}
 					for (const [prodId, qty] of qtyByProd.entries()) {
 						if (qty <= 0) continue;
-						await tx
-							.update(productBranchStock)
-							.set({
-								stockQuantity: sql`${productBranchStock.stockQuantity} + ${qty}`,
-								updatedAt: new Date(),
-							})
-							.where(and(eq(productBranchStock.productId, prodId), eq(productBranchStock.branchId, existing.branchId)));
-
 						const updatedProd = await tx
 							.update(products)
 							.set({
@@ -546,14 +501,6 @@ export async function DELETE(
 				}
 				for (const [prodId, qty] of qtyByProd.entries()) {
 					if (qty <= 0) continue;
-					await tx
-						.update(productBranchStock)
-						.set({
-							stockQuantity: sql`${productBranchStock.stockQuantity} - ${qty}`,
-							updatedAt: new Date(),
-						})
-						.where(and(eq(productBranchStock.productId, prodId), eq(productBranchStock.branchId, existing.branchId)));
-
 					const updatedProd = await tx
 						.update(products)
 						.set({
@@ -603,6 +550,8 @@ export async function DELETE(
 			message: `Sale Return #${existing.returnNumber} deleted and stock/ledger reversed.`,
 		});
 	} catch (error) {
+	  if (error instanceof ClosedDay) return error.response();
+		if (error instanceof ReturnError) return NextResponse.json({ success: false, error: error.message }, { status: 409 });
 		console.error('DELETE /api/sale-returns/[id] error:', error);
 		return NextResponse.json(
 			{ success: false, error: 'Failed to delete sale return' },

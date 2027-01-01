@@ -15,7 +15,7 @@ import {
 import { Users, ArrowRight } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
 import { queryKeys } from "@/lib/query-keys";
-import { fetchTeamMembers } from "@/lib/api/team/team-api";
+import { fetchTodayAttendance } from "@/lib/api/attendance/attendance-api";
 import Link from "next/link";
 
 export function TeamOnDuty({
@@ -23,12 +23,15 @@ export function TeamOnDuty({
 	...props
 }: ComponentProps<typeof Card>) {
 	const { data: teamData } = useQuery({
-		queryKey: queryKeys.team.all,
-		queryFn: () => fetchTeamMembers(),
+		queryKey: [...queryKeys.attendance.all, "today"],
+		queryFn: fetchTodayAttendance,
+		refetchInterval: 60000,
 		staleTime: 1000 * 60 * 5,
 	});
 
-	const activeMembers = teamData?.data ? teamData.data.slice(0, 4) : [];
+	const activeMembers = teamData?.data ? teamData.data.filter(m => ["present", "late", "half-day"].includes(m.status) && (!m.checkOut || m.checkOut === "--")).slice(0, 4).map(m => ({
+		...m, avatarUrl: null, branchName: m.branch, status: "on-duty"
+	})) : [];
 
 	return (
 		<Card
@@ -39,10 +42,10 @@ export function TeamOnDuty({
 				<div className="space-y-1">
 					<CardTitle className="text-sm font-bold text-foreground flex items-center gap-2">
 						<Users className="size-4 text-primary" />
-						Branch Employees on Duty
+						Employees on Duty
 					</CardTitle>
 					<CardDescription className="text-xs">
-						Active counter operators, advisors, and mechanics across branches.
+						Active counter operators, advisors, and mechanics at this shop.
 					</CardDescription>
 				</div>
 				<Link href="/dashboard/team">

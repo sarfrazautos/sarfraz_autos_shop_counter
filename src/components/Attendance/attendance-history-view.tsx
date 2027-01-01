@@ -1,5 +1,6 @@
 "use client";
 
+import { BRANCH_DISPLAY_NAME } from "@/lib/branch-config";
 import { useState, useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { queryKeys } from "@/lib/query-keys";
@@ -59,12 +60,6 @@ export function AttendanceHistoryView() {
 	const [searchQuery, setSearchQuery] = useState("");
 	const [activeDetailRecord, setActiveDetailRecord] = useState<AttendanceHistoryEntry | null>(null);
 
-	const branchTabs: { id: BranchId; label: string }[] = [
-		{ id: "all", label: "All Branches" },
-		{ id: "main", label: "1st Branch (Saddar)" },
-		{ id: "branch-2", label: "2nd Branch (Gulshan)" },
-		{ id: "branch-3", label: "3rd Branch (DHA)" },
-	];
 
 	const dateFilters = [
 		{ id: "all", label: "All Days" },
@@ -116,12 +111,7 @@ export function AttendanceHistoryView() {
 				employeeName: item.name,
 				employeeRole: item.role,
 				avatarUrl: undefined,
-				branchId: (item.branch?.toLowerCase().includes("gulshan")
-					? "branch-2"
-					: item.branch?.toLowerCase().includes("dha")
-					? "branch-3"
-					: "main") as any,
-				branchName: item.branch,
+				branchId: "main" as const, branchName: BRANCH_DISPLAY_NAME,
 				status: (item.status as AttendanceStatus) || "present",
 				checkInTime: item.checkIn || "--",
 				checkOutTime: item.checkOut || "--",
@@ -229,7 +219,7 @@ export function AttendanceHistoryView() {
 					</div>
 					<div className="flex items-center gap-2 text-xs text-muted-foreground mt-1">
 						<History className="size-3.5" />
-						<span>Audit previous days of employee attendance across all 3 branches</span>
+						<span>Review attendance for this shop</span>
 					</div>
 				</div>
 
@@ -317,31 +307,7 @@ export function AttendanceHistoryView() {
 					</div>
 				</div>
 
-				{/* Branch Filter Tabs */}
 				<div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-border/50">
-					<div className="flex flex-wrap items-center gap-1.5">
-						<span className="text-xs text-muted-foreground mr-1 inline-flex items-center gap-1">
-							<Building2 className="size-3" /> Branch:
-						</span>
-						{branchTabs.map((tab) => {
-							const active = selectedBranch === tab.id;
-							return (
-								<button
-									key={tab.id}
-									type="button"
-									onClick={() => setSelectedBranch(tab.id)}
-									className={`rounded-full px-3 py-1 text-xs font-medium transition-all duration-150 cursor-pointer ${
-										active
-											? "bg-primary text-primary-foreground shadow-2xs"
-											: "bg-muted text-muted-foreground hover:bg-muted/80 hover:text-foreground"
-									}`}
-								>
-									{tab.label}
-								</button>
-							);
-						})}
-					</div>
-
 					{/* Status Filter */}
 					<div className="flex flex-wrap items-center gap-1.5">
 						<span className="text-xs text-muted-foreground mr-1 inline-flex items-center gap-1">

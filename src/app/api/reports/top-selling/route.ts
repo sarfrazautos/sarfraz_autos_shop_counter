@@ -14,7 +14,6 @@ export async function GET(req: NextRequest) {
     const sortBy = searchParams.get('sortBy') || 'quantity'; // 'quantity' | 'revenue' | 'orders'
     const category = searchParams.get('category');
     const bikeModel = searchParams.get('bikeModel');
-    const branchId = searchParams.get('branchId');
     const search = searchParams.get('search')?.trim();
     const limit = Math.min(100, Math.max(10, parseInt(searchParams.get('limit') || '50', 10) || 50));
     const startDateParam = searchParams.get('startDate');
@@ -24,10 +23,6 @@ export async function GET(req: NextRequest) {
     const orderConditions = [ne(orders.orderStatus, 'Cancelled')];
     const itemConditions = [];
 
-    // Branch filter
-    if (branchId && branchId !== 'all' && branchId !== 'All') {
-      orderConditions.push(eq(orders.branchId, branchId));
-    }
 
     // Category filter
     if (category && category !== 'all' && category !== 'All') {
@@ -259,7 +254,7 @@ export async function GET(req: NextRequest) {
           sortBy,
           category: category || 'all',
           bikeModel: bikeModel || 'all',
-          branchId: branchId || 'all',
+          branchId: 'main',
           limit,
         },
         summary,

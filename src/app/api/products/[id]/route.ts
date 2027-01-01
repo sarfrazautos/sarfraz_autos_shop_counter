@@ -1,9 +1,8 @@
 import { requireAdmin } from '@/lib/session';
 import { NextRequest, NextResponse } from 'next/server';
-import { db } from '@/db';
+import { db, getTxDb } from '@/db';
 import {
   products,
-  productBranchStock,
   productPriceHistory,
   orderItems,
   orders,
@@ -24,7 +23,6 @@ export async function GET(
     const prod = await db.query.products.findFirst({
       where: eq(products.id, id),
       with: {
-        branchStock: true,
       },
     });
 
@@ -35,16 +33,6 @@ export async function GET(
       );
     }
 
-    const branchesList = prod.branchStock.map((bs) => ({
-      branchId: bs.branchId as 'main' | 'branch-2' | 'branch-3',
-      branchName:
-        bs.branchId === 'main'
-          ? '1st Branch (Saddar)'
-          : bs.branchId === 'branch-2'
-          ? '2nd Branch (Gulshan)'
-          : '3rd Branch (DHA)',
-      stock: bs.stockQuantity,
-    }));
 
     // Fetch Party-wise Sales History & Vendor Purchase History dynamically
     const [salesRows, purchaseRows] = await Promise.all([
@@ -116,9 +104,8 @@ export async function GET(
         lowStockThreshold: prod.lowStockThreshold,
         unit: prod.unit,
         imageUrl: prod.imageUrl || '/logo.png',
-        status: prod.status,
+        status: prod.totalStock <= 0 ? 'Out of Stock' : prod.totalStock <= prod.lowStockThreshold ? 'Low Stock' : 'In Stock',
         isFixedRate: Boolean(prod.isFixedRate),
-        branches: branchesList,
         historySummary: {
           totalSoldQty,
           totalSoldFreeQty,
@@ -174,127 +161,84 @@ export async function PUT(
     const { id } = await params;
     const body = await req.json();
 
-    const existing = await db.query.products.findFirst({
-      where: eq(products.id, id),
-    });
-
-    if (!existing) {
-      return NextResponse.json(
-        { success: false, error: 'Product not found' },
-        { status: 404 }
-      );
-    }
-
-    const {
-      name,
-      brand,
-      category,
-      listingType,
-      type,
-      bikeModel,
-      costPrice,
-      retailPrice,
-      wholesalePrice,
-      totalStock,
-      lowStockThreshold,
-      status,
-      imageUrl,
-      isFixedRate,
-      saddarStock,
-      gulshanStock,
-      dhaStock,
-    } = body;
-
-    const resolvedListingType = listingType !== undefined ? listingType : type;
-
-    // Check if price changed to record history
-    if (
-      wholesalePrice !== undefined &&
-      Number(wholesalePrice) !== Number(existing.wholesalePrice)
-    ) {
-      await db.insert(productPriceHistory).values({
-        id: `ph_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
-        productId: id,
-        oldCostPrice: existing.costPrice,
-        newCostPrice: costPrice !== undefined ? String(costPrice) : existing.costPrice,
-        oldWholesalePrice: existing.wholesalePrice,
-        newWholesalePrice: String(wholesalePrice),
-        oldRetailPrice: existing.retailPrice,
-        newRetailPrice: retailPrice !== undefined ? String(retailPrice) : existing.retailPrice,
-        reason: 'Product Edit Form Update',
+    return await getTxDb().transaction(async (db) => {
+      await db.select({ id: products.id }).from(products).where(eq(products.id, id)).for('update');
+      const existing = await db.query.products.findFirst({
+        where: eq(products.id, id),
       });
-    }
 
-    // Update product
-    await db
-      .update(products)
-      .set({
-        name: name !== undefined ? name : existing.name,
-        brand: typeof brand === 'string' && brand.trim() ? brand.trim() : existing.brand,
-        category: category !== undefined ? category : existing.category,
-        listingType: resolvedListingType !== undefined ? resolvedListingType : existing.listingType,
-        bikeModel: bikeModel !== undefined ? bikeModel : existing.bikeModel,
-        costPrice: costPrice !== undefined ? String(costPrice) : existing.costPrice,
-        retailPrice: retailPrice !== undefined ? String(retailPrice) : existing.retailPrice,
-        wholesalePrice: wholesalePrice !== undefined ? String(wholesalePrice) : existing.wholesalePrice,
-        totalStock: totalStock !== undefined ? Number(totalStock) : existing.totalStock,
-        lowStockThreshold: lowStockThreshold !== undefined ? Number(lowStockThreshold) : existing.lowStockThreshold,
-        status: status !== undefined ? status : existing.status,
-        imageUrl: imageUrl !== undefined ? imageUrl : existing.imageUrl,
-        isFixedRate: isFixedRate !== undefined ? Boolean(isFixedRate) : existing.isFixedRate,
-        updatedAt: new Date(),
-      })
-      .where(eq(products.id, id));
+      if (!existing) {
+        return NextResponse.json(
+          { success: false, error: 'Product not found' },
+          { status: 404 }
+        );
+      }
 
-    // Update branch stocks if provided
-    if (saddarStock !== undefined) {
-      await db
-        .insert(productBranchStock)
-        .values({
-          id: `pbs_${id}_main`,
+      const {
+        name,
+        brand,
+        category,
+        listingType,
+        type,
+        bikeModel,
+        costPrice,
+        retailPrice,
+        wholesalePrice,
+        lowStockThreshold,
+        imageUrl,
+        isFixedRate,
+      } = body;
+
+      const resolvedListingType = listingType !== undefined ? listingType : type;
+
+      const count = body.totalStock === undefined ? existing.totalStock : Number(body.totalStock);
+      if (!Number.isInteger(count)) return NextResponse.json({ success: false, error: 'Enter whole pieces.' }, { status: 400 });
+      if (body.originalStock !== undefined && body.originalStock !== existing.totalStock)
+        return NextResponse.json({ success: false, error: 'Stock changed. Refresh before saving.' }, { status: 409 });
+
+      // Check if price changed to record history
+      if (
+        wholesalePrice !== undefined &&
+        Number(wholesalePrice) !== Number(existing.wholesalePrice)
+      ) {
+        await db.insert(productPriceHistory).values({
+          id: `ph_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
           productId: id,
-          branchId: 'main',
-          stockQuantity: Number(saddarStock),
-        })
-        .onConflictDoUpdate({
-          target: productBranchStock.id,
-          set: { stockQuantity: Number(saddarStock), updatedAt: new Date() },
+          oldCostPrice: existing.costPrice,
+          newCostPrice: costPrice !== undefined ? String(costPrice) : existing.costPrice,
+          oldWholesalePrice: existing.wholesalePrice,
+          newWholesalePrice: String(wholesalePrice),
+          oldRetailPrice: existing.retailPrice,
+          newRetailPrice: retailPrice !== undefined ? String(retailPrice) : existing.retailPrice,
+          reason: 'Product Edit Form Update',
         });
-    }
+      }
 
-    if (gulshanStock !== undefined) {
+      // Update product
       await db
-        .insert(productBranchStock)
-        .values({
-          id: `pbs_${id}_branch-2`,
-          productId: id,
-          branchId: 'branch-2',
-          stockQuantity: Number(gulshanStock),
+        .update(products)
+        .set({
+          name: name !== undefined ? name : existing.name,
+          brand: typeof brand === 'string' && brand.trim() ? brand.trim() : existing.brand,
+          category: category !== undefined ? category : existing.category,
+          listingType: resolvedListingType !== undefined ? resolvedListingType : existing.listingType,
+          bikeModel: bikeModel !== undefined ? bikeModel : existing.bikeModel,
+          costPrice: costPrice !== undefined ? String(costPrice) : existing.costPrice,
+          retailPrice: retailPrice !== undefined ? String(retailPrice) : existing.retailPrice,
+          wholesalePrice: wholesalePrice !== undefined ? String(wholesalePrice) : existing.wholesalePrice,
+          totalStock: count,
+          lowStockThreshold: lowStockThreshold !== undefined ? Number(lowStockThreshold) : existing.lowStockThreshold,
+          status: count <= 0 ? 'Out of Stock' : count <= Number(lowStockThreshold ?? existing.lowStockThreshold) ? 'Low Stock' : 'In Stock',
+          imageUrl: imageUrl !== undefined ? imageUrl : existing.imageUrl,
+          isFixedRate: isFixedRate !== undefined ? Boolean(isFixedRate) : existing.isFixedRate,
+          updatedAt: new Date(),
         })
-        .onConflictDoUpdate({
-          target: productBranchStock.id,
-          set: { stockQuantity: Number(gulshanStock), updatedAt: new Date() },
-        });
-    }
+        .where(eq(products.id, id));
 
-    if (dhaStock !== undefined) {
-      await db
-        .insert(productBranchStock)
-        .values({
-          id: `pbs_${id}_branch-3`,
-          productId: id,
-          branchId: 'branch-3',
-          stockQuantity: Number(dhaStock),
-        })
-        .onConflictDoUpdate({
-          target: productBranchStock.id,
-          set: { stockQuantity: Number(dhaStock), updatedAt: new Date() },
-        });
-    }
-
-    return NextResponse.json({
-      success: true,
-      message: 'Product updated successfully',
+      return NextResponse.json({
+        success: true,
+        message: 'Product updated successfully',
+      });
     });
   } catch (error) {
     console.error('PUT /api/products/[id] error:', error);

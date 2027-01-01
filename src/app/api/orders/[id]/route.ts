@@ -1,3 +1,9 @@
+import { financialChange } from '@/lib/financial-history';
+import { protectPayment } from '@/lib/courier-accounting';
+import { checkOpenDays, ClosedDay } from '@/lib/security/idempotency';
+import { SHOP_LABEL } from '@/lib/branch-config';
+import { recordSnapshot } from '@/lib/orders/refund';
+import { saleReturns } from '@/schema';
 import crypto from 'node:crypto';
 import { requireMasterAdmin, requirePermission } from '@/lib/session';
 import { NextRequest, NextResponse } from 'next/server';
@@ -10,7 +16,6 @@ import {
   customers,
   customerLedgerTransactions,
   products,
-  productBranchStock,
   couriers,
   courierLedgerTransactions,
 } from '@/schema';
@@ -180,8 +185,8 @@ export async function GET(
       customerAddress: `${o.customerCity}, Pakistan`,
       customerPhone: o.customerPhone || 'N/A',
       branchId: o.branchId,
-      branchName: o.branch?.name || '1st Branch (Saddar - Main Counter)',
-      branchShortName: o.branch?.shortName || 'Saddar Main',
+      branchName: SHOP_LABEL,
+      branchShortName: SHOP_LABEL,
       items: itemsList,
       totalQuantity,
       type: (o.orderType as any) || 'Wholesale',
@@ -202,7 +207,7 @@ export async function GET(
       paymentProofUrl: o.paymentProofUrl,
       bankAccountId: o.bankAccountId || null,
       bankAccountName: o.bankAccountName || null,
-      godown: o.branch?.name?.toUpperCase() || 'SADDAR MAIN WORKSHOP',
+      godown: SHOP_LABEL,
       remarks: o.remarks || '',
     };
 
@@ -258,12 +263,21 @@ export async function PATCH(
     const nextStatus = patch.orderStatus ?? patch.status ?? existing.orderStatus;
     const isNowCancelled = nextStatus === 'Cancelled';
     const nextPaymentMethod = patch.paymentMethod ?? existing.paymentMethod;
+    if (!isNowCancelled && nextPaymentMethod === 'COD / Courier' && !existing.courierId)
+      return NextResponse.json({ success: false, error: 'A courier is required.' }, { status: 400 });
     const isCodCourier = nextPaymentMethod === 'COD / Courier' && Boolean(existing.courierId);
 
-    await getTxDb().transaction(async (tx) => {
+    await financialChange('Sale', existing.id, authCheck.user.email, async (tx) => {
+      await checkOpenDays(tx, existing.createdAt);
       const lockCheck = await tx.execute(sql`SELECT id FROM orders WHERE id = ${existing.id} FOR UPDATE`);
       if (!lockCheck.rows || lockCheck.rows.length === 0) {
         throw new Error('BAD_INPUT:Order was already deleted.');
+      }
+      const latest = await tx.query.orders.findFirst({ where: eq(orders.id, existing.id), with: { items: true } });
+      if (!latest || recordSnapshot(latest) !== recordSnapshot(existing))
+        throw new Error('BAD_INPUT:Invoice changed. Refresh before trying again.');
+      if (await tx.query.saleReturns.findFirst({ where: eq(saleReturns.orderId, existing.id) })) {
+        throw new Error('BAD_INPUT:Resolve linked returns or claims before changing this invoice.');
       }
       // 1. Recompute items & reconcile branch stock deltas
       let computedSubtotal = Number(existing.subtotalAmount || 0);
@@ -390,32 +404,10 @@ export async function PATCH(
       for (const prodId of allAffectedProds) {
         const delta = (newQtyByProd.get(prodId) || 0) - (oldQtyByProd.get(prodId) || 0);
         if (delta !== 0) {
-          const existingBs = await tx.query.productBranchStock.findFirst({
-            where: and(
-              eq(productBranchStock.productId, prodId),
-              eq(productBranchStock.branchId, branchId)
-            ),
-          });
-          if (existingBs) {
-            await tx
-              .update(productBranchStock)
-              .set({
-                stockQuantity: sql`${productBranchStock.stockQuantity} - ${delta}`,
-                updatedAt: new Date(),
-              })
-              .where(eq(productBranchStock.id, existingBs.id));
-          } else {
-            await tx.insert(productBranchStock).values({
-              id: `PBS-${crypto.randomUUID().slice(0, 12)}`,
-              productId: prodId,
-              branchId,
-              stockQuantity: -delta,
-              updatedAt: new Date(),
-            });
-          }
           await tx
             .update(products)
-            .set({ totalStock: sql`${products.totalStock} - ${delta}`, updatedAt: new Date() })
+            .set({ totalStock: sql`${products.totalStock} - ${delta}`, updatedAt: new Date(),
+              status: sql`CASE WHEN ${products.totalStock} - ${delta} <= 0 THEN 'Out of Stock' WHEN ${products.totalStock} - ${delta} <= ${products.lowStockThreshold} THEN 'Low Stock' ELSE 'In Stock' END` })
             .where(eq(products.id, prodId));
         }
       }
@@ -448,6 +440,9 @@ export async function PATCH(
       const cleanCash = isCreditOrCod || isOnlineOnly ? 0 : rawCash;
       const cleanOnline = isCreditOrCod || isCashOnly ? 0 : rawOnline;
       const totalPaid = Number((cleanCash + cleanOnline).toFixed(2));
+      if (!isNowCancelled && cleanOnline > computedTotal) throw new Error('BAD_INPUT:Online payment exceeds the bill.');
+      if (!isNowCancelled && cleanOnline > 0 && !(patch.bankAccountId !== undefined ? patch.bankAccountId : existing.bankAccountId))
+        throw new Error('BAD_INPUT:Choose the receiving bank.');
       const computedChange = totalPaid > computedTotal ? Number((totalPaid - computedTotal).toFixed(2)) : 0;
       let newNetBalance =
         isNowCancelled || isCodCourier
@@ -457,7 +452,7 @@ export async function PATCH(
           : 0;
 
       if (targetCustomerId === 'walkin' && !isCodCourier && !isNowCancelled) {
-        if (newNetBalance > 1) {
+        if (newNetBalance > 0) {
           throw new Error('BAD_INPUT:Walk-in customers cannot have unpaid credit balance.');
         }
         newNetBalance = 0;
@@ -584,6 +579,7 @@ export async function PATCH(
 
       // 4. Synchronize Courier COD Ledger if order had/has a courier
       if (existing.courierId) {
+        await protectPayment(tx, existing.courierId, existing.id, isNowCancelled || !isCodCourier ? undefined : nextCourierNet);
         if (isNowCancelled || !isCodCourier) {
           await tx
             .delete(courierLedgerTransactions)
@@ -601,6 +597,15 @@ export async function PATCH(
                 netAmount: nextCourierNet.toFixed(2),
               })
               .where(eq(courierLedgerTransactions.id, existingCourierTx.id));
+          } else if (nextCourierNet > 0) {
+            await tx.insert(courierLedgerTransactions).values({
+              id: 'CTX-' + crypto.randomUUID().slice(0, 12),
+              courierId: existing.courierId, orderId: existing.id, invoiceNumber: existing.invoiceNumber,
+              transactionType: 'COD_DISPATCH', grossAmount: computedTotal.toFixed(2),
+              deductionPercent: existing.courierDeductionPercent, deductionAmount: nextCourierDeduction.toFixed(2),
+              netAmount: nextCourierNet.toFixed(2), runningBalance: '0.00',
+              description: 'Restored COD invoice ' + existing.invoiceNumber, transactionDate: existing.createdAt,
+            });
           }
         }
         const remainingCourierTxs = await tx.query.courierLedgerTransactions.findMany({
@@ -618,6 +623,7 @@ export async function PATCH(
             .set({ runningBalance: courierBal.toFixed(2) })
             .where(eq(courierLedgerTransactions.id, ctx.id));
         }
+        if (courierBal < 0) throw new Error('BAD_INPUT:Resolve courier settlements before reducing the invoice.');
         await tx
           .update(couriers)
           .set({ currentBalance: courierBal.toFixed(2), updatedAt: new Date() })
@@ -649,6 +655,7 @@ export async function PATCH(
       message: `Order #${existing.invoiceNumber} successfully updated`,
     });
   } catch (error) {
+    if (error instanceof ClosedDay) return error.response();
     if (error instanceof Error && error.message.startsWith('BAD_INPUT:')) {
       return NextResponse.json({ success: false, error: error.message.replace('BAD_INPUT:', '') }, { status: 400 });
     }
@@ -696,63 +703,31 @@ export async function DELETE(
       );
     }
 
-    await getTxDb().transaction(async (tx) => {
+    await financialChange('Sale', order.id, authCheck.user.email, async (tx) => {
+      await checkOpenDays(tx, order.createdAt);
       const lockCheck = await tx.execute(sql`SELECT id, order_status FROM orders WHERE id = ${order.id} FOR UPDATE`);
       if (!lockCheck.rows || lockCheck.rows.length === 0) {
         throw new Error('ORDER_ALREADY_DELETED');
       }
+      const latest = await tx.query.orders.findFirst({ where: eq(orders.id, order.id), with: { items: true, branch: true } });
+      if (!latest || recordSnapshot(latest) !== recordSnapshot(order))
+        throw new Error('BAD_INPUT:Invoice changed. Refresh before trying again.');
+      if (await tx.query.saleReturns.findFirst({ where: eq(saleReturns.orderId, order.id) })) {
+        throw new Error('LINKED_RETURN');
+      }
       const lockedOrderStatus = String((lockCheck.rows[0] as { order_status?: string }).order_status || order.orderStatus);
       // 1. Restore branch stock & totalStock if order was not already Cancelled
       if (lockedOrderStatus !== 'Cancelled' && order.items.length > 0) {
-        const targetBranchId = order.branchId || 'main';
         for (const item of order.items) {
           if (!item.productId || item.productId === 'PRD-CUSTOM') continue;
           const restoreQty = (Number(item.quantity) || 0) + (Number(item.freeQuantity) || 0);
           if (restoreQty <= 0) continue;
 
-          const branchRow = await tx.query.productBranchStock.findFirst({
-            where: and(
-              eq(productBranchStock.productId, item.productId),
-              eq(productBranchStock.branchId, targetBranchId)
-            ),
-          });
-          if (branchRow) {
-            await tx
-              .update(productBranchStock)
-              .set({
-                stockQuantity: sql`${productBranchStock.stockQuantity} + ${restoreQty}`,
-                updatedAt: new Date(),
-              })
-              .where(eq(productBranchStock.id, branchRow.id));
-          } else {
-            await tx.insert(productBranchStock).values({
-              id: `PBS-${crypto.randomUUID().slice(0, 12)}`,
-              productId: item.productId,
-              branchId: targetBranchId,
-              stockQuantity: restoreQty,
-              updatedAt: new Date(),
-            });
-          }
-
-          const prodRow = await tx.query.products.findFirst({
-            where: eq(products.id, item.productId),
-          });
-          if (prodRow) {
-            const nextTotal = prodRow.totalStock + restoreQty;
-            await tx
-              .update(products)
-              .set({
-                totalStock: nextTotal,
-                status:
-                  nextTotal <= 0
-                    ? 'Out of Stock'
-                    : nextTotal <= prodRow.lowStockThreshold
-                    ? 'Low Stock'
-                    : 'In Stock',
-                updatedAt: new Date(),
-              })
-              .where(eq(products.id, prodRow.id));
-          }
+          await tx.update(products).set({
+            totalStock: sql`${products.totalStock} + ${restoreQty}`,
+            updatedAt: new Date(),
+            status: sql`CASE WHEN ${products.totalStock} + ${restoreQty} <= 0 THEN 'Out of Stock' WHEN ${products.totalStock} + ${restoreQty} <= ${products.lowStockThreshold} THEN 'Low Stock' ELSE 'In Stock' END`,
+          }).where(eq(products.id, item.productId));
         }
       }
 
@@ -781,6 +756,7 @@ export async function DELETE(
 
       // 4. Remove linked courier ledger entries if COD
       if (order.courierId) {
+        await protectPayment(tx, order.courierId, order.id);
         await tx
           .delete(courierLedgerTransactions)
           .where(eq(courierLedgerTransactions.orderId, order.id));
@@ -801,6 +777,7 @@ export async function DELETE(
             .set({ runningBalance: courierBal.toFixed(2) })
             .where(eq(courierLedgerTransactions.id, ctx.id));
         }
+        if (courierBal < 0) throw new Error('BAD_INPUT:Resolve courier settlements before reducing the invoice.');
         await tx
           .update(couriers)
           .set({ currentBalance: courierBal.toFixed(2), updatedAt: new Date() })
@@ -816,6 +793,12 @@ export async function DELETE(
       message: `Order #${order.invoiceNumber} successfully deleted`,
     });
   } catch (error) {
+    if (error instanceof ClosedDay) return error.response();
+    if (error instanceof Error && error.message.startsWith('BAD_INPUT:'))
+      return NextResponse.json({ success: false, error: error.message.slice(10) }, { status: 400 });
+    if (error instanceof Error && error.message === 'LINKED_RETURN') {
+      return NextResponse.json({ success: false, error: 'Resolve linked returns or claims before deleting this invoice.' }, { status: 409 });
+    }
     if (error instanceof Error && error.message === 'ORDER_ALREADY_DELETED') {
       return NextResponse.json({ success: false, error: 'Order already deleted' }, { status: 404 });
     }

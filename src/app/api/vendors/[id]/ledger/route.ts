@@ -1,7 +1,8 @@
+import { previousSave, saveOnce } from '@/lib/security/idempotency';
 import crypto from 'node:crypto';
 import { requireAdmin } from '@/lib/session';
 import { NextRequest, NextResponse } from 'next/server';
-import { db, getTxDb } from '@/db';
+import { db } from '@/db';
 import { vendors, vendorLedgerTransactions } from '@/schema';
 import { eq, asc, sql } from 'drizzle-orm';
 import { parseBackDateInput } from '@/lib/date-utils';
@@ -12,7 +13,6 @@ import {
   rebuildVendorLedgerBalances,
   sortVendorTransactionsChronologically,
 } from '@/lib/vendors/recalculate-vendor-ledger';
-import { getIdempotencyResponse, saveIdempotencyResponse } from '@/lib/security/idempotency';
 
 export async function GET(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   try {
@@ -107,15 +107,9 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     if (authCheck.errorResponse) return authCheck.errorResponse;
 
     const { id } = await params;
-    const idempotencyKey = req.headers.get('idempotency-key')?.trim();
-    if (idempotencyKey) {
-      const cached = await getIdempotencyResponse(`vendors:ledger:${id}`, idempotencyKey);
-      if (cached) {
-        return NextResponse.json(cached);
-      }
-    }
-
     const body = await req.json();
+    const saved = await previousSave(req, body, authCheck.user.email);
+    if (saved) return saved;
     const parsed = vendorLedgerPostSchema.safeParse(body);
     if (!parsed.success) {
       const firstIssue = parsed.error.issues[0];
@@ -154,6 +148,8 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     const isBankPayment = normalizedMode === 'Online / Bank' || normalizedMode === 'Cheque';
 
     const delta = isReduction ? -cleanAmount : cleanAmount;
+    if (transactionType === 'PAYMENT' && isBankPayment && !bankAccountId)
+      return NextResponse.json({ success: false, error: 'Choose the bank account.' }, { status: 400 });
     const txId = `VTX-${crypto.randomUUID().slice(0, 12)}`;
     const effectiveTxDate = parseBackDateInput(transactionDate);
     const chequeParts = [
@@ -169,7 +165,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     const finalRefNumber = referenceNumber?.trim() || chequeNumber?.trim() || null;
 
     let overBalanceError: string | null = null;
-    const txResult = await getTxDb().transaction(async (tx) => {
+    return await saveOnce(req, body, authCheck.user.email, [effectiveTxDate], async (tx) => {
       await tx.execute(sql`SELECT id FROM vendors WHERE id = ${id} FOR UPDATE`);
       const [lockedVendor] = await tx
         .select({ currentBalance: vendors.currentBalance })
@@ -180,7 +176,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
 
       if (isReduction && cleanAmount > lockedBal + 0.001) {
         overBalanceError = `Amount (Rs. ${cleanAmount.toLocaleString()}) exceeds current vendor payable balance (Rs. ${lockedBal.toLocaleString()}).`;
-        throw new Error('VENDOR_OVER_PAY');
+        throw new PaymentLimit(overBalanceError);
       }
 
       const updatedVendorRows = await tx
@@ -234,40 +230,26 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
         .where(eq(vendorLedgerTransactions.id, txId))
         .limit(1);
 
-      return { updatedBal: syncedBalance, insertedTx: refreshedTx || insertedRows[0] };
-    }).catch((err) => {
-      if (err instanceof Error && err.message === 'VENDOR_OVER_PAY' && overBalanceError) {
-        return null;
-      }
-      throw err;
+      const updatedBal = syncedBalance;
+      const insertedTx = refreshedTx || insertedRows[0];
+
+      const responsePayload = {
+        transaction: {
+          ...insertedTx,
+          amount: parseFloat(insertedTx?.amount || cleanAmount.toFixed(2)),
+          balanceAfter: parseFloat(insertedTx?.balanceAfter || updatedBal.toFixed(2)),
+        },
+        updatedBalance: updatedBal,
+        message: 'Transaction recorded successfully',
+      };
+
+      return NextResponse.json(responsePayload);
     });
-
-    if (!txResult && overBalanceError) {
-      return NextResponse.json({ error: overBalanceError }, { status: 400 });
-    }
-    if (!txResult) {
-      return NextResponse.json({ error: 'Failed to record vendor transaction' }, { status: 500 });
-    }
-
-    const { updatedBal, insertedTx } = txResult;
-
-    const responsePayload = {
-      transaction: {
-        ...insertedTx,
-        amount: parseFloat(insertedTx?.amount || cleanAmount.toFixed(2)),
-        balanceAfter: parseFloat(insertedTx?.balanceAfter || updatedBal.toFixed(2)),
-      },
-      updatedBalance: updatedBal,
-      message: 'Transaction recorded successfully',
-    };
-
-    if (idempotencyKey) {
-      await saveIdempotencyResponse(`vendors:ledger:${id}`, idempotencyKey, responsePayload);
-    }
-
-    return NextResponse.json(responsePayload);
   } catch (error: any) {
+    if (error instanceof PaymentLimit) return NextResponse.json({ success: false, error: error.message }, { status: 400 });
     console.error('Error creating vendor ledger transaction:', error);
     return NextResponse.json({ error: 'Failed to record transaction' }, { status: 500 });
   }
 }
+
+class PaymentLimit extends Error {}

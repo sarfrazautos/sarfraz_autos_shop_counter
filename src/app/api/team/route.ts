@@ -2,21 +2,13 @@ import crypto from 'node:crypto';
 import { requireAdmin } from '@/lib/session';
 import { NextRequest, NextResponse } from 'next/server';
 import { db } from '@/db';
-import { teamMembers, branches, attendanceRecords } from '@/schema';
+import { teamMembers, branches } from '@/schema';
 import { and, eq, desc } from 'drizzle-orm';
 
 export async function GET(req: NextRequest) {
   try {
     const authCheck = await requireAdmin(req);
     if (authCheck.errorResponse) return authCheck.errorResponse;
-
-    const { searchParams } = new URL(req.url);
-    const branchId = searchParams.get('branchId');
-
-    const conditions = [];
-    if (branchId && branchId !== 'all') {
-      conditions.push(eq(teamMembers.branchId, branchId));
-    }
 
     const rows = await db
       .select({
@@ -33,7 +25,6 @@ export async function GET(req: NextRequest) {
       })
       .from(teamMembers)
       .leftJoin(branches, eq(teamMembers.branchId, branches.id))
-      .where(conditions.length > 0 ? and(...conditions) : undefined)
       .orderBy(desc(teamMembers.joinedDate));
 
     return NextResponse.json({
@@ -60,7 +51,6 @@ export async function POST(req: NextRequest) {
       role,
       email,
       phone,
-      branchId = 'main',
       avatarUrl = '',
       status = 'active',
     } = body;
@@ -80,32 +70,11 @@ export async function POST(req: NextRequest) {
       role,
       email,
       phone,
-      branchId,
+      branchId: 'main',
       avatarUrl,
       status,
       joinedDate: new Date(),
     });
-
-    // Automatically create today's daily attendance record for this person
-    const today = new Date(Date.now() + 5 * 60 * 60 * 1000).toISOString().split('T')[0];
-    const recordId = `ATT-${memberId}-${today}`;
-    try {
-      await db.insert(attendanceRecords).values({
-        id: recordId,
-        employeeId: memberId,
-        branchId: branchId || 'main',
-        attendanceDate: today,
-        status: 'present',
-        checkInTime: '09:00 AM',
-        checkOutTime: '--',
-        shiftTiming: '09:00 AM - 07:00 PM',
-        overtimeHours: '0.00',
-        notes: 'Auto rostered from Team page',
-        createdAt: new Date(),
-      });
-    } catch (attErr) {
-      console.warn('Auto-create initial attendance record warning:', attErr);
-    }
 
     return NextResponse.json({
       success: true,

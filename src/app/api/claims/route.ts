@@ -1,3 +1,4 @@
+import { SHOP_LABEL } from '@/lib/branch-config';
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { and, desc, eq, gte, inArray, lte } from 'drizzle-orm';
@@ -21,9 +22,8 @@ export async function GET(req: NextRequest) {
 		const fromDate = searchParams.get('fromDate')?.trim();
 		const toDate = searchParams.get('toDate')?.trim();
 		const search = searchParams.get('search')?.trim().toLowerCase();
-		const requestedBranchId = searchParams.get('branchId');
-		const branchId =
-			authCheck.user.userType === 'staff' ? authCheck.user.branchId : requestedBranchId;
+				const branchId =
+			authCheck.user.userType === 'staff' ? authCheck.user.branchId : null;
 
 		const conditions = [];
 		if (branchId && branchId !== 'all') {
@@ -101,7 +101,7 @@ export async function GET(req: NextRequest) {
 			customerId: r.customerId,
 			customerName: r.customerName,
 			branchId: r.branchId,
-			branchName: r.branch?.shortName || r.branch?.name || r.branchId,
+			branchName: SHOP_LABEL,
 			quantity: r.quantity,
 			unitRate: Number(r.unitRate || 0),
 			lineTotal: Number(r.lineTotal || 0),

@@ -1,4 +1,5 @@
 "use client";
+import { correctionFetch } from "@/lib/api/correction";
 
 import React, { useState, useEffect } from "react";
 import { Button } from "@/components/ui/button";
@@ -59,7 +60,7 @@ export function VendorView() {
 
 	const handleSaveVendor = async (vendorData: Partial<VendorProfile>) => {
 		if (vendorToEdit) {
-			const res = await fetch(`/api/vendors/${vendorToEdit.id}`, {
+			const res = await correctionFetch(`/api/vendors/${vendorToEdit.id}`, {
 				method: "PUT",
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify(vendorData),
@@ -81,7 +82,7 @@ export function VendorView() {
 		setIsDeleting(true);
 		setDeleteError(null);
 		try {
-			const res = await fetch(`/api/vendors/${vendorToDelete.id}`, {
+			const res = await correctionFetch(`/api/vendors/${vendorToDelete.id}`, {
 				method: "DELETE",
 			});
 			const data = await res.json().catch(() => ({}));

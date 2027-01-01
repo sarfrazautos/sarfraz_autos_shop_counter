@@ -1,3 +1,4 @@
+import { isProofPath } from "@/lib/proof-path";
 import { z } from "zod";
 
 export const ALLOWED_BLOB_HOSTS = [
@@ -8,7 +9,7 @@ export const ALLOWED_BLOB_HOSTS = [
 ];
 
 export function isAllowedBlobUrl(urlStr?: string | null): boolean {
-	if (!urlStr) return true;
+	if (!urlStr || isProofPath(urlStr)) return true;
 	try {
 		const parsed = new URL(urlStr);
 		if (parsed.protocol !== "https:") return false;

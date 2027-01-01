@@ -1,10 +1,12 @@
 "use client";
+import { submitOnce } from "@/lib/api/submit-once";
 
 import React, { useState, useEffect } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
-import { useSession } from "@/lib/auth-client";
+import { FinancialHistory } from "./financial-history";
+import { useQueryClient } from "@tanstack/react-query";
 import { BRANCH_DISPLAY_NAME, BRAND_NAME_UPPER, resolveBranchLabel } from "@/lib/branch-config";
 import {
 	Wallet,
@@ -25,7 +27,7 @@ import {
 	Landmark,
 } from "lucide-react";
 
-interface CashRegisterData {
+export interface CashRegisterData {
 	branchId: string;
 	registerDate: string;
 	branches: { id: string; name: string; shortName: string }[];
@@ -136,7 +138,8 @@ function getTodayPkt(): string {
 }
 
 export function CashRegisterView() {
-	const { data: session } = useSession();
+	const queryClient = useQueryClient();
+	const loadVersion = React.useRef(0);
 
 	const [branchId, setBranchId] = useState<string>("main");
 	const [registerDate, setRegisterDate] = useState<string>("");
@@ -157,13 +160,17 @@ export function CashRegisterView() {
 	const [notice, setNotice] = useState<{ type: "success" | "error"; text: string } | null>(null);
 
 	const loadRegister = async () => {
+		const version = ++loadVersion.current;
 		setIsLoading(true);
 		try {
 			const res = await fetch(
 				`/api/cash-register?branchId=${encodeURIComponent(branchId)}&date=${encodeURIComponent(registerDate)}`
 			);
 			const json = await res.json();
+			if (version !== loadVersion.current) return;
+			if (!res.ok || !json.success || !json.data) throw new Error(json.error || "Could not load register");
 			if (json.success && json.data) {
+				setCloseNotes(json.data.session?.status === "Closed" ? json.data.session.notes || "" : "");
 				setData(json.data);
 				if (Array.isArray(json.data.bankAccounts) && json.data.bankAccounts.length > 0 && !selectedBankId) {
 					setSelectedBankId(json.data.bankAccounts[0].id);
@@ -173,13 +180,16 @@ export function CashRegisterView() {
 					json.data.session?.actualCountedCash !== null &&
 						json.data.session?.actualCountedCash !== undefined
 						? String(json.data.session.actualCountedCash)
-						: String(Math.max(0, Math.round(json.data.summary.expectedClosingCash)))
+						: ""
 				);
 			}
 		} catch (err) {
-			console.error("Failed to load cash register:", err);
+			if (version === loadVersion.current) {
+				setData(null);
+				setNotice({ type: "error", text: "Failed to load cash register. Refresh before making changes." });
+			}
 		} finally {
-			setIsLoading(false);
+			if (version === loadVersion.current) setIsLoading(false);
 		}
 	};
 
@@ -192,17 +202,28 @@ export function CashRegisterView() {
 	}, [branchId, registerDate]);
 
 	const postAction = async (payload: Record<string, any>): Promise<boolean> => {
+		if (isSaving || isLoading || data?.registerDate !== registerDate) return false;
+		const reopening = payload.action === "reopen_register";
+		if (reopening || payload.action === "delete_entry" || (payload.action === "set_opening" && data?.session)) {
+			const reason = window.prompt(reopening ? "Why are you reopening this day?" : "Reason for the correction (optional)");
+			if (reason === null) return false;
+			if (reopening && !reason.trim()) {
+				setNotice({ type: "error", text: "Enter a reason to reopen this day." });
+				return false;
+			}
+			payload.reason = reason.trim();
+		}
 		setIsSaving(true);
 		setNotice(null);
 		try {
-			const res = await fetch("/api/cash-register", {
+			const res = await submitOnce("/api/cash-register", {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify({
 					...payload,
 					branchId,
 					registerDate,
-					userName: session?.user?.name || "Admin",
+
 				}),
 			});
 			const json = await res.json();
@@ -210,6 +231,7 @@ export function CashRegisterView() {
 				throw new Error(json.error || "Action failed");
 			}
 			setNotice({ type: "success", text: json.message || "Updated successfully" });
+			await queryClient.invalidateQueries({ queryKey: ["financial-history"] });
 			await loadRegister();
 			return true;
 		} catch (err: any) {
@@ -222,7 +244,7 @@ export function CashRegisterView() {
 
 	const isClosed = data?.session?.status === "Closed";
 
-	const generateCashRegisterPdf = async (reg: CashRegisterData, branchLabel: string) => {
+	const generateCashRegisterPdf = async (reg: CashRegisterData, branchLabel: string, version?: number) => {
 		const { default: jsPDF } = await import("jspdf");
 		const { default: autoTable } = await import("jspdf-autotable");
 
@@ -279,6 +301,8 @@ export function CashRegisterView() {
 				`${diff >= 0 ? "+" : ""}Rs. ${diff.toLocaleString()}`,
 			]);
 		}
+		if (reg.session?.closedBy) summaryRows.push(["Closed by", reg.session.closedBy]);
+		if (reg.session?.closedAt) summaryRows.push(["Closed at (Pakistan)", new Date(reg.session.closedAt).toLocaleString("en-GB", { timeZone: "Asia/Karachi" })]);
 		if (reg.session?.notes) {
 			summaryRows.push(["Closing Notes", reg.session.notes]);
 		}
@@ -428,7 +452,7 @@ export function CashRegisterView() {
 		}
 
 		const safeBranch = branchLabel.replace(/[^a-zA-Z0-9_-]+/g, "-");
-		doc.save(`Day-End-Cash-Register-${safeBranch}-${reg.registerDate}.pdf`);
+		doc.save(`Day-End-Cash-Register-${safeBranch}-${reg.registerDate}${version ? "-closing-" + version : ""}.pdf`);
 	};
 
 	const handleDownloadCurrentPdf = async () => {
@@ -480,7 +504,7 @@ export function CashRegisterView() {
 	};
 
 	const countedNum = parseFloat(countedInput) || 0;
-	const liveDiff = countedNum - summary.expectedClosingCash;
+	const liveDiff = Number((countedNum - summary.expectedClosingCash).toFixed(2));
 
 	return (
 		<div className="space-y-6 pb-16">
@@ -727,7 +751,7 @@ export function CashRegisterView() {
 									<button
 										key={t}
 										type="button"
-										disabled={isClosed && paymentSource === "Cash"}
+										disabled={isClosed}
 										onClick={() => setEntryType(t)}
 										className={`py-2 px-2 rounded-lg text-xs font-bold border transition-colors cursor-pointer ${
 											entryType === t
@@ -777,14 +801,14 @@ export function CashRegisterView() {
 									type="number"
 									min="1"
 									step="any"
-									disabled={isClosed && paymentSource === "Cash"}
+									disabled={isClosed}
 									placeholder="Amount (Rs.)"
 									value={entryAmount}
 									onChange={(e) => setEntryAmount(e.target.value)}
 									className="h-9 text-xs font-mono font-bold"
 								/>
 								<Input
-									disabled={isClosed && paymentSource === "Cash"}
+									disabled={isClosed}
 									placeholder="Description (e.g. Tea, Bill, Owner)"
 									value={entryDesc}
 									onChange={(e) => setEntryDesc(e.target.value)}
@@ -794,10 +818,11 @@ export function CashRegisterView() {
 
 							<Button
 								type="button"
-								disabled={isSaving || (isClosed && paymentSource === "Cash")}
+								disabled={isSaving || (isClosed)}
 								onClick={async () => {
 									const ok = await postAction({
 										action: "add_entry",
+										openingCash: openingInput,
 										entryType,
 										paymentSource,
 										bankAccountId: paymentSource === "Online / Bank" ? selectedBankId || undefined : undefined,
@@ -885,7 +910,7 @@ export function CashRegisterView() {
 											liveDiff === 0 ? "text-emerald-600" : liveDiff > 0 ? "text-blue-600" : "text-rose-600"
 										}`}
 									>
-										{liveDiff >= 0 ? "+" : ""}Rs. {liveDiff.toLocaleString()}
+										{countedInput ? (liveDiff >= 0 ? "+" : "") + "Rs. " + liveDiff.toLocaleString() : "Enter count"}
 									</span>
 								</div>
 							</div>
@@ -912,7 +937,7 @@ export function CashRegisterView() {
 							) : (
 								<Button
 									type="button"
-									disabled={isSaving}
+									disabled={isSaving || !/^\d+(?:\.\d{1,2})?$/.test(countedInput)}
 									onClick={() =>
 										postAction({
 											action: "close_register",
@@ -993,7 +1018,9 @@ export function CashRegisterView() {
 						</div>
 					)}
 
-					{/* Recent Closed / Open Register Sessions */}
+					<FinancialHistory key={registerDate} date={registerDate} download={(report, id) => {
+						generateCashRegisterPdf(report, BRANCH_DISPLAY_NAME, id).catch(() => setNotice({ type: "error", text: "Could not generate closing PDF." }));
+					}} />
 					<div className="rounded-2xl border bg-card shadow-xs overflow-hidden">
 						<div className="px-5 py-3.5 border-b bg-muted/20">
 							<h3 className="font-heading font-bold text-sm">Recent Daily Cash Register History</h3>

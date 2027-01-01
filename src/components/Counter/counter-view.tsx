@@ -284,7 +284,7 @@ export function CounterView() {
 	const { data: session } = useSession();
 
 	// Branch selection with localStorage persistence
-	const [activeBranchId, setActiveBranchId] = useState<BranchId>("main");
+	const activeBranchId: BranchId = "main";
 	const [isStaffUser, setIsStaffUser] = useState(false);
 	const [orderDate, setOrderDate] = useState<string>("");
 	const [isDatePickerOpen, setIsDatePickerOpen] = useState(false);
@@ -306,13 +306,11 @@ export function CounterView() {
 		} catch {
 			// ignore storage access restrictions
 		}
-		setActiveBranchId("main");
 		fetch("/api/auth/me")
 			.then((r) => r.json())
 			.then((res) => {
 				if (res?.success && res?.user?.userType === "staff" && res.user.branchId) {
 					setIsStaffUser(true);
-					setActiveBranchId(res.user.branchId as BranchId);
 				}
 			})
 			.catch(() => {});
@@ -455,6 +453,16 @@ export function CounterView() {
 	const [paymentSlipUrl, setPaymentSlipUrl] = useState<string | null>(null);
 	const [isUploadingSlip, setIsUploadingSlip] = useState(false);
 	const [previewSlipModalOpen, setPreviewSlipModalOpen] = useState(false);
+	const uploadVersion = useRef(0);
+	const uploadBusy = useRef(false);
+	const clearSlip = () => {
+		uploadVersion.current++;
+		uploadBusy.current = false;
+		setIsUploadingSlip(false);
+		setPaymentSlipUrl(null);
+		setPreviewSlipModalOpen(false);
+	};
+	useEffect(() => { clearSlip(); }, [customer.id]);
 	const fileInputRef = useRef<HTMLInputElement | null>(null);
 	const [errorNotice, setErrorNotice] = useState<string | null>(null);
 
@@ -480,7 +488,7 @@ export function CounterView() {
 				if (res.success && Array.isArray(res.data) && res.data.length > 0) {
 					setCouriers(res.data);
 					setSelectedCourierId(res.data[0].id);
-					setCourierDeductionPct(Number(res.data[0].defaultDeductionPercent || 4));
+					setCourierDeductionPct(Number(res.data[0].defaultDeductionPercent ?? 4));
 				}
 			})
 			.catch((err) => console.error("Failed to load couriers:", err));
@@ -488,11 +496,10 @@ export function CounterView() {
 
 	// Stock lookup helper for active branch
 	const getBranchStock = (product: ProductItem): number => {
-		const branchObj = product.branches?.find((b) => b.branchId === activeBranchId);
-		return branchObj ? branchObj.stock : 0;
+		return product.totalStock;
 	};
 
-	// Keep cart item branchStock synced when switching active branch or refreshing catalog
+	// Refresh cart stock from the local catalog
 	useEffect(() => {
 		if (cart.length === 0 || searchResults.length === 0) return;
 		setCart((prev) =>
@@ -739,6 +746,8 @@ export function CounterView() {
 
 	// Reset all counter states back to fresh zero state for the next sale/invoice
 	const resetCounter = () => {
+		setSelectedCourierId(couriers[0]?.id ?? "");
+		setCourierDeductionPct(Number(couriers[0]?.defaultDeductionPercent ?? 4));
 		setCart([]);
 		setCustomer(DEFAULT_WALKIN_CUSTOMER);
 		setSearchQuery("");
@@ -757,8 +766,7 @@ export function CounterView() {
 			setSelectedBankAccountId(bankAccounts[0].id);
 			setSelectedBankAccountName(`${bankAccounts[0].bankName} - ${bankAccounts[0].accountNumber}`);
 		}
-		setPaymentSlipUrl(null);
-		setPreviewSlipModalOpen(false);
+		clearSlip();
 		const pktNow = new Date(Date.now() + 5 * 60 * 60 * 1000);
 		setOrderDate(pktNow.toISOString().split("T")[0]);
 		if (fileInputRef.current) {
@@ -948,13 +956,15 @@ export function CounterView() {
 		return totalReceived - netBill;
 	}, [totalReceived, netBill]);
 
-	// Upload WhatsApp slip image to Vercel Blob
 	const handleUploadSlipFile = async (file: File) => {
 		if (!file.type.startsWith("image/")) {
 			showErrorNotice("Please select a valid image file (PNG, JPG, JPEG, WEBP).");
 			return;
 		}
 
+		if (isSubmittingOrder) return;
+		const version = ++uploadVersion.current;
+		uploadBusy.current = true;
 		setIsUploadingSlip(true);
 		try {
 			const formData = new FormData();
@@ -971,13 +981,15 @@ export function CounterView() {
 				throw new Error(json.error || "Failed to upload payment slip");
 			}
 
+			if (version !== uploadVersion.current) return;
 			setPaymentSlipUrl(json.url);
 			showFlashNotice("WhatsApp payment slip attached successfully!");
 		} catch (err: any) {
+			if (version !== uploadVersion.current) return;
 			console.error("Upload slip error:", err);
 			showErrorNotice(err.message || "Failed to upload payment slip");
 		} finally {
-			setIsUploadingSlip(false);
+			if (version === uploadVersion.current) { uploadBusy.current = false; setIsUploadingSlip(false); }
 		}
 	};
 
@@ -1012,10 +1024,11 @@ export function CounterView() {
 
 		window.addEventListener("paste", handlePaste);
 		return () => window.removeEventListener("paste", handlePaste);
-	}, [registerPaymentMode, netBill]);
+	}, [registerPaymentMode, netBill, isSubmittingOrder]);
 
 	// Generate Printable Invoice
 	const handleCreateInvoice = async (action: "print" | "save") => {
+		if (uploadBusy.current) return showErrorNotice("Wait for the payment slip to finish uploading.");
 		if (cart.length === 0 || isSubmittingOrder) {
 			if (cart.length === 0) {
 				showErrorNotice("Cart is empty. Please add spare parts before issuing an invoice.");
@@ -1033,6 +1046,10 @@ export function CounterView() {
 			return;
 		}
 
+		if (customer.id === "walkin" && registerPaymentMode !== "cod" && Number(totalReceived.toFixed(2)) < Number(netBill.toFixed(2))) {
+			showErrorNotice("Walk-in customers must pay the full bill.");
+			return;
+		}
 		// Validation: Split payment reconciliation check
 		if (registerPaymentMode === "split") {
 			const splitDiff = (cashReceived + onlineReceived) - netBill;
@@ -1057,18 +1074,6 @@ export function CounterView() {
 				`Payment amount is missing or less than the bill (Net Bill: Rs. ${netBill.toLocaleString()}, Entered: Rs. 0). Please enter the Cash Received amount (or click Exact), or switch Payment Method to Khata.`
 			);
 			return;
-		}
-
-		// Validation: Cash underpayment check for Walk-in customer
-		if (registerPaymentMode === "cash" && customer.id === "walkin" && cashReceived > 0 && cashReceived < netBill) {
-			const confirmProceed = confirm(
-				`⚠️ Cash tender (Rs. ${cashReceived.toLocaleString()}) is less than Net Bill (Rs. ${netBill.toLocaleString()}) by Rs. ${(netBill - cashReceived).toLocaleString()}.\n\n` +
-				`Walk-in riders typically do not have a credit khata account.\n\n` +
-				`Do you want to proceed and record this shortage as unpaid balance?`
-			);
-			if (!confirmProceed) {
-				return;
-			}
 		}
 
 		setIsSubmittingOrder(true);
@@ -1164,9 +1169,9 @@ export function CounterView() {
 						: registerPaymentMode === "split"
 						? "Split (Cash + Online)"
 						: registerPaymentMode === "cod"
-						? `COD (${couriers.find((c) => c.id === selectedCourierId)?.name || "Courier"})`
+						? "COD / Courier"
 						: registerPaymentMode === "credit"
-						? "On Credit / COD"
+						? "Credit / Khata"
 						: "Cash on Counter",
 				godown: currentBranch.name.toUpperCase(),
 				remarks: schemeRemarks,
@@ -1244,6 +1249,15 @@ export function CounterView() {
 			const finalInvoiceNo = savedOrderRes?.data?.invoiceNumber || invoiceNo;
 			const finalOrderRecord: OrderRecord = {
 				...generatedOrder,
+				items: generatedOrder.items.map((item, i) => ({ ...item, ...savedOrderRes.data.lines[i] })),
+				netBill: savedOrderRes.data.totalAmount,
+				totalAmount: savedOrderRes.data.subtotalAmount,
+				subtotalAmount: savedOrderRes.data.subtotalAmount,
+				discountAmount: savedOrderRes.data.discountAmount,
+				shippingCharges: savedOrderRes.data.shippingCharges,
+				cashReceived: savedOrderRes.data.cashReceived,
+				onlineReceived: savedOrderRes.data.onlineReceived,
+				finalBalance: savedOrderRes.data.netBalanceAdded ?? 0,
 				id: `#${finalInvoiceNo}`,
 				invoiceNumber: finalInvoiceNo,
 				changeReturned: savedOrderRes?.data?.changeReturned ?? (changeReturn > 0 ? changeReturn : 0),
@@ -1707,7 +1721,7 @@ export function CounterView() {
 									</Button>
 								)}
 								<span className="text-xs text-muted-foreground hidden sm:inline">
-									Branch Stock:{" "}
+									Shop stock:{" "}
 									<strong className="text-foreground">{currentBranch.shortName}</strong>
 								</span>
 								<Button
@@ -1919,7 +1933,7 @@ export function CounterView() {
 																autoComplete="off"
 																step="any"
 																min={0}
-																value={item.rate}
+																value={item.rate} readOnly={isStaffUser}
 																onChange={(e) =>
 																	updateItemRate(item.id, parseFloat(e.target.value) || 0)
 																}
@@ -2662,13 +2676,13 @@ export function CounterView() {
 											<div className="flex justify-between text-muted-foreground">
 												<span>Tax / COD Deduction ({courierDeductionPct}%):</span>
 												<span className="font-mono text-rose-600 font-bold">
-													- Rs. {Math.round((netBill * courierDeductionPct) / 100).toLocaleString()}
+													- Rs. {Number(((netBill * courierDeductionPct) / 100).toFixed(2)).toLocaleString()}
 												</span>
 											</div>
 											<div className="flex justify-between font-bold text-foreground">
 												<span>Net Receivable from Courier:</span>
 												<span className="font-mono text-emerald-600 dark:text-emerald-400 text-sm font-black">
-													Rs. {Math.max(0, netBill - Math.round((netBill * courierDeductionPct) / 100)).toLocaleString()}
+													Rs. {Math.max(0, netBill - Number(((netBill * courierDeductionPct) / 100).toFixed(2))).toLocaleString()}
 												</span>
 											</div>
 										</div>
@@ -2978,7 +2992,7 @@ export function CounterView() {
 														</span>
 													</div>
 													<span className="text-[10px] text-muted-foreground block truncate">
-														Saved to Vercel Blob • Attached to Bill
+														Payment slip attached to bill
 													</span>
 												</div>
 											</div>
@@ -2997,7 +3011,7 @@ export function CounterView() {
 													type="button"
 													size="icon"
 													variant="ghost"
-													onClick={() => setPaymentSlipUrl(null)}
+													onClick={clearSlip}
 													className="size-7 text-rose-600 hover:text-rose-700 hover:bg-rose-50 dark:hover:bg-rose-950/40 cursor-pointer"
 													title="Remove Slip"
 												>
@@ -3017,7 +3031,7 @@ export function CounterView() {
 											{isUploadingSlip ? (
 												<div className="flex items-center justify-center gap-2 py-1 text-sky-600">
 													<Loader2 className="size-4 animate-spin" />
-													<span className="text-xs font-semibold">Uploading to Vercel Blob...</span>
+													<span className="text-xs font-semibold">Uploading payment slip...</span>
 												</div>
 											) : (
 												<div className="space-y-1">
@@ -3097,7 +3111,7 @@ export function CounterView() {
 							)}
 							<Button
 								onClick={() => handleCreateInvoice("print")}
-								disabled={cart.length === 0 || isSubmittingOrder}
+								disabled={cart.length === 0 || isSubmittingOrder || isUploadingSlip}
 								className="w-full h-10 gap-2 cursor-pointer font-normal"
 							>
 								{isSubmittingOrder ? (
@@ -3263,7 +3277,7 @@ export function CounterView() {
 						</div>
 						<div className="px-4 py-2.5 border-t bg-muted/20 flex items-center justify-between text-xs">
 							<span className="text-[11px] text-muted-foreground">
-								Uploaded via Vercel Blob Storage
+								Anyone with the link can view this slip
 							</span>
 							<a
 								href={paymentSlipUrl}

@@ -181,7 +181,7 @@ export function ProductsView() {
 
 	const handleAddStock = (
 		productId: string,
-		branchId: "main" | "branch-2" | "branch-3",
+		branchId: "main",
 		adjustment: { quantityChange?: number; newQuantity?: number }
 	) => {
 		stockMutation.mutate({
@@ -340,7 +340,6 @@ export function ProductsView() {
 				) : (
 					<ProductTable
 						products={products}
-						selectedBranch={selectedBranch}
 						selectedIds={selectedIds}
 						onToggleSelectAll={handleToggleSelectAll}
 						onToggleSelectOne={handleToggleSelectOne}

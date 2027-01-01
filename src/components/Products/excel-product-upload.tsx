@@ -67,7 +67,7 @@ interface ComparedRow extends ParsedExcelRow {
 
 const KNOWN_CATEGORY_HINTS = ["70cc/125cc", "CNG RICKSHAW", "ELECTRIC VEHICLES", "FIT 150"];
 
-function parseRowsFromSheetMatrix(matrix: unknown[][]): ParsedExcelRow[] {
+function parseRowsFromSheetMatrix(matrix: unknown[][], sheetName: string): ParsedExcelRow[] {
 	const deduped = new Map<string, ParsedExcelRow>();
 	let currentCategory = "Spare Parts";
 	let colIdx = {
@@ -82,7 +82,7 @@ function parseRowsFromSheetMatrix(matrix: unknown[][]): ParsedExcelRow[] {
 	};
 	let hasHeader = false;
 
-	for (const rawRow of matrix) {
+	for (const [index, rawRow] of matrix.entries()) {
 		if (!Array.isArray(rawRow)) continue;
 		const cells = rawRow.map((c) => String(c ?? "").trim());
 		const nonEmpty = cells.filter(Boolean);
@@ -118,6 +118,7 @@ function parseRowsFromSheetMatrix(matrix: unknown[][]): ParsedExcelRow[] {
 			const cpIdx = lowerCells.findIndex(
 				(c) => c === "cp" || c === "price" || c === "rate" || c === "wholesale"
 			);
+			if (cpIdx < 0) throw new Error(sheetName + ": Missing price column.");
 			const ctnIdx = lowerCells.findIndex((c) => c.includes("ctn"));
 			const qtyIdx = lowerCells.findIndex((c) => c === "qty");
 			const focIdx = lowerCells.findIndex((c) => c === "foc");
@@ -139,15 +140,17 @@ function parseRowsFromSheetMatrix(matrix: unknown[][]): ParsedExcelRow[] {
 
 		const sku = cells[colIdx.sku] || "";
 		const name = cells[colIdx.name] || "";
-		if (!sku || !name) continue;
+		const location = sheetName + " row " + (index + 1);
+		if (!sku || !name) throw new Error(location + ": Missing product code or name.");
+		if (deduped.has(sku.toLowerCase())) throw new Error(location + ": Duplicate product code " + sku);
 		if (sku.toLowerCase() === "item code" || sku.toLowerCase() === "sku") continue;
 
 		const cleanedPrice = (cells[colIdx.cp] || "")
 			.replace(/^(?:rs\.?|pkr)\s*/i, "")
-			.replace(/,/g, "")
 			.trim();
-		const numericMatch = cleanedPrice.match(/^-?\d+(?:\.\d+)?$/);
-		const price = numericMatch ? Math.max(0, parseFloat(numericMatch[0]) || 0) : 0;
+		const price = Number(cleanedPrice.replace(/,/g, ""));
+		if (!/^(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d{1,2})?$/.test(cleanedPrice) || !Number.isFinite(price) || price <= 0)
+			throw new Error(location + ": Enter a positive price with up to two decimal places for " + sku);
 		const urduRaw = cells[colIdx.urdu] || "";
 		const urduName = urduRaw === "-" ? "" : urduRaw;
 
@@ -278,6 +281,7 @@ export function ExcelProductUploadView() {
 			return;
 		}
 
+		setParsedRows([]);
 		setIsParsing(true);
 		setFileName(file.name);
 		setComparedRows([]);
@@ -292,13 +296,14 @@ export function ExcelProductUploadView() {
 			for (const sheetName of workbook.SheetNames) {
 				const sheet = workbook.Sheets[sheetName];
 				const matrix = XLSX.utils.sheet_to_json(sheet, { header: 1, defval: "" }) as unknown[][];
-				const sheetRows = parseRowsFromSheetMatrix(matrix);
+				const sheetRows = parseRowsFromSheetMatrix(matrix, sheetName);
 				allParsed.push(...sheetRows);
 			}
 
 			// Deduplicate across sheets
 			const dedupedMap = new Map<string, ParsedExcelRow>();
 			for (const r of allParsed) {
+				if (dedupedMap.has(r.sku.toLowerCase())) throw new Error("Duplicate product code across sheets: " + r.sku);
 				dedupedMap.set(r.sku.toLowerCase(), r);
 			}
 			const finalRows = Array.from(dedupedMap.values());

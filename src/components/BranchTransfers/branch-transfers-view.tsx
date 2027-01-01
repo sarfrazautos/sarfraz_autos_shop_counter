@@ -1,4 +1,5 @@
 "use client";
+import { submitOnce } from "@/lib/api/submit-once";
 
 import React, { useState, useEffect, useMemo, useRef } from "react";
 import { useQueryClient } from "@tanstack/react-query";
@@ -40,7 +41,7 @@ import {
 	Minus,
 } from "lucide-react";
 import { toast } from "sonner";
-import { BRANCH_DISPLAY_NAME, BRAND_HEADER_WITH_BRANCH } from "@/lib/branch-config";
+import { isLocalShop, BRANCH_DISPLAY_NAME, BRAND_HEADER_WITH_BRANCH } from "@/lib/branch-config";
 import { escapeHtml } from "@/lib/security/html-escape";
 import type { ProductItem } from "@/components/Products/types";
 
@@ -233,7 +234,7 @@ export function BranchTransfersView() {
 
 		setIsSubmitting(true);
 		try {
-			const res = await fetch("/api/branch-transfers", {
+			const res = await submitOnce("/api/branch-transfers", {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify({
@@ -395,20 +396,22 @@ export function BranchTransfersView() {
 
 			let detectedTrf = "";
 			let detectedFrom = "";
+			let destination = "";
 			let detectedNotes = "";
 
 			const parsed: ReceivePreviewItem[] = [];
 			for (const r of rows) {
 				const sku = String(r["SKU"] ?? r["sku"] ?? r["Item Code"] ?? "").trim();
-				const qty = parseInt(String(r["Quantity"] ?? r["quantity"] ?? r["Qty"] ?? "0"), 10) || 0;
-				if (!sku || qty <= 0) continue;
-
-				if (!detectedTrf) {
-					detectedTrf = String(r["Transfer #"] ?? r["transferNumber"] ?? "").trim();
-				}
-				if (!detectedFrom) {
-					detectedFrom = String(r["From Branch"] ?? r["fromBranch"] ?? "").trim();
-				}
+				const qty = Number(r["Quantity"] ?? r["quantity"] ?? r["Qty"]);
+				const number = String(r["Transfer #"] ?? r["transferNumber"] ?? "").trim();
+				const sender = String(r["From Branch"] ?? r["fromBranch"] ?? "").trim();
+				destination = String(r["To Branch"] ?? r["toBranch"] ?? "").trim();
+				if (!isLocalShop(destination)) throw new Error("Check the receiving shop. This file must be addressed to " + currentBranch);
+				if (!number || !sender || isLocalShop(sender) || (detectedTrf && number !== detectedTrf) || (detectedFrom && sender !== detectedFrom))
+					throw new Error("Use one original transfer file with a matching sender and transfer number on every row.");
+				if (!sku || !Number.isSafeInteger(qty) || qty < 1) throw new Error("Check the product codes and quantities on the transfer.");
+				detectedTrf = number;
+				detectedFrom = sender;
 				if (!detectedNotes) {
 					detectedNotes = String(r["Notes"] ?? r["remarks"] ?? "").trim();
 				}
@@ -432,10 +435,8 @@ export function BranchTransfersView() {
 				return;
 			}
 
-			setImportTransferNumber(
-				detectedTrf || `IMP-${Date.now().toString(36).toUpperCase()}`
-			);
-			setImportFromBranch(detectedFrom || otherBranchOptions[0] || "Branch 1");
+			setImportTransferNumber(detectedTrf);
+			setImportFromBranch(detectedFrom);
 			setImportRemarks(detectedNotes);
 			setImportItems(parsed);
 		} catch {
@@ -464,13 +465,14 @@ export function BranchTransfersView() {
 
 		setIsSubmitting(true);
 		try {
-			const res = await fetch("/api/branch-transfers", {
+			const res = await submitOnce("/api/branch-transfers", {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify({
 					mode: "receive",
 					transferNumber: importTransferNumber.trim(),
 					fromBranch: importFromBranch.trim(),
+					toBranch: currentBranch,
 					remarks: importRemarks.trim() || undefined,
 					items: importItems.map((it) => ({
 						productId: it.matchedProductId || undefined,
@@ -836,7 +838,7 @@ export function BranchTransfersView() {
 									<label className="text-[11px] font-semibold text-muted-foreground">Transfer #</label>
 									<Input
 										value={importTransferNumber}
-										onChange={(e) => setImportTransferNumber(e.target.value)}
+										readOnly
 										className="h-9 text-xs font-mono font-bold"
 									/>
 								</div>
@@ -844,7 +846,7 @@ export function BranchTransfersView() {
 									<label className="text-[11px] font-semibold text-muted-foreground">From Branch</label>
 									<Input
 										value={importFromBranch}
-										onChange={(e) => setImportFromBranch(e.target.value)}
+										readOnly
 										className="h-9 text-xs font-semibold"
 									/>
 								</div>

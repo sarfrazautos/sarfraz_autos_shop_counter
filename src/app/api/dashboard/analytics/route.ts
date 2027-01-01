@@ -1,7 +1,8 @@
 import { requireAdmin } from '@/lib/session';
 import { NextRequest, NextResponse } from 'next/server';
 import { db } from '@/db';
-import { orders, orderItems, branches } from '@/schema';
+import { orders, orderItems } from '@/schema';
+import { SHOP_LABEL } from '@/lib/branch-config';
 import { sql, eq, gte, desc, and, ne } from 'drizzle-orm';
 
 export async function GET(req: NextRequest) {
@@ -90,24 +91,11 @@ export async function GET(req: NextRequest) {
       ];
     }
 
-    // 3. Branch Counter Performance (excluding Cancelled, scoped to period)
-    const branchRows = await db
-      .select({
-        id: branches.id,
-        name: branches.name,
-        shortName: branches.shortName,
-        sales: sql<number>`COALESCE(SUM(CASE WHEN ${orders.orderStatus} != 'Cancelled' AND ${orders.createdAt} >= ${startDate} THEN ${orders.totalAmount}::numeric ELSE 0 END), 0)`,
-        orders: sql<number>`count(CASE WHEN ${orders.orderStatus} != 'Cancelled' AND ${orders.createdAt} >= ${startDate} THEN ${orders.id} ELSE NULL END)`,
-      })
-      .from(branches)
-      .leftJoin(orders, eq(orders.branchId, branches.id))
-      .groupBy(branches.id, branches.name, branches.shortName);
-
-    const branchPerformance = branchRows.map((b) => ({
-      branch: b.shortName || b.name.split('(')[0].trim(),
-      sales: Math.round(Number(b.sales) / 1000), // in '000 PKR
-      orders: Number(b.orders),
-    }));
+    const branchPerformance = [{
+      branch: SHOP_LABEL,
+      sales: grandTotal / 1000,
+      orders: totalCount,
+    }];
 
     // 4. Top Bike Models Spare Parts Demand (excluding Cancelled orders, scoped to period)
     const bikeModelRows = await db

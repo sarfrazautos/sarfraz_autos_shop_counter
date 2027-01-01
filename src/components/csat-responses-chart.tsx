@@ -2,7 +2,6 @@
 
 import { cn } from "@/lib/utils";
 import type { ComponentProps } from "react";
-import { useMemo } from "react";
 import { Bar, BarChart, CartesianGrid, XAxis, YAxis } from "recharts";
 import { useQuery } from "@tanstack/react-query";
 import { queryKeys } from "@/lib/query-keys";
@@ -28,16 +27,11 @@ const chartConfig = {
 		color: "var(--chart-1, #10b981)",
 	},
 	orders: {
-		label: "Completed Orders",
+		label: "Orders",
 		color: "var(--chart-2, #3b82f6)",
 	},
 } satisfies ChartConfig;
 
-const defaultBranches = [
-	{ branch: "Saddar Main", sales: 0, orders: 0 },
-	{ branch: "Gulshan Hub", sales: 0, orders: 0 },
-	{ branch: "DHA Counter", sales: 0, orders: 0 },
-];
 
 export function CsatResponsesChart({
 	className,
@@ -49,12 +43,7 @@ export function CsatResponsesChart({
 		staleTime: 1000 * 60 * 3,
 	});
 
-	const branchData = useMemo(() => {
-		if (analyticsRes?.data?.branchPerformance && analyticsRes.data.branchPerformance.length > 0) {
-			return analyticsRes.data.branchPerformance;
-		}
-		return defaultBranches;
-	}, [analyticsRes]);
+	const branchData = analyticsRes?.data?.branchPerformance ?? [];
 
 	return (
 		<Card
@@ -65,12 +54,12 @@ export function CsatResponsesChart({
 				<div className="flex items-center justify-between">
 					<CardTitle className="text-sm font-bold text-foreground flex items-center gap-2">
 						<Store className="size-4 text-primary" />
-						Branch Counter Performance
+						Shop sales and orders
 					</CardTitle>
 					{isLoading && <Loader2 className="size-3.5 animate-spin text-muted-foreground" />}
 				</div>
 				<CardDescription className="text-xs">
-					Monthly revenue & order count comparison across the 3 physical shop branches.
+					Sales and orders over the last 30 days, excluding cancellations.
 				</CardDescription>
 			</CardHeader>
 			<CardContent>

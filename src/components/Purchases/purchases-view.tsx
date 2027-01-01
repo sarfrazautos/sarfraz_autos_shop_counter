@@ -1,4 +1,5 @@
 "use client";
+import { correctionFetch } from "@/lib/api/correction";
 
 import React, { useState, useEffect } from "react";
 import { Button } from "@/components/ui/button";
@@ -38,12 +39,12 @@ export function PurchasesView() {
 	const [purchases, setPurchases] = useState<PurchaseRecord[]>([]);
 	const [isLoading, setIsLoading] = useState(true);
 	const [searchQuery, setSearchQuery] = useState("");
-	const [selectedBranch, setSelectedBranch] = useState("all");
 	const [selectedStatus, setSelectedStatus] = useState("all");
 	const [fromDate, setFromDate] = useState("");
 	const [toDate, setToDate] = useState("");
 	const [page, setPage] = useState(1);
 	const [totalPages, setTotalPages] = useState(1);
+	const [totals, setTotals] = useState({ amount: 0, due: 0 });
 	const [totalCount, setTotalCount] = useState(0);
 	const [todayLabel, setTodayLabel] = useState("");
 
@@ -63,7 +64,7 @@ export function PurchasesView() {
 		if (!deleteTarget) return;
 		setIsDeleting(true);
 		try {
-			const res = await fetch(`/api/purchases/${encodeURIComponent(deleteTarget.id)}`, {
+			const res = await correctionFetch(`/api/purchases/${encodeURIComponent(deleteTarget.id)}`, {
 				method: "DELETE",
 			});
 			const json = await res.json();
@@ -81,24 +82,30 @@ export function PurchasesView() {
 		}
 	};
 
+	const readPage = async (page: number) => {
+		const params = new URLSearchParams();
+		params.set("page", String(page));
+		if (searchQuery) params.set("search", searchQuery);
+		if (selectedStatus !== "all") params.set("status", selectedStatus);
+		if (fromDate) params.set("startDate", fromDate);
+		if (toDate) params.set("endDate", toDate);
+
+		const res = await fetch(`/api/purchases?${params.toString()}`);
+		const data = await res.json();
+		if (!res.ok || !data.pagination || !Array.isArray(data.purchases)) throw new Error("Could not load purchase records.");
+		return data;
+	};
+
 	const fetchPurchases = async () => {
 		setIsLoading(true);
 		try {
-			const params = new URLSearchParams();
-			params.set("page", String(page));
-			if (searchQuery) params.set("search", searchQuery);
-			if (selectedBranch !== "all") params.set("branchId", selectedBranch);
-			if (selectedStatus !== "all") params.set("status", selectedStatus);
-			if (fromDate) params.set("startDate", fromDate);
-			if (toDate) params.set("endDate", toDate);
-
-			const res = await fetch(`/api/purchases?${params.toString()}`);
-			const data = await res.json();
+			const data = await readPage(page);
 			if (data.purchases) {
 				setPurchases(data.purchases);
 			}
 			if (data.pagination) {
 				setTotalPages(Math.max(1, Number(data.pagination.totalPages || 1)));
+				setTotals(data.pagination);
 				setTotalCount(Number(data.pagination.totalCount || 0));
 			}
 		} catch (err) {
@@ -113,13 +120,29 @@ export function PurchasesView() {
 			fetchPurchases();
 		}, 300);
 		return () => clearTimeout(timer);
-	}, [page, searchQuery, selectedBranch, selectedStatus, fromDate, toDate]);
+	}, [page, searchQuery, selectedStatus, fromDate, toDate]);
 
 	useEffect(() => {
 		setPage(1);
-	}, [searchQuery, selectedBranch, selectedStatus, fromDate, toDate]);
+	}, [searchQuery, selectedStatus, fromDate, toDate]);
 
 	const handleDownloadPurchasePdf = async () => {
+		const bills: PurchaseRecord[] = [];
+		try {
+			const first = await readPage(1);
+			bills.push(...first.purchases);
+			for (let n = 2; n <= first.pagination.totalPages; n++) {
+				const next = await readPage(n);
+				bills.push(...next.purchases);
+			}
+			if (new Set(bills.map(b => b.id)).size !== first.pagination.totalCount || bills.length !== first.pagination.totalCount)
+				throw new Error("List changed");
+		} catch {
+			toast.error("Could not verify the complete purchase list. Refresh and try again.");
+			return;
+		}
+		const totalPurchaseAmount = bills.reduce((sum, p) => sum + p.totalAmount, 0);
+		const totalDueBalance = bills.reduce((sum, p) => sum + p.balanceDue, 0);
 		const { default: jsPDF } = await import("jspdf");
 		const { default: autoTable } = await import("jspdf-autotable");
 
@@ -138,12 +161,12 @@ export function PurchasesView() {
 		doc.setFont("helvetica", "normal");
 		doc.text(`Today's Date: ${todayLabel}`, 196, 16, { align: "right" });
 		doc.text(`Period: ${periodLabel}`, 196, 22, { align: "right" });
-		doc.text(`Total Bills: ${purchases.length}   |   Total Value: Rs. ${totalPurchaseAmount.toLocaleString()}   |   Balance Due: Rs. ${totalDueBalance.toLocaleString()}`, 14, 28);
+		doc.text(`Bills: ${bills.length}   |   Total Value: Rs. ${totalPurchaseAmount.toLocaleString()}   |   Balance Due: Rs. ${totalDueBalance.toLocaleString()}`, 14, 28);
 
 		autoTable(doc, {
 			startY: 34,
 			head: [["Date", "Invoice #", "Vendor", "Branch", "Status", "Total", "Paid", "Due"]],
-			body: purchases.map((p) => [
+			body: bills.map((p) => [
 				p.purchaseDate instanceof Date
 					? p.purchaseDate.toISOString().slice(0, 10)
 					: String(p.purchaseDate || "").slice(0, 10),
@@ -163,8 +186,6 @@ export function PurchasesView() {
 		toast.success("Downloaded Purchase Statement PDF");
 	};
 
-	const totalPurchaseAmount = purchases.reduce((sum, p) => sum + (p.totalAmount || 0), 0);
-	const totalDueBalance = purchases.reduce((sum, p) => sum + (p.balanceDue || 0), 0);
 
 	return (
 		<div className="space-y-6">
@@ -218,9 +239,9 @@ export function PurchasesView() {
 						<ShoppingCart className="size-4 text-primary" />
 					</div>
 					<div className="font-mono font-black text-2xl text-foreground">
-						{purchases.length}
+						{totalCount}
 					</div>
-					<p className="text-[11px] text-muted-foreground">Bills in database</p>
+					<p className="text-[11px] text-muted-foreground">Matching bills</p>
 				</div>
 
 				{/* Total Purchase Spending */}
@@ -230,7 +251,7 @@ export function PurchasesView() {
 						<DollarSign className="size-4 text-emerald-500" />
 					</div>
 					<div className="font-mono font-black text-2xl text-emerald-600 dark:text-emerald-400">
-						Rs. {totalPurchaseAmount.toLocaleString()}
+						Rs. {totals.amount.toLocaleString()}
 					</div>
 					<p className="text-[11px] text-muted-foreground">Cumulative inward inventory value</p>
 				</div>
@@ -238,13 +259,13 @@ export function PurchasesView() {
 				{/* Total Due to Suppliers */}
 				<div className="rounded-2xl border bg-card p-4 shadow-2xs space-y-1">
 					<div className="flex items-center justify-between text-muted-foreground">
-						<span className="text-xs font-medium">Unpaid Balance to Vendors</span>
+						<span className="text-xs font-medium">Outstanding on original bills</span>
 						<DollarSign className="size-4 text-rose-500" />
 					</div>
 					<div className="font-mono font-black text-2xl text-rose-600 dark:text-rose-400">
-						Rs. {totalDueBalance.toLocaleString()}
+						Rs. {totals.due.toLocaleString()}
 					</div>
-					<p className="text-[11px] text-muted-foreground">Pending payable against these bills</p>
+					<p className="text-[11px] text-muted-foreground">Excludes later supplier payments</p>
 				</div>
 			</div>
 
@@ -261,20 +282,6 @@ export function PurchasesView() {
 				</div>
 
 				<div className="flex items-center gap-2 flex-wrap">
-					{/* Branch Filter */}
-					<select
-						value={selectedBranch}
-						onChange={(e) => setSelectedBranch(e.target.value)}
-						className="h-9 px-2.5 rounded-lg border text-xs bg-background focus:outline-none"
-					>
-						<option value="all">All Branches</option>
-						{BRANCHES.map((b) => (
-							<option key={b.id} value={b.id}>
-								{b.shortName}
-							</option>
-						))}
-					</select>
-
 					{/* Payment Status Filter */}
 					<select
 						value={selectedStatus}

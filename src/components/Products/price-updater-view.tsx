@@ -282,12 +282,8 @@ export function PriceUpdaterView() {
 		if (!isPreviewActive) return current;
 		const multiplier = adjustmentDirection === "increase" ? 1 : -1;
 
-		if (adjustmentType === "percentage") {
-			const diff = Math.round(current * (adjustmentValue / 100));
-			return Math.max(0.01, current + multiplier * diff);
-		} else {
-			return Math.max(0.01, current + multiplier * adjustmentValue);
-		}
+		const change = adjustmentType === "percentage" ? current * adjustmentValue / 100 : adjustmentValue;
+		return Math.round((current + multiplier * change + Number.EPSILON) * 100) / 100;
 	};
 
 	// Trigger preview mode with current filter inputs
@@ -314,8 +310,9 @@ export function PriceUpdaterView() {
 
 	// Save and commit updated prices
 	const handleSavePrices = async () => {
+		const targetIds = filteredIds.filter(id => selectedIds.includes(id));
+		if (!targetIds.length || !window.confirm("Apply these prices to " + targetIds.length + " selected products?")) return;
 		setIsSaving(true);
-		const targetIds = selectedIds.length > 0 ? selectedIds : filteredIds;
 
 		const updates = targetIds.map((id) => {
 			const prod = products.find((p) => p.id === id);
@@ -350,6 +347,8 @@ export function PriceUpdaterView() {
 				adjustmentType === "percentage" ? "%" : " Rs."
 			}`;
 
+			setIsPreviewActive(false);
+			setSelectedIds([]);
 			setSuccessBanner({
 				count: targetIds.length,
 				adjustmentText: adjLabel,
@@ -372,16 +371,13 @@ export function PriceUpdaterView() {
 
 	// Total stock value impact calculation
 	const impactSummary = useMemo(() => {
-		const targetProducts =
-			selectedIds.length > 0
-				? filteredProducts.filter((p) => selectedIds.includes(p.id))
-				: filteredProducts;
+		const targetProducts = filteredProducts.filter(p => selectedIds.includes(p.id));
 
 		const currentSum = targetProducts.reduce((sum, p) => sum + p.price, 0);
-		const avgPrice = targetProducts.length ? Math.round(currentSum / targetProducts.length) : 0;
+		const avgPrice = targetProducts.length ? Number((currentSum / targetProducts.length).toFixed(2)) : 0;
 
 		const newSum = targetProducts.reduce((sum, p) => sum + calculateNewPrice(p.price), 0);
-		const newAvgPrice = targetProducts.length ? Math.round(newSum / targetProducts.length) : 0;
+		const newAvgPrice = targetProducts.length ? Number((newSum / targetProducts.length).toFixed(2)) : 0;
 		const diffSum = newSum - currentSum;
 
 		return {
@@ -435,7 +431,7 @@ export function PriceUpdaterView() {
 						<div>
 							<h4 className="font-semibold text-sm">Bulk Prices Updated Successfully!</h4>
 							<p className="text-xs text-emerald-700/80 dark:text-emerald-300/80 mt-0.5">
-								Applied <strong>{successBanner.adjustmentText}</strong> across {successBanner.count} selected spare parts. All branches have been synchronized.
+								Applied <strong>{successBanner.adjustmentText}</strong> across {successBanner.count} selected spare parts. Prices updated for this shop.
 							</p>
 						</div>
 					</div>
@@ -782,7 +778,7 @@ export function PriceUpdaterView() {
 								</Button>
 								<Button
 									type="button"
-									disabled={isSaving}
+									disabled={isSaving || !selectedIds.length}
 									onClick={handleSavePrices}
 									className="flex-1 h-8 text-xs font-semibold gap-1.5 cursor-pointer bg-emerald-600 hover:bg-emerald-700 text-white shadow-xs"
 								>
@@ -794,7 +790,7 @@ export function PriceUpdaterView() {
 									) : (
 										<>
 											<Check className="size-3.5 stroke-[3]" />
-											<span>Save & Apply ({selectedIds.length || filteredProducts.length})</span>
+											<span>Save & Apply ({impactSummary.count})</span>
 										</>
 									)}
 								</Button>

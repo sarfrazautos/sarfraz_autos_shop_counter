@@ -3,7 +3,6 @@ import { NextRequest, NextResponse } from 'next/server';
 import { db } from '@/db';
 import {
   products,
-  productBranchStock,
   orders,
   orderItems,
   purchases,
@@ -16,17 +15,8 @@ export async function GET(req: NextRequest) {
     const authCheck = await requireAdmin(req);
     if (authCheck.errorResponse) return authCheck.errorResponse;
 
-    const { searchParams } = new URL(req.url);
-    const branchId = searchParams.get('branchId') || 'main';
-
-    // 1. Fetch all products with their branch stock for the target branch
-    const allProducts = await db.query.products.findMany({
-      with: {
-        branchStock: {
-          where: eq(productBranchStock.branchId, branchId),
-        },
-      },
-    });
+    const branchId = 'main';
+    const allProducts = await db.query.products.findMany();
 
     // 2. Aggregate total sold quantities per product in this branch (non-cancelled orders, including free bonus qty)
     const soldRows = await db
@@ -36,7 +26,7 @@ export async function GET(req: NextRequest) {
       })
       .from(orderItems)
       .innerJoin(orders, eq(orderItems.orderId, orders.id))
-      .where(and(eq(orders.branchId, branchId), ne(orders.orderStatus, 'Cancelled')))
+      .where(ne(orders.orderStatus, 'Cancelled'))
       .groupBy(orderItems.productId);
 
     const soldMap = new Map<string, number>();
@@ -52,7 +42,6 @@ export async function GET(req: NextRequest) {
       })
       .from(purchaseItems)
       .innerJoin(purchases, eq(purchaseItems.purchaseId, purchases.id))
-      .where(eq(purchases.branchId, branchId))
       .groupBy(purchaseItems.productId);
 
     const purchasedMap = new Map<string, number>();
@@ -64,7 +53,7 @@ export async function GET(req: NextRequest) {
     const deficitItems = [];
 
     for (const prod of allProducts) {
-      const currentBranchStock = prod.branchStock?.[0]?.stockQuantity ?? 0;
+      const currentBranchStock = prod.totalStock;
       const totalSold = soldMap.get(prod.id) || 0;
       const totalPurchased = purchasedMap.get(prod.id) || 0;
 

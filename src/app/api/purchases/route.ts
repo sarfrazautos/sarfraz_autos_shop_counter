@@ -1,11 +1,12 @@
+import { previousSave, saveOnce } from '@/lib/security/idempotency';
+import { SHOP_LABEL } from '@/lib/branch-config';
 import crypto from 'node:crypto';
 import { requireAdmin } from '@/lib/session';
 import { NextRequest, NextResponse } from 'next/server';
-import { db, getTxDb } from '@/db';
+import { db } from '@/db';
 import {
   purchases,
   purchaseItems,
-  productBranchStock,
   products,
   vendors,
   branches,
@@ -16,7 +17,6 @@ import { parseBackDateInput } from '@/lib/date-utils';
 import { createPurchaseSchema } from '@/lib/purchases/purchase-validation';
 import { rebuildVendorLedgerBalances } from '@/lib/vendors/recalculate-vendor-ledger';
 import { recordBankTransaction } from '@/lib/bank-ledger';
-import { getIdempotencyResponse, saveIdempotencyResponse } from '@/lib/security/idempotency';
 
 export async function GET(req: NextRequest) {
   try {
@@ -30,7 +30,6 @@ export async function GET(req: NextRequest) {
 
     const search = searchParams.get('search')?.trim();
     const vendorId = searchParams.get('vendorId');
-    const branchId = searchParams.get('branchId');
     const paymentStatus = searchParams.get('status');
     const startDate = searchParams.get('startDate')?.trim();
     const endDate = searchParams.get('endDate')?.trim();
@@ -47,9 +46,6 @@ export async function GET(req: NextRequest) {
       conditions.push(eq(purchases.vendorId, vendorId));
     }
 
-    if (branchId && branchId !== 'all' && branchId !== 'All') {
-      conditions.push(eq(purchases.branchId, branchId));
-    }
 
     if (paymentStatus && paymentStatus !== 'all' && paymentStatus !== 'All') {
       conditions.push(eq(purchases.paymentStatus, paymentStatus));
@@ -72,7 +68,9 @@ export async function GET(req: NextRequest) {
     const whereClause = conditions.length > 0 ? and(...conditions) : undefined;
 
     const countResult = await db
-      .select({ count: sql<number>`count(*)` })
+      .select({ count: sql<number>`count(*)`,
+        amount: sql`coalesce(sum(${purchases.totalAmount}),0)`,
+        due: sql`coalesce(sum(${purchases.balanceDue}),0)` })
       .from(purchases)
       .where(whereClause);
 
@@ -83,7 +81,7 @@ export async function GET(req: NextRequest) {
       where: whereClause,
       limit: pageSize,
       offset: offset,
-      orderBy: desc(purchases.purchaseDate),
+      orderBy: [desc(purchases.purchaseDate), desc(purchases.id)],
       with: {
         items: true,
         branch: true,
@@ -96,8 +94,8 @@ export async function GET(req: NextRequest) {
       vendorId: p.vendorId,
       vendorName: p.vendorName,
       branchId: p.branchId,
-      branchName: p.branch?.name || p.branchId,
-      branchShortName: p.branch?.shortName || p.branchId,
+      branchName: SHOP_LABEL,
+      branchShortName: SHOP_LABEL,
       subtotalAmount: parseFloat(p.subtotalAmount || p.totalAmount || '0'),
       discountMode: p.discountMode || 'percent',
       discountAmount: parseFloat(p.discountAmount || '0'),
@@ -128,6 +126,8 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({
       purchases: formatted,
       pagination: {
+        amount: Number(countResult[0].amount),
+        due: Number(countResult[0].due),
         page,
         pageSize,
         totalCount,
@@ -145,15 +145,9 @@ export async function POST(req: NextRequest) {
     const authCheck = await requireAdmin(req);
     if (authCheck.errorResponse) return authCheck.errorResponse;
 
-    const idempotencyKey = req.headers.get('idempotency-key')?.trim();
-    if (idempotencyKey) {
-      const cached = await getIdempotencyResponse('purchases:create', idempotencyKey);
-      if (cached) {
-        return NextResponse.json(cached);
-      }
-    }
-
     const body = await req.json();
+    const saved = await previousSave(req, body, authCheck.user.email);
+    if (saved) return saved;
     const parsed = createPurchaseSchema.safeParse(body);
     if (!parsed.success) {
       const firstIssue = parsed.error.issues[0];
@@ -166,7 +160,6 @@ export async function POST(req: NextRequest) {
     const {
       vendorId,
       invoiceNumber,
-      branchId,
       items,
       paidAmount,
       paymentMode,
@@ -178,7 +171,7 @@ export async function POST(req: NextRequest) {
       remarks,
       purchaseDate,
     } = parsed.data;
-
+    const branchId = 'main';
     const effectivePurchaseDate = parseBackDateInput(purchaseDate);
 
     // 1. Pre-flight verify Vendor & Branch exist
@@ -265,7 +258,7 @@ export async function POST(req: NextRequest) {
         );
       }
 
-      const lineTotal = Number((it.purchaseRate * it.quantity).toFixed(2));
+      const lineTotal = Number((Number(it.purchaseRate.toFixed(2)) * it.quantity).toFixed(2));
       subtotal = Number((subtotal + lineTotal).toFixed(2));
       const itemFixed = Boolean(it.isFixedRate);
       if (!itemFixed) {
@@ -351,7 +344,6 @@ export async function POST(req: NextRequest) {
       });
     }
 
-    const productIdsToUpdate = Array.from(stockAgg.keys());
     const netBalanceDelta = Number((netTotal - paid).toFixed(2));
     const discNote =
       computedDiscount > 0
@@ -363,8 +355,7 @@ export async function POST(req: NextRequest) {
       paymentMode === 'Online / Bank' || bankAccountId ? 'Online / Bank' : 'Cash';
 
     // 4. Execute all writes atomically in a single DB transaction with vendor row lock
-    let duplicateError = false;
-    await getTxDb().transaction(async (tx) => {
+    return await saveOnce(req, body, authCheck.user.email, [effectivePurchaseDate], async (tx) => {
       await tx.execute(sql`SELECT id FROM vendors WHERE id = ${vendorId} FOR UPDATE`);
 
       const [existingDup] = await tx
@@ -373,8 +364,10 @@ export async function POST(req: NextRequest) {
         .where(and(eq(purchases.vendorId, vendorId), eq(purchases.invoiceNumber, billNumber)))
         .limit(1);
       if (existingDup) {
-        duplicateError = true;
-        throw new Error('DUPLICATE_PURCHASE_BILL');
+        return NextResponse.json(
+          { error: `Purchase bill #${billNumber} already exists for vendor ${vendorRecord.name}.` },
+          { status: 409 }
+        );
       }
 
       const [lockedVendor] = await tx
@@ -385,12 +378,6 @@ export async function POST(req: NextRequest) {
       const currentBal = parseFloat(lockedVendor?.currentBalance || vendorRecord.currentBalance || '0');
       const newBalAfterBill = Number((currentBal + netTotal).toFixed(2));
       const finalBal = Number((newBalAfterBill - paid).toFixed(2));
-
-      const existingBranchStocks = await tx
-        .select({ productId: productBranchStock.productId })
-        .from(productBranchStock)
-        .where(and(inArray(productBranchStock.productId, productIdsToUpdate), eq(productBranchStock.branchId, branchId)));
-      const existingBranchSet = new Set(existingBranchStocks.map((s) => s.productId));
 
       await tx.insert(purchases).values({
         id: purchaseId,
@@ -413,23 +400,6 @@ export async function POST(req: NextRequest) {
       await tx.insert(purchaseItems).values(cleanItems.map(({ totalReceivedQty, ...rest }) => rest));
 
       for (const [prodId, agg] of stockAgg.entries()) {
-        if (existingBranchSet.has(prodId)) {
-          await tx
-            .update(productBranchStock)
-            .set({
-              stockQuantity: sql`${productBranchStock.stockQuantity} + ${agg.totalQty}`,
-              updatedAt: new Date(),
-            })
-            .where(and(eq(productBranchStock.productId, prodId), eq(productBranchStock.branchId, branchId)));
-        } else {
-          await tx.insert(productBranchStock).values({
-            id: `stk-${crypto.randomUUID().slice(0, 12)}`,
-            productId: prodId,
-            branchId,
-            stockQuantity: agg.totalQty,
-          });
-        }
-
         const billDiscountRatio =
           discountMode === 'percent'
             ? discountableSubtotal > 0
@@ -513,44 +483,28 @@ export async function POST(req: NextRequest) {
           transactionDate: effectivePurchaseDate,
         });
       }
-    }).catch((err) => {
-      if (err instanceof Error && err.message === 'DUPLICATE_PURCHASE_BILL') {
-        return;
-      }
-      throw err;
+
+      const responsePayload = {
+        purchase: {
+          id: purchaseId,
+          invoiceNumber: billNumber,
+          vendorId,
+          vendorName: vendorRecord.name,
+          branchId,
+          subtotalAmount: subtotal.toFixed(2),
+          discountMode,
+          discountAmount: computedDiscount.toFixed(2),
+          totalAmount: netTotal.toFixed(2),
+          paidAmount: paid.toFixed(2),
+          balanceDue: balanceDue.toFixed(2),
+          paymentStatus,
+          purchaseDate: effectivePurchaseDate,
+        },
+        message: `Purchase Bill #${billNumber} recorded and ${cleanItems.length} items added to stock successfully!`,
+      };
+
+      return NextResponse.json(responsePayload);
     });
-
-    if (duplicateError) {
-      return NextResponse.json(
-        { error: `Purchase bill #${billNumber} already exists for vendor ${vendorRecord.name}.` },
-        { status: 409 }
-      );
-    }
-
-    const responsePayload = {
-      purchase: {
-        id: purchaseId,
-        invoiceNumber: billNumber,
-        vendorId,
-        vendorName: vendorRecord.name,
-        branchId,
-        subtotalAmount: subtotal.toFixed(2),
-        discountMode,
-        discountAmount: computedDiscount.toFixed(2),
-        totalAmount: netTotal.toFixed(2),
-        paidAmount: paid.toFixed(2),
-        balanceDue: balanceDue.toFixed(2),
-        paymentStatus,
-        purchaseDate: effectivePurchaseDate,
-      },
-      message: `Purchase Bill #${billNumber} recorded and ${cleanItems.length} items added to stock successfully!`,
-    };
-
-    if (idempotencyKey) {
-      await saveIdempotencyResponse('purchases:create', idempotencyKey, responsePayload);
-    }
-
-    return NextResponse.json(responsePayload);
   } catch (error: any) {
     console.error('Error creating purchase:', error);
     return NextResponse.json({ error: 'Failed to record purchase' }, { status: 500 });

@@ -1,17 +1,12 @@
 import { Card, CardContent } from "@/components/ui/card";
 import { ShoppingBag, TrendingUp, Clock, CheckCircle2 } from "lucide-react";
-import type { OrderRecord } from "./types";
-
 interface OrderStatsProps {
-	orders: OrderRecord[];
+	totalOrders: number;
+	totalRevenue: number;
+	pendingCount: number;
 }
 
-export function OrderStatsCards({ orders }: OrderStatsProps) {
-	const totalOrders = orders.length;
-	const totalRevenue = orders
-		.filter((o) => o.status !== "Cancelled")
-		.reduce((sum, o) => sum + (o.netBill ?? o.totalAmount), 0);
-	const pendingCount = orders.filter((o) => o.status === "Pending" || o.status === "In-Progress").length;
+export function OrderStatsCards({ totalOrders, totalRevenue, pendingCount }: OrderStatsProps) {
 
 	return (
 		<div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
@@ -24,7 +19,7 @@ export function OrderStatsCards({ orders }: OrderStatsProps) {
 							<span className="font-heading text-2xl font-bold tracking-tight text-foreground">
 								{totalOrders}
 							</span>
-							<span className="text-[11px] text-muted-foreground font-medium">Billed to Date</span>
+							<span className="text-[11px] text-muted-foreground font-medium">Matching orders</span>
 						</div>
 					</div>
 					<div className="flex size-10 items-center justify-center rounded-lg bg-sky-500/10 text-sky-600 shrink-0">
@@ -59,7 +54,7 @@ export function OrderStatsCards({ orders }: OrderStatsProps) {
 							<span className="font-heading text-2xl font-bold tracking-tight text-amber-600 dark:text-amber-400">
 								{pendingCount}
 							</span>
-							<span className="text-[11px] text-amber-600/80 font-medium">Pending Payment</span>
+							<span className="text-[11px] text-amber-600/80 font-medium">Order status</span>
 						</div>
 					</div>
 					<div className="flex size-10 items-center justify-center rounded-lg bg-amber-500/10 text-amber-600 shrink-0">

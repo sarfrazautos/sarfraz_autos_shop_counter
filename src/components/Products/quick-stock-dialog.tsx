@@ -24,7 +24,7 @@ interface QuickStockDialogProps {
 	onClose: () => void;
 	onAddStock: (
 		productId: string,
-		branchId: "main" | "branch-2" | "branch-3",
+		branchId: "main",
 		adjustment: { quantityChange?: number; newQuantity?: number }
 	) => void;
 }
@@ -32,38 +32,27 @@ interface QuickStockDialogProps {
 type StockAdjustMode = "add" | "deduct" | "set";
 
 export function QuickStockDialog({ product, isOpen, onClose, onAddStock }: QuickStockDialogProps) {
-	const [selectedBranch, setSelectedBranch] = useState<"main" | "branch-2" | "branch-3">("main");
+	const selectedBranch = "main";
 	const [mode, setMode] = useState<StockAdjustMode>("add");
 	const [qtyInput, setQtyInput] = useState<string>("10");
-	const [branchesList, setBranchesList] = useState<{ id: string; name: string; shortName: string }[]>([]);
 
 	useEffect(() => {
 		if (!isOpen) return;
 		setMode("add");
 		setQtyInput("10");
-		if (branchesList.length === 0) {
-			fetch("/api/branches")
-				.then((r) => r.json())
-				.then((res) => {
-					if (res.success && Array.isArray(res.data)) {
-						setBranchesList(res.data);
-					}
-				})
-				.catch(() => {});
-		}
-	}, [isOpen, branchesList.length]);
+	}, [isOpen]);
 
 	if (!product) return null;
 
-	const currentBranchStock = product.branches.find((b) => b.branchId === selectedBranch)?.stock ?? 0;
-	const parsedQty = parseInt(qtyInput, 10);
-	const isValidQty = !isNaN(parsedQty) && (mode === "set" ? parsedQty >= 0 : parsedQty > 0);
+	const currentBranchStock = product.totalStock;
+	const parsedQty = Number(qtyInput);
+	const isValidQty = qtyInput.trim() !== "" && Number.isInteger(parsedQty) && (mode === "set" ? parsedQty >= 0 : parsedQty > 0);
 	const previewNewStock = !isValidQty
 		? currentBranchStock
 		: mode === "add"
 		? currentBranchStock + parsedQty
 		: mode === "deduct"
-		? Math.max(0, currentBranchStock - parsedQty)
+		? currentBranchStock - parsedQty
 		: Math.max(0, parsedQty);
 
 	const handleSave = (e: React.FormEvent) => {
@@ -78,15 +67,6 @@ export function QuickStockDialog({ product, isOpen, onClose, onAddStock }: Quick
 		}
 		onClose();
 	};
-
-	const branchOptions =
-		branchesList.length > 0
-			? branchesList
-			: product.branches.map((b) => ({
-					id: b.branchId,
-					name: b.branchName,
-					shortName: b.branchName,
-			  }));
 
 	return (
 		<Dialog open={isOpen} onOpenChange={(open) => !open && onClose()}>

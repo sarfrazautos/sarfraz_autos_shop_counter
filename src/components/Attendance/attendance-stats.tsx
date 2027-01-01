@@ -26,7 +26,7 @@ export function AttendanceStats({ records }: AttendanceStatsProps) {
 							<span className="font-heading text-2xl font-bold tracking-tight text-foreground">
 								{total}
 							</span>
-							<span className="text-[11px] text-muted-foreground font-medium">3 Branches</span>
+							<span className="text-[11px] text-muted-foreground font-medium">This shop</span>
 						</div>
 					</div>
 					<div className="flex size-10 items-center justify-center rounded-lg bg-muted text-foreground/80 shrink-0">

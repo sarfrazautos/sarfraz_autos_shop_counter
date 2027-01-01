@@ -224,7 +224,7 @@ export function OrderView() {
 			</div>
 
 			{/* 3 Metric Cards */}
-			<OrderStatsCards orders={ordersList} />
+			<OrderStatsCards totalOrders={totalCount} totalRevenue={data?.pagination.revenue ?? 0} pendingCount={data?.pagination.pending ?? 0} />
 
 			{/* Filter Controls Bar */}
 			<div className="flex flex-col md:flex-row md:items-center justify-between gap-3 pt-1">
