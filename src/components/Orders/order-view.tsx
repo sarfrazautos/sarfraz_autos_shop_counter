@@ -39,6 +39,7 @@ import {
 	AlertTriangle,
 	X,
 	TrendingUp,
+	RefreshCw,
 } from "lucide-react";
 import { queryKeys } from "@/lib/query-keys";
 import {
@@ -46,7 +47,6 @@ import {
 	updateOrderStatus,
 	cancelOrder,
 } from "@/lib/api/orders/orders-api";
-import { KineticTextLoader } from "@/components/Loaders/Loading";
 import { type OrderRecord, type OrderStatus } from "./types";
 import { OrderStatsCards } from "./order-stats";
 import { OrderTable } from "./order-table";
@@ -104,7 +104,7 @@ export function OrderView() {
 	];
 
 	// TanStack Query for 12-item paginated orders
-	const { data, isLoading, isError, error } = useQuery({
+	const { data, isLoading, isFetching, isError, error } = useQuery({
 		queryKey: queryKeys.orders.list({
 			page: currentPage,
 			search: activeSearch,
@@ -194,9 +194,23 @@ export function OrderView() {
 					<div className="grid size-11 place-items-center rounded-xl bg-primary/10 text-primary"><ReceiptText className="size-6" /></div>
 					<h1 className="text-2xl font-semibold tracking-tight">Orders &amp; sales</h1>
 				</div>
-				<Button variant="outline" render={<Link href="/dashboard/reports/top-selling" />} nativeButton={false}>
-					<TrendingUp />Top selling report
-				</Button>
+				<div className="flex items-center gap-2">
+					<Button
+						type="button"
+						variant="outline"
+						size="icon"
+						aria-label="Refresh orders"
+						title="Refresh orders"
+						aria-busy={isFetching}
+						disabled={isFetching}
+						onClick={() => queryClient.invalidateQueries({ queryKey: [...queryKeys.orders.all, "list"] })}
+					>
+						<RefreshCw className={isFetching ? "motion-safe:animate-spin" : ""} />
+					</Button>
+					<Button variant="outline" render={<Link href="/dashboard/reports/top-selling" />} nativeButton={false}>
+						<TrendingUp />Top selling report
+					</Button>
+				</div>
 			</header>
 			<OrderStatsCards loading={!data} totalOrders={totalCount} totalRevenue={data?.pagination.revenue ?? 0} pendingCount={data?.pagination.pending ?? 0} />
 			<Card className="min-w-0 gap-0 py-0">
@@ -237,11 +251,7 @@ export function OrderView() {
 						))}
 					</div>
 				</div>
-				{isLoading ? (
-					<div className="flex flex-col items-center justify-center py-20 bg-card rounded-xl border">
-						<KineticTextLoader text="Loading" />
-					</div>
-				) : isError ? (
+				{isError ? (
 					<div className="flex flex-col items-center justify-center py-20 bg-card rounded-xl border border-destructive/20 text-destructive">
 						<AlertTriangle className="size-8 mb-2" />
 						<p className="text-sm font-semibold">Failed to load orders</p>
@@ -249,6 +259,7 @@ export function OrderView() {
 					</div>
 				) : (
 					<OrderTable
+						loadingRows={isLoading ? ORDERS_PAGE_SIZE : 0}
 						orders={ordersList}
 						onViewInvoice={handleOpenInvoice}
 						onEditOrder={isStaff ? undefined : handleOpenEdit}

@@ -4,6 +4,20 @@ Read this file and [AGENTS.md](../AGENTS.md) before resuming. Update this file a
 
 ## Current status
 
+### Orders refresh
+
+- Added a refresh icon beside Top selling report in `src/components/Orders/order-view.tsx`. Updated `docs/PROGRESS.md`.
+- Anyone with Orders access can reload the current list and totals without resetting pagination or filters. Other cached order lists are marked stale. No database changes.
+- Browser check confirmed the button disables during refresh and re-enables with the status filter unchanged. TypeScript passed. ESLint reported the existing unused branch setter warning.
+- Optional next check during normal use is to verify a newly saved staff order appears on page one after refresh. No test orders were created.
+
+### Orders loading state
+
+- Replaced kinetic text with Shadcn skeletons in `src/components/Orders/order-view.tsx` and `src/components/Orders/order-table.tsx`. Updated `docs/PROGRESS.md`.
+- Reused the seven table headers and existing page size so placeholders follow the order layout. Queries and database operations are unchanged.
+- TypeScript and whitespace checks passed. ESLint reported two existing warnings about an image and an unused branch setter. An isolated render checked 12 placeholder rows and the empty result.
+- Pending visual check on the next browser run. Reload Orders and verify the transition to populated rows at desktop and narrow widths.
+
 Backend pagination Phases 1–3 and Stock Alerts are complete locally. The next design session should start with the page the user identifies. Deployment has not been verified.
 
 ## Design direction for future sessions

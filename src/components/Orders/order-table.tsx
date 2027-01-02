@@ -43,7 +43,10 @@ import { cn } from "@/lib/utils";
 import type { OrderRecord, OrderStatus } from "./types";
 import { downloadSaleInvoicePdf } from "@/lib/bill-pdf";
 
+import { Skeleton } from "@/components/ui/skeleton";
+
 interface OrderTableProps {
+	loadingRows?: number;
 	orders: OrderRecord[];
 	onViewInvoice: (order: OrderRecord) => void;
 	onEditOrder?: (order: OrderRecord) => void;
@@ -54,6 +57,7 @@ interface OrderTableProps {
 }
 
 export function OrderTable({
+	loadingRows = 0,
 	orders,
 	onViewInvoice,
 	onEditOrder,
@@ -138,7 +142,8 @@ export function OrderTable({
 	return (
 		<div className="min-w-0">
 			<div className="min-w-0">
-				<Table className="min-w-[940px]">
+				{loadingRows > 0 && <span role="status" className="sr-only">Loading orders</span>}
+				<Table aria-busy={loadingRows > 0} className="min-w-[940px]">
 					<TableHeader>
 						<TableRow className="bg-muted/40 hover:bg-muted/40 [&>th]:h-11 [&>th]:px-3 [&>th]:text-muted-foreground">
 							<TableHead className="pl-5!">Order / Date</TableHead>
@@ -151,7 +156,33 @@ export function OrderTable({
 						</TableRow>
 					</TableHeader>
 					<TableBody>
-						{orders.length > 0 ? (
+						{loadingRows > 0 ? (
+							Array.from({ length: loadingRows }, (_, index) => (
+								<TableRow key={index} aria-hidden="true" className="hover:bg-transparent [&>td]:px-3 [&>td]:py-3">
+									<TableCell className="pl-5!">
+										<Skeleton className="h-4 w-24" />
+										<Skeleton className="mt-2 h-3 w-20" />
+									</TableCell>
+									<TableCell>
+										<Skeleton className="h-4 w-32" />
+										<Skeleton className="mt-2 h-4 w-24" />
+									</TableCell>
+									<TableCell>
+										<Skeleton className="h-4 w-40" />
+										<Skeleton className="mt-2 h-3 w-28" />
+									</TableCell>
+									<TableCell><Skeleton className="ml-auto h-4 w-6" /></TableCell>
+									<TableCell><Skeleton className="ml-auto h-4 w-20" /></TableCell>
+									<TableCell><Skeleton className="mx-auto h-5 w-20 rounded-full" /></TableCell>
+									<TableCell className="pr-5!">
+										<div className="flex justify-end gap-2">
+											<Skeleton className="size-8" />
+											<Skeleton className="size-8" />
+										</div>
+									</TableCell>
+								</TableRow>
+							))
+						) : orders.length > 0 ? (
 							orders.map((order) => {
 								const primaryItem = order.items[0];
 								const moreItemsCount = order.items.length > 1 ? order.items.length - 1 : 0;
