@@ -104,27 +104,27 @@ export function AddMemberSheet({ onAddMember }: AddMemberSheetProps) {
 			}
 		}}>
 			<SheetTrigger render={
-				<Button size="sm" className="gap-2 cursor-pointer">
+				<Button>
 					<UserPlus className="size-4" />
-					Add Team Member
+					Add team member
 				</Button>
 			} />
 
 			<SheetContent side="right" className="w-full sm:max-w-md overflow-y-auto">
 				<SheetHeader className="p-5 pb-2">
-					<SheetTitle className="text-xl font-bold font-heading">
-						Add Team Member
+					<SheetTitle className="text-xl font-semibold tracking-tight">
+						Add team member
 					</SheetTitle>
 					<SheetDescription className="text-xs text-muted-foreground">
-						Register a new shop counter employee, mechanic, or branch representative.
+						All fields are required.
 					</SheetDescription>
 				</SheetHeader>
 
 				<form onSubmit={handleSave} className="flex flex-col flex-1 px-5 py-3 gap-4">
 					{/* Name */}
 					<div className="space-y-1.5">
-						<Label htmlFor="member-name" className="text-xs font-medium">
-							Full Name <span className="text-destructive">*</span>
+						<Label htmlFor="member-name" className="text-sm font-medium">
+							Full name <span className="text-destructive">*</span>
 						</Label>
 						<Input
 							id="member-name"
@@ -138,18 +138,18 @@ export function AddMemberSheet({ onAddMember }: AddMemberSheetProps) {
 							className={errors.name ? "border-destructive focus-visible:ring-destructive/30" : ""}
 						/>
 						{errors.name && (
-							<p className="text-[11px] text-destructive">{errors.name}</p>
+							<p className="text-xs text-destructive">{errors.name}</p>
 						)}
 					</div>
 
 					{/* Role */}
 					<div className="space-y-1.5">
-						<Label htmlFor="member-role" className="text-xs font-medium">
-							Designation / Role <span className="text-destructive">*</span>
+						<Label htmlFor="member-role" className="text-sm font-medium">
+							Role <span className="text-destructive">*</span>
 						</Label>
 						<Input
 							id="member-role"
-							placeholder="e.g. Senior Counter Sales Specialist"
+							placeholder="e.g. Sales assistant"
 							value={role}
 							disabled={isSaving}
 							onChange={(e) => {
@@ -159,14 +159,14 @@ export function AddMemberSheet({ onAddMember }: AddMemberSheetProps) {
 							className={errors.role ? "border-destructive focus-visible:ring-destructive/30" : ""}
 						/>
 						{errors.role && (
-							<p className="text-[11px] text-destructive">{errors.role}</p>
+							<p className="text-xs text-destructive">{errors.role}</p>
 						)}
 					</div>
 
 					{/* Email */}
 					<div className="space-y-1.5">
-						<Label htmlFor="member-email" className="text-xs font-medium">
-							Email Address <span className="text-destructive">*</span>
+						<Label htmlFor="member-email" className="text-sm font-medium">
+							Email <span className="text-destructive">*</span>
 						</Label>
 						<Input
 							id="member-email"
@@ -181,14 +181,14 @@ export function AddMemberSheet({ onAddMember }: AddMemberSheetProps) {
 							className={errors.email ? "border-destructive focus-visible:ring-destructive/30" : ""}
 						/>
 						{errors.email && (
-							<p className="text-[11px] text-destructive">{errors.email}</p>
+							<p className="text-xs text-destructive">{errors.email}</p>
 						)}
 					</div>
 
 					{/* Phone */}
 					<div className="space-y-1.5">
-						<Label htmlFor="member-phone" className="text-xs font-medium">
-							Phone Number <span className="text-destructive">*</span>
+						<Label htmlFor="member-phone" className="text-sm font-medium">
+							Phone <span className="text-destructive">*</span>
 						</Label>
 						<Input
 							id="member-phone"
@@ -203,7 +203,7 @@ export function AddMemberSheet({ onAddMember }: AddMemberSheetProps) {
 							className={errors.phone ? "border-destructive focus-visible:ring-destructive/30" : ""}
 						/>
 						{errors.phone && (
-							<p className="text-[11px] text-destructive">{errors.phone}</p>
+							<p className="text-xs text-destructive">{errors.phone}</p>
 						)}
 					</div>
 
@@ -240,7 +240,7 @@ export function AddMemberSheet({ onAddMember }: AddMemberSheetProps) {
 									Saved!
 								</>
 							) : (
-								"Save Member"
+								"Save member"
 							)}
 						</Button>
 					</SheetFooter>

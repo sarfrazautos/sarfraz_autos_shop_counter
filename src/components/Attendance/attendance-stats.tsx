@@ -1,96 +1,69 @@
-import { Card, CardContent } from "@/components/ui/card";
-import { Users, CheckCircle2, Clock, UserX, Building2 } from "lucide-react";
+import { Card } from "@/components/ui/card";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Input } from "@/components/ui/input";
+import { Search, Users, CheckCircle2, Clock, UserX } from "lucide-react";
 import type { AttendanceRecord } from "./types";
 
-interface AttendanceStatsProps {
-	records: AttendanceRecord[];
-}
-
-export function AttendanceStats({ records }: AttendanceStatsProps) {
-	const total = records.length;
-	const present = records.filter((r) => r.status === "present").length;
-	const late = records.filter((r) => r.status === "late").length;
-	const halfDay = records.filter((r) => r.status === "half-day").length;
-	const absent = records.filter((r) => r.status === "absent" || r.status === "on-leave").length;
-
-	const attendanceRate = total > 0 ? Math.round(((present + late + halfDay * 0.5) / total) * 100) : 0;
+export function AttendanceStats({ records, history = false }: {
+	records: Pick<AttendanceRecord, "status">[];
+	history?: boolean;
+}) {
+	const count = (status: AttendanceRecord["status"]) => records.filter(r => r.status === status).length;
+	const present = count("present");
+	const late = count("late");
+	const half = count("half-day");
+	const absent = count("absent");
+	const leave = count("on-leave");
+	const rate = records.length ? Math.round(100 * (present + late + half / 2) / records.length) + "%" : "-";
+	const cards = [
+		{ label: history ? "Records shown" : "Staff today", value: records.length, detail: history ? "Current page" : count("unmarked") + " unmarked", icon: Users },
+		{ label: "Present", value: present, detail: history ? "On time" : rate + " attendance", icon: CheckCircle2 },
+		{ label: "Late / half day", value: late + half, detail: late + " late, " + half + " half day", icon: Clock },
+		{ label: "Absent / leave", value: absent + leave, detail: absent + " absent, " + leave + " on leave", icon: UserX },
+	];
 
 	return (
-		<div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-			{/* Total Scheduled */}
-			<Card className="rounded-xl border bg-card p-4 shadow-2xs hover:shadow-xs transition-shadow">
-				<CardContent className="p-0 flex items-center justify-between">
-					<div>
-						<p className="text-xs font-medium text-muted-foreground">Total Staff Scheduled</p>
-						<div className="flex items-baseline gap-2 mt-1">
-							<span className="font-heading text-2xl font-bold tracking-tight text-foreground">
-								{total}
-							</span>
-							<span className="text-[11px] text-muted-foreground font-medium">This shop</span>
-						</div>
+		<div className="grid grid-cols-2 gap-3 @3xl:grid-cols-4">
+			{cards.map(({ label, value, detail, icon: Icon }) => (
+				<Card key={label} className="gap-1 rounded-xl p-3 shadow-none sm:p-4">
+					<div className="flex items-center justify-between gap-1 text-sm font-medium text-muted-foreground">
+						{label}<Icon className="size-4 shrink-0" />
 					</div>
-					<div className="flex size-10 items-center justify-center rounded-lg bg-muted text-foreground/80 shrink-0">
-						<Users className="size-5" />
-					</div>
-				</CardContent>
-			</Card>
-
-			{/* Present */}
-			<Card className="rounded-xl border bg-card p-4 shadow-2xs hover:shadow-xs transition-shadow">
-				<CardContent className="p-0 flex items-center justify-between">
-					<div>
-						<p className="text-xs font-medium text-muted-foreground">On Duty / Present</p>
-						<div className="flex items-baseline gap-2 mt-1">
-							<span className="font-heading text-2xl font-bold tracking-tight text-emerald-600 dark:text-emerald-400">
-								{present}
-							</span>
-							<span className="text-[11px] text-emerald-600/80 font-medium">{attendanceRate}% turn out</span>
-						</div>
-					</div>
-					<div className="flex size-10 items-center justify-center rounded-lg bg-emerald-500/10 text-emerald-600 shrink-0">
-						<CheckCircle2 className="size-5" />
-					</div>
-				</CardContent>
-			</Card>
-
-			{/* Late / Half Day */}
-			<Card className="rounded-xl border bg-card p-4 shadow-2xs hover:shadow-xs transition-shadow">
-				<CardContent className="p-0 flex items-center justify-between">
-					<div>
-						<p className="text-xs font-medium text-muted-foreground">Late / Half Day</p>
-						<div className="flex items-baseline gap-2 mt-1">
-							<span className="font-heading text-2xl font-bold tracking-tight text-amber-600 dark:text-amber-400">
-								{late + halfDay}
-							</span>
-							<span className="text-[11px] text-amber-600/80 font-medium">
-								{late} late • {halfDay} half
-							</span>
-						</div>
-					</div>
-					<div className="flex size-10 items-center justify-center rounded-lg bg-amber-500/10 text-amber-600 shrink-0">
-						<Clock className="size-5" />
-					</div>
-				</CardContent>
-			</Card>
-
-			{/* Absent */}
-			<Card className="rounded-xl border bg-card p-4 shadow-2xs hover:shadow-xs transition-shadow">
-				<CardContent className="p-0 flex items-center justify-between">
-					<div>
-						<p className="text-xs font-medium text-muted-foreground">Absent / On Leave</p>
-						<div className="flex items-baseline gap-2 mt-1">
-							<span className="font-heading text-2xl font-bold tracking-tight text-rose-600 dark:text-rose-400">
-								{absent}
-							</span>
-							<span className="text-[11px] text-rose-600/80 font-medium">Recorded</span>
-						</div>
-					</div>
-					<div className="flex size-10 items-center justify-center rounded-lg bg-rose-500/10 text-rose-600 shrink-0">
-						<UserX className="size-5" />
-					</div>
-				</CardContent>
-			</Card>
+					<strong className="text-2xl font-semibold tabular-nums">{value}</strong>
+					<span className="text-xs text-muted-foreground">{detail}</span>
+				</Card>
+			))}
 		</div>
 	);
 }
 
+export function AttendanceFilters({ search, onSearch, status, onStatus, history = false }: {
+	search: string;
+	onSearch: (value: string) => void;
+	status: string;
+	onStatus: (value: string) => void;
+	history?: boolean;
+}) {
+	const items = [
+		{ value: "all", label: "All statuses" },
+		...history ? [] : [{ value: "unmarked", label: "Unmarked" }],
+		{ value: "present", label: "Present" },
+		{ value: "late", label: "Late" },
+		{ value: "half-day", label: "Half day" },
+		{ value: "on-leave", label: "On leave" },
+		{ value: "absent", label: "Absent" },
+	];
+	return (
+		<>
+			<div className="relative min-w-0 flex-[1_1_16rem]">
+				<Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+				<Input type="search" className="h-9 pl-9" value={search} onChange={e => onSearch(e.target.value)}
+					placeholder={history ? "Search this page" : "Search staff, roles or notes"} aria-label={history ? "Search this page" : "Search staff"} />
+			</div>
+			<Select items={items} value={status} onValueChange={value => value && onStatus(value)}>
+				<SelectTrigger aria-label="Attendance status" className="h-9 w-40"><SelectValue /></SelectTrigger>
+				<SelectContent>{items.map(item => <SelectItem key={item.value} value={item.value}>{item.label}</SelectItem>)}</SelectContent>
+			</Select>
+		</>
+	);
+}

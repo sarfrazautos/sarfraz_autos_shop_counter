@@ -32,56 +32,42 @@ import {
 	DialogFooter,
 	DialogClose,
 } from "@/components/ui/dialog";
-import { Card, CardContent } from "@/components/ui/card";
+import Link from "next/link";
+import { AttendanceFilters, AttendanceStats } from "./attendance-stats";
+import { Card } from "@/components/ui/card";
 import {
 	History,
-	Search,
-	Building2,
 	CheckCircle2,
 	Clock,
 	Hourglass,
 	CalendarOff,
 	AlertCircle,
 	FileTextIcon,
-	MapPin,
-	Filter,
-	Download,
 	CalendarDays,
-	Loader2,
 } from "lucide-react";
 
 import type { AttendanceHistoryEntry } from "./history-types";
 import type { AttendanceStatus, BranchId } from "./types";
 
 export function AttendanceHistoryView() {
-	const [selectedBranch, setSelectedBranch] = useState<BranchId>("all");
+	const selectedBranch: BranchId = "all";
+	const [page, setPage] = useState(1);
 	const [selectedDate, setSelectedDate] = useState<string>("all");
 	const [selectedStatus, setSelectedStatus] = useState<string>("all");
 	const [searchQuery, setSearchQuery] = useState("");
 	const [activeDetailRecord, setActiveDetailRecord] = useState<AttendanceHistoryEntry | null>(null);
 
 
-	const dateFilters = [
-		{ id: "all", label: "All Days" },
-	];
-
-	const statusFilters = [
-		{ id: "all", label: "All Statuses" },
-		{ id: "present", label: "Present" },
-		{ id: "late", label: "Late" },
-		{ id: "half-day", label: "Half Day" },
-		{ id: "on-leave", label: "On Leave" },
-		{ id: "absent", label: "Absent" },
-	];
-
-	const { data: attData, isLoading } = useQuery({
+	const { data: attData, isLoading, isError } = useQuery({
 		queryKey: queryKeys.attendance.list({
+			page,
 			branchId: selectedBranch,
 			status: selectedStatus,
 			date: selectedDate !== "all" ? selectedDate : undefined,
 		}),
 		queryFn: () =>
 			fetchAttendanceRecords({
+				page,
 				branchId: selectedBranch,
 				status: selectedStatus,
 				date: selectedDate !== "all" ? selectedDate : undefined,
@@ -116,7 +102,7 @@ export function AttendanceHistoryView() {
 				checkInTime: item.checkIn || "--",
 				checkOutTime: item.checkOut || "--",
 				shiftHours: item.shift || "0 hrs",
-				notes: item.notes || "No audit remarks",
+				notes: item.notes || "No notes",
 			};
 		});
 	}, [attData]);
@@ -198,169 +184,58 @@ export function AttendanceHistoryView() {
 		});
 	}, [historyRecords, selectedBranch, selectedDate, selectedStatus, searchQuery]);
 
-	// History metrics - real-time calculated
-	const totalLogged = filteredRecords.length;
-	const presentLogged = filteredRecords.filter((r) => r.status === "present").length;
-	const lateLogged = filteredRecords.filter((r) => r.status === "late").length;
-	const absentLogged = filteredRecords.filter((r) => r.status === "absent" || r.status === "on-leave").length;
+	const pagination = attData?.pagination;
+	const reset = () => {
+		setPage(1);
+		setSearchQuery("");
+		setSelectedDate("all");
+		setSelectedStatus("all");
+	};
 
 	return (
-		<div className="flex flex-col gap-6 w-full max-w-full min-w-0">
-			{/* Top Header */}
-			<div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-				<div>
-					<div className="flex items-center gap-2">
-						<h1 className="font-heading text-2xl font-bold tracking-tight text-foreground">
-							Attendance Logs & History Archive
-						</h1>
-						<Badge variant="outline" className="text-xs font-normal">
-							Historical Record
-						</Badge>
-					</div>
-					<div className="flex items-center gap-2 text-xs text-muted-foreground mt-1">
-						<History className="size-3.5" />
-						<span>Review attendance for this shop</span>
+		<div className="@container flex w-full min-w-0 flex-col gap-5 pb-6">
+			<header className="flex flex-wrap items-center justify-between gap-3">
+				<div className="flex items-center gap-3">
+					<div className="grid size-11 place-items-center rounded-xl bg-primary/10 text-primary"><History className="size-6" /></div>
+					<div>
+						<h1 className="text-2xl font-semibold tracking-tight">Attendance history</h1>
+						<p className="text-sm text-muted-foreground">{BRANCH_DISPLAY_NAME}</p>
 					</div>
 				</div>
-
-				<div className="flex items-center gap-2">
-					{isLoading && <Loader2 className="size-4 animate-spin text-muted-foreground" />}
-					<Button variant="outline" size="sm" className="gap-2 cursor-pointer">
-						<Download className="size-3.5" />
-						Export CSV
-					</Button>
+				<Button variant="outline" render={<Link href="/dashboard/attendance" />}><CalendarDays /> Today</Button>
+			</header>
+			{attData && <AttendanceStats history records={filteredRecords} />}
+			<Card className="min-w-0 gap-0 overflow-hidden py-0">
+				<div className="flex flex-wrap items-center gap-3 border-b p-4">
+					<AttendanceFilters history search={searchQuery} onSearch={setSearchQuery} status={selectedStatus}
+						onStatus={value => { setSelectedStatus(value); setPage(1); }} />
+					<Input type="date" aria-label="Attendance date" className="h-9 w-44"
+						value={selectedDate === "all" ? "" : selectedDate}
+						onChange={e => { setSelectedDate(e.target.value || "all"); setPage(1); }} />
+					<Button variant="ghost" disabled={!searchQuery && selectedDate === "all" && selectedStatus === "all"} onClick={reset}>Reset</Button>
 				</div>
-			</div>
-
-			{/* Metric summary */}
-			<div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-				<Card className="rounded-xl border bg-card p-4 shadow-2xs">
-					<CardContent className="p-0">
-						<p className="text-xs font-medium text-muted-foreground">Historical Shifts Evaluated</p>
-						<p className="font-heading text-2xl font-bold tracking-tight text-foreground mt-1">
-							{totalLogged}
-						</p>
-					</CardContent>
-				</Card>
-				<Card className="rounded-xl border bg-card p-4 shadow-2xs">
-					<CardContent className="p-0">
-						<p className="text-xs font-medium text-muted-foreground">Punctual / Present</p>
-						<p className="font-heading text-2xl font-bold tracking-tight text-emerald-600 dark:text-emerald-400 mt-1">
-							{presentLogged}
-						</p>
-					</CardContent>
-				</Card>
-				<Card className="rounded-xl border bg-card p-4 shadow-2xs">
-					<CardContent className="p-0">
-						<p className="text-xs font-medium text-muted-foreground">Late Punctuality Rate</p>
-						<p className="font-heading text-2xl font-bold tracking-tight text-amber-600 dark:text-amber-400 mt-1">
-							{lateLogged}
-						</p>
-					</CardContent>
-				</Card>
-				<Card className="rounded-xl border bg-card p-4 shadow-2xs">
-					<CardContent className="p-0">
-						<p className="text-xs font-medium text-muted-foreground">Recorded Absences & Leaves</p>
-						<p className="font-heading text-2xl font-bold tracking-tight text-rose-600 dark:text-rose-400 mt-1">
-							{absentLogged}
-						</p>
-					</CardContent>
-				</Card>
-			</div>
-
-			{/* Controls & Filter Bar */}
-			<div className="flex flex-col gap-3 pt-1">
-				<div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
-					{/* Search */}
-					<div className="relative flex-1 max-w-md">
-						<Search className="absolute left-3 top-1/2 -translate-y-1/2 size-4 text-muted-foreground pointer-events-none" />
-						<Input
-							placeholder="Search by staff name, date, role, remarks..."
-							value={searchQuery}
-							onChange={(e) => setSearchQuery(e.target.value)}
-							className="pl-9 h-9 text-sm"
-						/>
-					</div>
-
-					{/* Date Range Selector Pills */}
-					<div className="flex flex-wrap items-center gap-1.5">
-						<span className="text-xs text-muted-foreground mr-1 hidden sm:inline-flex items-center gap-1">
-							<CalendarDays className="size-3" /> Date:
-						</span>
-						{dateFilters.map((tab) => {
-							const active = selectedDate === tab.id;
-							return (
-								<button
-									key={tab.id}
-									type="button"
-									onClick={() => setSelectedDate(tab.id)}
-									className={`rounded-full px-3 py-1 text-xs font-medium transition-all duration-150 cursor-pointer ${
-										active
-											? "bg-foreground text-background shadow-2xs"
-											: "bg-muted text-muted-foreground hover:bg-muted/80 hover:text-foreground"
-									}`}
-								>
-									{tab.label}
-								</button>
-							);
-						})}
-					</div>
-				</div>
-
-				<div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-border/50">
-					{/* Status Filter */}
-					<div className="flex flex-wrap items-center gap-1.5">
-						<span className="text-xs text-muted-foreground mr-1 inline-flex items-center gap-1">
-							<Filter className="size-3" /> Status:
-						</span>
-						{statusFilters.map((st) => {
-							const active = selectedStatus === st.id;
-							return (
-								<button
-									key={st.id}
-									type="button"
-									onClick={() => setSelectedStatus(st.id)}
-									className={`rounded-md px-2.5 py-0.5 text-xs font-medium transition-colors cursor-pointer ${
-										active
-											? "bg-foreground/15 text-foreground font-semibold"
-											: "text-muted-foreground hover:text-foreground"
-									}`}
-								>
-									{st.label}
-								</button>
-							);
-						})}
-					</div>
-				</div>
-			</div>
-
-			{/* History Data Table */}
-			<div className="w-full min-w-0 max-w-full rounded-xl border bg-card shadow-2xs overflow-hidden">
 				<Table className="min-w-[760px]">
 					<TableHeader>
 						<TableRow className="border-b bg-muted/40 hover:bg-muted/40">
-							<TableHead className="h-12 px-3 text-left font-semibold text-foreground text-xs uppercase tracking-wider w-[120px]">
-								Date & Day
+							<TableHead className="h-12 px-3 text-left font-medium text-muted-foreground text-sm w-[120px]">
+								Date
 							</TableHead>
-							<TableHead className="h-12 px-3 text-left font-semibold text-foreground text-xs uppercase tracking-wider min-w-[180px]">
-								Staff Member
+							<TableHead className="h-12 px-3 text-left font-medium text-muted-foreground text-sm min-w-[180px]">
+								Staff member
 							</TableHead>
-							<TableHead className="h-12 px-3 text-left font-semibold text-foreground text-xs uppercase tracking-wider min-w-[140px]">
-								Branch
-							</TableHead>
-							<TableHead className="h-12 px-3 text-left font-semibold text-foreground text-xs uppercase tracking-wider w-[100px]">
+							<TableHead className="h-12 px-3 text-left font-medium text-muted-foreground text-sm w-[100px]">
 								Status
 							</TableHead>
-							<TableHead className="h-12 px-3 text-left font-semibold text-foreground text-xs uppercase tracking-wider w-[120px]">
-								Punched In / Out
+							<TableHead className="h-12 px-3 text-left font-medium text-muted-foreground text-sm w-[120px]">
+								Check-in / out
 							</TableHead>
-							<TableHead className="h-12 px-3 text-left font-semibold text-foreground text-xs uppercase tracking-wider w-[90px]">
+							<TableHead className="h-12 px-3 text-left font-medium text-muted-foreground text-sm w-[90px]">
 								Shift
 							</TableHead>
-							<TableHead className="h-12 px-3 text-left font-semibold text-foreground text-xs uppercase tracking-wider">
-								Notes & Audit Remarks
+							<TableHead className="h-12 px-3 text-left font-medium text-muted-foreground text-sm">
+								Notes
 							</TableHead>
-							<TableHead className="h-12 px-3 text-center font-semibold text-foreground text-xs uppercase tracking-wider w-[70px]">
+							<TableHead className="h-12 px-3 text-center font-medium text-muted-foreground text-sm w-[70px]">
 								Details
 							</TableHead>
 						</TableRow>
@@ -380,10 +255,10 @@ export function AttendanceHistoryView() {
 										{/* Date */}
 										<TableCell className="h-16 px-3">
 											<div className="flex flex-col">
-												<span className="font-semibold text-xs text-foreground font-mono">
+												<span className="font-semibold text-xs text-foreground tabular-nums">
 													{record.formattedDate}
 												</span>
-												<span className="text-[11px] text-muted-foreground">
+												<span className="text-xs text-muted-foreground">
 													{record.dayOfWeek}
 												</span>
 											</div>
@@ -398,18 +273,11 @@ export function AttendanceHistoryView() {
 												</Avatar>
 												<div className="min-w-0">
 													<p className="font-medium text-xs sm:text-sm text-foreground truncate">{record.employeeName}</p>
-													<p className="text-[11px] text-muted-foreground truncate">{record.employeeRole}</p>
+													<p className="text-xs text-muted-foreground truncate">{record.employeeRole}</p>
 												</div>
 											</div>
 										</TableCell>
 
-										{/* Branch */}
-										<TableCell className="h-16 px-3 text-xs font-medium text-muted-foreground">
-											<div className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-muted/70 text-foreground border border-border/50 text-xs">
-												<MapPin className="size-3 text-muted-foreground shrink-0" />
-												<span className="truncate">{record.branchName}</span>
-											</div>
-										</TableCell>
 
 										{/* Status */}
 										<TableCell className="h-16 px-3">
@@ -418,14 +286,14 @@ export function AttendanceHistoryView() {
 
 										{/* Times */}
 										<TableCell className="h-16 px-3 text-xs">
-											<div className="flex flex-col gap-0.5 font-mono text-[11px]">
+											<div className="flex flex-col gap-0.5 tabular-nums text-xs">
 												<span className="text-foreground">In: {record.checkInTime}</span>
 												<span className="text-muted-foreground">Out: {record.checkOutTime}</span>
 											</div>
 										</TableCell>
 
 										{/* Shift Hours */}
-										<TableCell className="h-16 px-3 text-xs font-medium text-foreground font-mono">
+										<TableCell className="h-16 px-3 text-xs font-medium text-foreground tabular-nums">
 											{record.shiftHours}
 										</TableCell>
 
@@ -450,7 +318,7 @@ export function AttendanceHistoryView() {
 													<TooltipTrigger
 														render={
 															<Button
-																aria-label="View Audit Record"
+																aria-label="View details"
 																className="h-8 w-8 text-muted-foreground hover:text-foreground cursor-pointer"
 																onClick={() => setActiveDetailRecord(record)}
 																size="icon"
@@ -469,29 +337,34 @@ export function AttendanceHistoryView() {
 							})
 						) : (
 							<TableRow>
-								<TableCell colSpan={8} className="h-44 text-center">
+								<TableCell colSpan={7} className="h-44 text-center">
 									<div className="flex flex-col items-center justify-center gap-2 text-muted-foreground">
-										<History className="size-8 stroke-[1.5] text-muted-foreground/60" />
-										<p className="font-semibold text-sm text-foreground">No Attendance History Records Found</p>
-										<p className="text-xs max-w-sm text-muted-foreground">
-											Your attendance database is completely clean and starts from zero. Evaluated shift records and staff punch logs will appear here once recorded.
-										</p>
+										<History className="size-7" />
+										<p role="status">{isLoading ? "Loading attendance..." : isError ? "Could not load attendance. Please refresh." : searchQuery ? "No matches on this page" : "No records found"}</p>
 									</div>
 								</TableCell>
 							</TableRow>
 						)}
 					</TableBody>
 				</Table>
-			</div>
+				{pagination && (
+					<footer className="flex flex-wrap items-center justify-between gap-3 border-t p-4 text-sm">
+						<span className="text-muted-foreground">{pagination.totalCount} records across all pages</span>
+						<div className="flex items-center gap-2">
+							<Button size="sm" variant="outline" disabled={page <= 1} onClick={() => setPage(page - 1)}>Previous</Button>
+							<span className="tabular-nums">{page} / {Math.max(1, pagination.totalPages)}</span>
+							<Button size="sm" variant="outline" disabled={!pagination.hasNextPage} onClick={() => setPage(page + 1)}>Next</Button>
+						</div>
+					</footer>
+				)}
+			</Card>
 
 			{/* Details Modal */}
 			<Dialog open={!!activeDetailRecord} onOpenChange={(open) => !open && setActiveDetailRecord(null)}>
 				<DialogContent className="sm:max-w-md">
 					<DialogHeader>
-						<DialogTitle className="text-base font-semibold">Attendance Archive Log</DialogTitle>
-						<DialogDescription className="text-xs text-muted-foreground">
-							Historical record audit details for Sarfraz Autos.
-						</DialogDescription>
+						<DialogTitle className="text-base font-semibold">Attendance details</DialogTitle>
+						<DialogDescription>{activeDetailRecord?.branchName}</DialogDescription>
 					</DialogHeader>
 
 					{activeDetailRecord && (
@@ -513,29 +386,29 @@ export function AttendanceHistoryView() {
 									<p className="font-semibold text-foreground mt-0.5">{activeDetailRecord.formattedDate} ({activeDetailRecord.dayOfWeek})</p>
 								</div>
 								<div className="p-2.5 rounded-md border bg-card">
-									<p className="text-muted-foreground font-medium">Branch Location</p>
+									<p className="text-muted-foreground font-medium">Branch</p>
 									<p className="font-semibold text-foreground mt-0.5">{activeDetailRecord.branchName}</p>
 								</div>
 								<div className="p-2.5 rounded-md border bg-card">
-									<p className="text-muted-foreground font-medium">Status Logged</p>
+									<p className="text-muted-foreground font-medium">Status</p>
 									<div className="mt-0.5">{getStatusBadge(activeDetailRecord.status)}</div>
 								</div>
 								<div className="p-2.5 rounded-md border bg-card">
-									<p className="text-muted-foreground font-medium">Total Shift Duration</p>
-									<p className="font-semibold text-foreground mt-0.5 font-mono">{activeDetailRecord.shiftHours}</p>
+									<p className="text-muted-foreground font-medium">Shift</p>
+									<p className="font-semibold text-foreground mt-0.5 tabular-nums">{activeDetailRecord.shiftHours}</p>
 								</div>
 								<div className="p-2.5 rounded-md border bg-card">
 									<p className="text-muted-foreground font-medium">Punched In</p>
-									<p className="font-semibold text-foreground mt-0.5 font-mono">{activeDetailRecord.checkInTime}</p>
+									<p className="font-semibold text-foreground mt-0.5 tabular-nums">{activeDetailRecord.checkInTime}</p>
 								</div>
 								<div className="p-2.5 rounded-md border bg-card">
 									<p className="text-muted-foreground font-medium">Punched Out</p>
-									<p className="font-semibold text-foreground mt-0.5 font-mono">{activeDetailRecord.checkOutTime}</p>
+									<p className="font-semibold text-foreground mt-0.5 tabular-nums">{activeDetailRecord.checkOutTime}</p>
 								</div>
 							</div>
 
 							<div className="p-3 rounded-md border bg-card text-xs">
-								<p className="text-muted-foreground font-medium mb-1">Supervisor Notes & Exceptions</p>
+								<p className="text-muted-foreground font-medium mb-1">Notes</p>
 								<p className="text-foreground leading-relaxed">{activeDetailRecord.notes}</p>
 							</div>
 						</div>

@@ -6,11 +6,20 @@ import { submitOnce } from "@/lib/api/submit-once";
 import { useCatalogSearch, matchingCatalog } from "@/components/Products/catalog-page"
 import React, { useState, useEffect, useMemo, useCallback } from "react";
 import { BRANCH_LABEL, BRAND_NAME_UPPER, BRAND_NAME_WITH_BRANCH, resolveBranchLabel } from "@/lib/branch-config";
+import { Card } from "@/components/ui/card";
+import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import {
 	RotateCcw,
+	Package,
+	History,
+	UserRound,
+	Wallet,
 	Search,
 	Plus,
 	Trash2,
@@ -810,117 +819,49 @@ export function SaleReturnsView() {
 	};
 
 	return (
-		<div className="space-y-6 pb-16 rounded-2xl bg-purple-200/80 dark:bg-purple-950/50 border-2 border-purple-300 dark:border-purple-800 p-4 sm:p-5">
-			{/* Header */}
-			<div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b pb-4">
-				<div>
-					<div className="flex items-center gap-2">
-						<RotateCcw className="size-6 text-primary" />
-						<h1 className="font-heading font-black text-xl text-foreground">
-							Sale Returns & Stock Restoration
-						</h1>
+		<div className="@container -m-4 flex-1 bg-purple-100 p-4 [--primary:var(--color-purple-700)] [--primary-foreground:white] [--ring:var(--color-purple-400)] md:-m-6 md:p-6 dark:bg-purple-950 dark:[--primary:var(--color-purple-400)] dark:[--primary-foreground:var(--color-purple-950)]">
+			<Tabs value={activeTab} onValueChange={v => { if (v === "returns" || v === "claims") setActiveTab(v) }} className="min-w-0 gap-5">
+				<header className="flex flex-wrap items-center justify-between gap-3">
+					<div className="flex items-center gap-3">
+						<div className="grid size-11 place-items-center rounded-xl bg-purple-700 text-white"><RotateCcw className="size-6" /></div>
+						<h1 className="text-2xl font-semibold tracking-tight">Sale returns</h1>
 					</div>
-					<p className="text-xs text-muted-foreground mt-0.5">
-						Process returned spare parts, add quantities back to shop stock, or log damaged items to Claim Pool
-					</p>
-				</div>
-				<div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
-					<div className="flex items-center p-1 bg-muted rounded-xl border">
-						<button
-							type="button"
-							onClick={() => setActiveTab("returns")}
-							className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
-								activeTab === "returns"
-									? "bg-background text-foreground shadow-2xs"
-									: "text-muted-foreground hover:text-foreground"
-							}`}
-						>
-							Sale Return &amp; History
-						</button>
-						<button
-							type="button"
-							onClick={() => setActiveTab("claims")}
-							className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
-								activeTab === "claims"
-									? "bg-background text-foreground shadow-2xs"
-									: "text-muted-foreground hover:text-foreground"
-							}`}
-						>
-							<ShieldAlert className="size-3.5 text-amber-600" />
-							Claim Management
-							{pendingClaimsCount > 0 && (
-								<Badge className="bg-amber-500 text-white text-[10px] px-1.5 py-0 h-4">
-									{pendingClaimsCount}
-								</Badge>
-							)}
-						</button>
-					</div>
-					<TooltipProvider>
-						<Tooltip>
-							<TooltipTrigger
-								render={
-									<Button
-										type="button"
-										variant="outline"
-										size="icon"
-										aria-label="Refresh"
-										onClick={() => fetchReturns(historySearch)}
-										className="size-8 cursor-pointer"
-									/>
-								}
-							>
-								<RefreshCw className="size-3.5" />
-							</TooltipTrigger>
-							<TooltipContent className="text-xs">Refresh</TooltipContent>
-						</Tooltip>
-					</TooltipProvider>
-				</div>
-			</div>
-
-			{activeTab === "claims" ? (
-				<ClaimManagementPanel onPendingCountChange={setPendingClaimsCount} />
-			) : (
-			<>
-			{/* POS-Style 2-Column Sale Return Workspace: Left Search+Cart (8 cols), Right Customer+Refund+Confirm (4 cols) */}
-			<form onSubmit={handleSubmitReturn} className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
-				{/* LEFT COLUMN: Invoice Lookup + Product Search + Return Cart */}
-				<div className="lg:col-span-8 space-y-4 rounded-2xl border bg-card p-5 shadow-xs min-w-0">
-					{/* Optional Invoice Lookup */}
-					<div className="flex flex-col sm:flex-row sm:items-center gap-2 pb-4 border-b">
-						<div className="flex items-center gap-2 flex-1 max-w-md">
-							<FileText className="size-4 text-muted-foreground shrink-0" />
-							<Input
-								placeholder="Optional: Enter Invoice # (e.g. SA-12345) to load items..."
-								value={invoiceLookup}
-								onChange={(e) => setInvoiceLookup(e.target.value)}
-								className="h-9 text-xs font-mono"
-							/>
-							<Button
-								type="button"
-								size="sm"
-								variant="outline"
-								disabled={isLookingUpInv || !invoiceLookup.trim()}
-								onClick={() => loadInvoiceIntoForm(invoiceLookup)}
-								className="h-9 text-xs font-semibold cursor-pointer shrink-0"
-							>
-								{isLookingUpInv ? <Loader2 className="size-3.5 animate-spin" /> : "Load Invoice"}
-							</Button>
-						</div>
-						{linkedInvoiceNo && (
-							<Badge variant="secondary" className="text-xs font-mono">
-								Linked Invoice: #{linkedInvoiceNo}
-							</Badge>
-						)}
-					</div>
-
-					{/* Product Search */}
+					<TabsList aria-label="Sale returns" className="h-10 bg-purple-200/80 dark:bg-purple-900">
+						<TabsTrigger value="returns" className="text-purple-950 dark:text-purple-100">Returns</TabsTrigger>
+						<TabsTrigger value="claims" className="text-purple-950 dark:text-purple-100">
+							<ShieldAlert />Claims
+							{pendingClaimsCount > 0 && <Badge>{pendingClaimsCount}</Badge>}
+						</TabsTrigger>
+					</TabsList>
+				</header>
+				<TabsContent value="claims" className="min-w-0">
+					<ClaimManagementPanel onPendingCountChange={setPendingClaimsCount} />
+				</TabsContent>
+				<TabsContent value="returns" className="min-w-0 space-y-4">
+					<form onSubmit={handleSubmitReturn} className="grid items-start gap-4 @5xl:grid-cols-[minmax(0,1fr)_minmax(340px,32%)]">
+						<Card className="min-w-0 gap-4 p-5">
+							<h2 className="flex items-center gap-2 font-semibold">
+								<Package className="size-4 text-primary" />Returned products <Badge variant="secondary">{cart.length}</Badge>
+							</h2>
+							<div className="flex flex-wrap items-center gap-2">
+								<div className="relative min-w-0 flex-1 basis-44">
+									<FileText className="absolute top-2.5 left-3 size-4 text-muted-foreground" />
+									<Input aria-label="Invoice number" placeholder="Invoice number (optional)" className="h-9 pl-9"
+										value={invoiceLookup} onChange={e => setInvoiceLookup(e.target.value)} />
+								</div>
+								<Button type="button" className="h-9" variant="outline" disabled={isLookingUpInv || !invoiceLookup.trim()}
+									onClick={() => loadInvoiceIntoForm(invoiceLookup)}>
+									{isLookingUpInv ? <Loader2 className="animate-spin" /> : "Load invoice"}
+								</Button>
+								{linkedInvoiceNo && <Badge variant="secondary">Linked #{linkedInvoiceNo}</Badge>}
+							</div>
 					<div className="relative">
 						<Search className="size-4 absolute left-3 top-2.5 text-muted-foreground" />
 						<Input
-							placeholder="Search spare part by name, SKU, or bike model to add to return..."
+							aria-label="Search products" placeholder="Search by name, SKU or bike model"
 							value={productSearch}
 							onChange={(e) => setProductSearch(e.target.value)}
-							className="pl-9 h-9 text-xs"
+							className="pl-9 h-9"
 						/>
 						{lookup.status}
 						{matchingProducts.length > 0 && (
@@ -937,7 +878,7 @@ export function SaleReturnsView() {
 												{p.sku} • {p.bikeModel} • Rate: Rs. {p.price}
 											</span>
 										</div>
-										<Button type="button" size="xs" className="h-6 text-[10px] gap-1">
+										<Button type="button" size="xs" className="h-6 text-xs gap-1">
 											<Plus className="size-2.5" /> Add
 										</Button>
 									</div>
@@ -952,7 +893,7 @@ export function SaleReturnsView() {
 					<div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border bg-amber-500/5 border-amber-500/20 px-3 py-2">
 						<span className="text-[11px] font-semibold text-amber-800 dark:text-amber-300 flex items-center gap-1.5">
 							<Zap className="size-3.5 text-amber-600" />
-							{eligibleSchemeCount} item(s) have an active Trade Scheme
+							{eligibleSchemeCount} with active schemes
 						</span>
 						<Button
 							type="button"
@@ -970,30 +911,32 @@ export function SaleReturnsView() {
 						</Button>
 					</div>
 				)}
-				<div className="rounded-xl border overflow-hidden">
-					<table className="w-full text-xs text-left">
-						<thead className="bg-muted/50 text-muted-foreground font-semibold border-b">
-							<tr>
-								<th className="py-2.5 px-3">Returned Product</th>
-								<th className="py-2.5 px-3 text-right">Return Rate (PKR)</th>
-								<th className="py-2.5 px-3 text-center w-28">Return Qty</th>
-								<th className="py-2.5 px-3 text-right">Line Total</th>
-								<th className="py-2.5 px-2 w-10"></th>
-							</tr>
-						</thead>
-						<tbody className="divide-y">
+							<div className="min-w-0 overflow-hidden rounded-xl border">
+					<Table className="w-full text-sm text-left">
+						<TableHeader className="bg-muted/50 text-muted-foreground font-semibold border-b">
+							<TableRow>
+								<TableHead className="py-2.5 px-3">Product</TableHead>
+								<TableHead className="py-2.5 px-3 text-right">Rate (Rs.)</TableHead>
+								<TableHead className="py-2.5 px-3 text-center w-28">Quantity</TableHead>
+								<TableHead className="py-2.5 px-3 text-right">Total</TableHead>
+								<TableHead className="py-2.5 px-2 w-10"></TableHead>
+							</TableRow>
+						</TableHeader>
+						<TableBody className="divide-y">
 							{cart.length === 0 ? (
-								<tr>
-									<td colSpan={5} className="py-8 text-center text-muted-foreground">
-										Load an invoice above or search products to record a Sale Return.
-									</td>
-								</tr>
+								<TableRow>
+									<TableCell colSpan={5} className="py-8 text-center text-muted-foreground">
+										<Package className="mx-auto mb-3 size-7" />
+										<p className="font-medium text-foreground">No products added</p>
+										<p className="mt-1">Load an invoice or search for a product.</p>
+									</TableCell>
+								</TableRow>
 							) : (
 								cart.map((item, lineIndex) => (
-									<tr key={item.productId + "-" + lineIndex} className="hover:bg-muted/20">
-										<td className="py-2.5 px-3">
-											<div className="font-semibold text-foreground">{item.productName}</div>
-											<div className="text-[10px] text-muted-foreground">
+									<TableRow key={item.productId + "-" + lineIndex} className="hover:bg-muted/20">
+										<TableCell className="py-2.5 px-3">
+											<div className="min-w-36 max-w-72 whitespace-normal wrap-anywhere font-medium">{item.productName}</div>
+											<div className="text-xs text-muted-foreground">
 												{item.sku} • {item.bikeModel}
 											</div>
 											<div className="mt-1 flex items-center gap-1.5 flex-wrap">
@@ -1002,7 +945,7 @@ export function SaleReturnsView() {
 														<button
 															type="button"
 															onClick={() => toggleItemNetScheme(item.productId)}
-															className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-bold border transition-all cursor-pointer ${
+															className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-xs font-semibold border transition-all cursor-pointer ${
 																item.isNetScheme
 																	? "bg-amber-500 text-white border-amber-600 shadow-2xs"
 																	: "bg-muted/70 text-foreground border-border hover:bg-amber-500/10 hover:border-amber-400"
@@ -1012,7 +955,7 @@ export function SaleReturnsView() {
 															{item.isNetScheme ? "Net Scheme Active" : "Apply Net Scheme"}
 														</button>
 														{item.isNetScheme && (
-															<span className="text-[10px] text-muted-foreground line-through font-mono">
+															<span className="text-xs text-muted-foreground line-through tabular-nums">
 																Rs. {item.standardRate.toLocaleString()}
 															</span>
 														)}
@@ -1021,7 +964,7 @@ export function SaleReturnsView() {
 												<button
 													type="button"
 													onClick={() => toggleItemFixedRate(item.productId)}
-													className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[9.5px] font-bold border transition-all cursor-pointer ${
+													className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-semibold border transition-all cursor-pointer ${
 														item.isFixedRate
 															? "bg-amber-600 text-white border-amber-700 shadow-2xs"
 															: "bg-muted/40 hover:bg-muted text-muted-foreground border-border hover:border-amber-400"
@@ -1036,13 +979,13 @@ export function SaleReturnsView() {
 													<span>{item.isFixedRate ? "Fixed (No Disc)" : "Fixed"}</span>
 												</button>
 											</div>
-										</td>
-										<td className="py-2.5 px-3 text-right">
+										</TableCell>
+										<TableCell className="py-2.5 px-3 text-right">
 											<Input
 												type="text"
 												inputMode="decimal"
 												placeholder="0"
-												value={item.unitRate > 0 ? String(item.unitRate) : ""}
+												aria-label={"Return rate for " + item.productName} value={item.unitRate > 0 ? String(item.unitRate) : ""}
 												onChange={(e) => {
 													const cleaned = e.target.value.replace(/[^0-9.]/g, "");
 													const val = cleaned === "" ? 0 : parseFloat(cleaned) || 0;
@@ -1051,15 +994,15 @@ export function SaleReturnsView() {
 														)
 													);
 												}}
-												className="h-8 w-24 ml-auto text-right font-mono font-bold text-xs"
+												className="h-8 w-24 ml-auto text-right tabular-nums font-semibold text-xs"
 											/>
-										</td>
-										<td className="py-2.5 px-3 text-center">
+										</TableCell>
+										<TableCell className="py-2.5 px-3 text-center">
 											<Input
 												type="text"
 												inputMode="numeric"
 												placeholder="0"
-												value={item.quantity > 0 ? String(item.quantity) : ""}
+												aria-label={"Quantity for " + item.productName} value={item.quantity > 0 ? String(item.quantity) : ""}
 												onChange={(e) => {
 													const cleaned = e.target.value.replace(/[^0-9]/g, "");
 													const val = cleaned === "" ? 0 : parseInt(cleaned, 10) || 0;
@@ -1068,15 +1011,15 @@ export function SaleReturnsView() {
 														)
 													);
 												}}
-												className={`h-8 w-20 mx-auto text-center font-mono font-bold text-xs ${
+												className={`h-8 w-20 mx-auto text-center tabular-nums font-semibold text-xs ${
 													item.quantity <= 0 ? "border-rose-500" : ""
 												}`}
 											/>
-										</td>
-										<td className="py-2.5 px-3 text-right font-mono font-bold">
+										</TableCell>
+										<TableCell className="py-2.5 px-3 text-right tabular-nums font-semibold">
 											Rs. {(item.unitRate * item.quantity).toLocaleString()}
-										</td>
-										<td className="py-2.5 px-2 text-center">
+										</TableCell>
+										<TableCell className="py-2.5 px-2 text-center">
 											<button
 												type="button"
 												onClick={() =>
@@ -1084,29 +1027,24 @@ export function SaleReturnsView() {
 												}
 												className="text-muted-foreground hover:text-rose-600 p-1 cursor-pointer"
 											>
-												<Trash2 className="size-3.5" />
+												<span className="sr-only">Remove {item.productName}</span><Trash2 className="size-3.5" />
 											</button>
-										</td>
-									</tr>
+										</TableCell>
+									</TableRow>
 								))
 							)}
-						</tbody>
-					</table>
-				</div>
-				</div>
-
-				{/* RIGHT COLUMN: Customer & Branch + Refund Summary + Confirm (POS Style) */}
-				<div className="lg:col-span-4 space-y-4 lg:sticky lg:top-4">
-					<div className="rounded-2xl border bg-card p-4 shadow-xs space-y-3">
-						<h3 className="font-heading font-bold text-sm text-foreground">
-							Customer &amp; Return Details
-						</h3>
-						<div className="space-y-2.5">
-							<div className="space-y-1">
-								<label className="text-[11px] font-semibold text-foreground">Return Type *</label>
-								<div className="grid grid-cols-2 gap-1.5 p-1 bg-muted rounded-lg border">
-									<button
-										type="button"
+						</TableBody>
+					</Table>
+							</div>
+						</Card>
+						<div className="grid min-w-0 gap-4 @2xl:grid-cols-2 @5xl:grid-cols-1">
+							<Card className="min-w-0 gap-4 overflow-visible p-5">
+								<h2 className="flex items-center gap-2 font-semibold"><UserRound className="size-4 text-primary" />Return details</h2>
+								<div className="space-y-3">
+									<div className="space-y-2">
+										<div role="group" aria-label="Return type" className="grid grid-cols-2 gap-1 rounded-xl bg-muted p-1">
+											<Button type="button" variant="ghost" aria-pressed={returnType === "Normal Return"}
+												className="aria-pressed:bg-background aria-pressed:text-primary aria-pressed:shadow-sm"
 										onClick={() => {
 											setReturnType("Normal Return");
 											setDeductReplacementStock(false);
@@ -1114,62 +1052,32 @@ export function SaleReturnsView() {
 												setRefundMode(customerId !== "walkin" ? "Ledger Credit" : "Cash Refund");
 											}
 										}}
-										className={`h-8 rounded-md text-[11px] font-bold transition-all cursor-pointer ${
-											returnType === "Normal Return"
-												? "bg-background text-foreground shadow-2xs"
-												: "text-muted-foreground hover:text-foreground"
-										}`}
-									>
-										Normal Return
-									</button>
-									<button
-										type="button"
-										onClick={() => setReturnType("Claim")}
-										className={`h-8 rounded-md text-[11px] font-bold transition-all cursor-pointer ${
-											returnType === "Claim"
-												? "bg-amber-500 text-white shadow-2xs"
-												: "text-muted-foreground hover:text-foreground"
-										}`}
-									>
-										Claim (Damaged)
-									</button>
-								</div>
-								<p className="text-[10px] text-muted-foreground">
-									{returnType === "Claim"
-										? deductReplacementStock
-											? "Broken piece goes to Claim Pool AND replacement piece is deducted from shop stock."
-											: "Logged to Claim Pool for company replacement — sellable stock is NOT changed."
-										: "Restores returned quantities back to shop sellable stock."}
-								</p>
-								{returnType === "Claim" && (
-									<label className="mt-2 flex items-start gap-2 rounded-lg border border-amber-500/40 bg-amber-500/10 p-2.5 cursor-pointer select-none">
-										<input
-											type="checkbox"
-											checked={deductReplacementStock}
-											onChange={(e) => {
-												const checked = e.target.checked;
+											>Normal return</Button>
+											<Button type="button" variant="ghost" aria-pressed={returnType === "Claim"}
+												className="aria-pressed:bg-background aria-pressed:text-primary aria-pressed:shadow-sm"
+												onClick={() => setReturnType("Claim")}>Damaged claim</Button>
+										</div>
+										<p className="text-xs text-muted-foreground">
+											{returnType === "Claim"
+												? deductReplacementStock ? "The replacement comes out of shop stock." : "Damaged items go to claims without increasing sellable stock."
+												: "Returned items go back into sellable stock."}
+										</p>
+										{returnType === "Claim" && (
+											<label className="flex cursor-pointer items-center gap-2 rounded-lg border p-3 text-sm">
+												<Checkbox checked={deductReplacementStock} onCheckedChange={checked => {
 												setDeductReplacementStock(checked);
 												if (checked) {
 													setRefundMode("Stock Replacement");
 												} else if (refundMode === "Stock Replacement") {
 													setRefundMode(customerId !== "walkin" ? "Ledger Credit" : "Cash Refund");
 												}
-											}}
-											className="mt-0.5 size-3.5 accent-amber-600 cursor-pointer"
-										/>
-										<div className="space-y-0.5">
-											<span className="text-[11px] font-bold text-amber-900 dark:text-amber-200 block leading-tight">
-												Replacement given from new stock (minus from shop stock)
-											</span>
-											<span className="text-[10px] text-amber-800/80 dark:text-amber-300/80 block leading-snug">
-												Check this when handing a brand-new piece from shelf stock (walk-in or credit).
-											</span>
-										</div>
-									</label>
-								)}
+												}} />
+												Give a replacement from shop stock
+											</label>
+										)}
 							</div>
-							<div className="space-y-1">
-								<label className="text-[11px] font-semibold text-foreground">Customer *</label>
+							<div className="space-y-2">
+								<label className="block text-sm font-medium text-foreground">Customer *</label>
 								<CustomerSearchSelect
 									selectedCustomerId={customerId}
 									onSelectCustomer={(customer) => {
@@ -1189,8 +1097,8 @@ export function SaleReturnsView() {
 									}}
 								/>
 							</div>
-							<div className="space-y-1">
-								<label className="text-[11px] font-semibold text-foreground">Return Date</label>
+							<div className="space-y-2">
+								<label className="block text-sm font-medium text-foreground">Return date</label>
 								<Popover open={isDatePickerOpen} onOpenChange={setIsDatePickerOpen}>
 									<PopoverTrigger
 										render={
@@ -1220,22 +1128,19 @@ export function SaleReturnsView() {
 									</PopoverContent>
 								</Popover>
 							</div>
-							<div className="space-y-1">
-								<label className="text-[11px] font-semibold text-foreground">Return Reason / Note</label>
+							<div className="space-y-2">
+								<label className="block text-sm font-medium text-foreground">Reason or note</label>
 								<Input
 									placeholder="e.g. Wrong model / damaged box"
 									value={reason}
 									onChange={(e) => setReason(e.target.value)}
-									className="h-9 text-xs"
+									className="h-9 text-sm"
 								/>
 							</div>
 						</div>
-					</div>
-
-					<div className="rounded-2xl border bg-card p-4 shadow-xs space-y-3">
-						<h3 className="font-heading font-bold text-sm text-foreground">
-							Refund Summary &amp; Action
-						</h3>
+							</Card>
+							<Card className="min-w-0 gap-3 p-5">
+								<h2 className="flex items-center gap-2 font-semibold"><Wallet className="size-4 text-primary" />Refund summary</h2>
 						{isCod && refundMode !== "Stock Replacement" && <label className="block text-xs font-semibold">
 							Delivery payment
 							<select className="block w-full rounded border bg-background p-2" value={courierAction} onChange={e => setCourierAction(e.target.value)}>
@@ -1248,41 +1153,34 @@ export function SaleReturnsView() {
 							{courierAction === "Shop refund" && <span>Courier dues stay unchanged. Choose how the shop refunds the customer.</span>}
 						</label>}
 						{(!isCod || courierAction === "Shop refund" || refundMode === "Stock Replacement") && (<>
-						<div className="space-y-1">
-							<label className="text-[11px] font-semibold text-foreground">Refund / Adjustment *</label>
-							<select
-								value={refundMode}
-								onChange={(e) => {
-									const nextMode = e.target.value as
-										| "Ledger Credit"
-										| "Cash Refund"
-										| "Bank Refund"
-										| "Stock Replacement";
-									setRefundMode(nextMode);
-									setDeductReplacementStock(nextMode === "Stock Replacement");
-								}}
-								className="w-full h-9 px-2.5 rounded-lg border text-xs bg-background font-semibold"
-							>
-								{returnType === "Claim" && (
-									<option value="Stock Replacement">Stock Replacement (No Refund / No Khata Minus)</option>
-								)}
-								{customerId !== "walkin" && (
-									<option value="Ledger Credit">Credit to Customer Khata</option>
-								)}
-								<option value="Cash Refund">Cash Refund</option>
-								<option value="Bank Refund">Bank Refund</option>
-							</select>
-						</div>
+								<div className="space-y-2">
+									<label htmlFor="refund-method" className="block text-sm font-medium">Refund method</label>
+									<Select value={refundMode} onValueChange={next => {
+										if (next === "Ledger Credit" || next === "Cash Refund" || next === "Bank Refund" || next === "Stock Replacement") {
+											setRefundMode(next);
+											setDeductReplacementStock(next === "Stock Replacement");
+										}
+									}}>
+										<SelectTrigger id="refund-method" className="h-9! w-full"><SelectValue /></SelectTrigger>
+										<SelectContent>
+											{returnType === "Claim" && <SelectItem value="Stock Replacement">Stock replacement</SelectItem>}
+											{customerId !== "walkin" && <SelectItem value="Ledger Credit">Credit customer Khata</SelectItem>}
+											<SelectItem value="Cash Refund">Cash refund</SelectItem>
+											<SelectItem value="Bank Refund">Bank refund</SelectItem>
+										</SelectContent>
+									</Select>
+									{refundMode === "Stock Replacement" && <p className="text-xs text-muted-foreground">No cash refund or Khata credit.</p>}
+								</div>
 						</>)}
 						{(!isCod || courierAction === "Shop refund") && refundMode === "Bank Refund" && (
 							<div className="space-y-1">
-								<label className="text-[11px] font-semibold text-foreground">
-									Select Bank Account (for Refund Outflow)
+								<label className="text-sm font-semibold text-foreground">
+									Refund bank account
 								</label>
 								<select
 									value={selectedBankId}
 									onChange={(e) => setSelectedBankId(e.target.value)}
-									className="w-full h-9 px-2.5 rounded-lg border text-xs bg-background font-semibold"
+									className="w-full h-9 px-2.5 rounded-lg border text-sm bg-background font-semibold"
 								>
 									<option value="">-- Select Bank Account --</option>
 									{bankAccounts.map((b) => (
@@ -1295,10 +1193,10 @@ export function SaleReturnsView() {
 						)}
 						<div className="space-y-1">
 							<div className="flex items-center justify-between">
-								<label className="text-[11px] font-semibold text-foreground">
-									Minus Discount ({discountType === "percent" ? "%" : "Rs."})
+								<label className="text-sm font-semibold text-foreground">
+									Discount ({discountType === "percent" ? "%" : "Rs."})
 								</label>
-								<div className="inline-flex rounded-md border bg-muted p-0.5 text-[10px] font-bold">
+								<div className="inline-flex rounded-md border bg-muted p-0.5 text-xs font-bold">
 									<button
 										type="button"
 										onClick={() => setDiscountType("percent")}
@@ -1335,12 +1233,12 @@ export function SaleReturnsView() {
 									}}
 									className="h-9 text-xs font-mono pr-10"
 								/>
-								<span className="absolute right-3 top-2.5 text-[11px] font-bold text-muted-foreground">
+								<span className="absolute right-3 top-2.5 text-sm font-bold text-muted-foreground">
 									{discountType === "percent" ? "%" : "PKR"}
 								</span>
 							</div>
 							{fixedReturnAmount > 0 && (
-								<div className="flex items-center justify-between text-[10px] bg-amber-500/10 border border-amber-500/30 rounded px-2 py-1 text-amber-800 dark:text-amber-300 font-semibold">
+								<div className="flex items-center justify-between text-xs bg-amber-500/10 border border-amber-500/30 rounded px-2 py-1 text-amber-800 dark:text-amber-300 font-semibold">
 									<span className="flex items-center gap-1">
 										<Lock className="size-2.5" />
 										Fixed (No % Disc): Rs. {fixedReturnAmount.toLocaleString()}
@@ -1351,58 +1249,52 @@ export function SaleReturnsView() {
 								</div>
 							)}
 						</div>
-						<div className="p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/20 space-y-1">
+								<div className="space-y-2 rounded-xl bg-purple-50 p-3 text-sm tabular-nums dark:bg-purple-950/60">
 							<div className="flex items-center justify-between text-xs text-muted-foreground">
-								<span>Returned Qty</span>
-								<strong className="font-mono text-foreground">{totalReturnQty} pcs</strong>
+								<span>Quantity</span>
+								<strong className="tabular-nums text-foreground">{totalReturnQty} pcs</strong>
 							</div>
 							{discountAmount > 0 && (
 								<>
 									<div className="flex items-center justify-between text-xs text-muted-foreground">
-										<span>Gross Return</span>
-										<span className="font-mono">Rs. {grossReturnAmount.toLocaleString()}</span>
+										<span>Gross return</span>
+										<span className="tabular-nums">Rs. {grossReturnAmount.toLocaleString()}</span>
 									</div>
 									<div className="flex items-center justify-between text-xs text-rose-600 font-semibold">
 										<span>
 											Discount ({discountType === "percent" ? `${parsedDiscountVal}%` : "Flat"})
 										</span>
-										<span className="font-mono">- Rs. {discountAmount.toLocaleString()}</span>
+										<span className="tabular-nums">- Rs. {discountAmount.toLocaleString()}</span>
 									</div>
 								</>
 							)}
-							<div className="flex items-center justify-between pt-0.5">
-								<span className="font-bold text-xs uppercase text-emerald-700 dark:text-emerald-400">
-									Return Credit / Refund
-								</span>
-								<strong className="font-mono font-black text-emerald-600 text-lg">
-									Rs. {totalReturnAmount.toLocaleString()}
-								</strong>
-							</div>
-						</div>
+									<div className="flex flex-wrap items-center justify-between gap-1">
+										<span className="font-medium">Return value</span>
+										<strong className="text-lg text-primary">Rs. {totalReturnAmount.toLocaleString()}</strong>
+									</div>
+								</div>
 						{missingBank && <p role="status" className="text-xs text-amber-700">Choose an active refund bank.</p>}
 						<Button type="submit" disabled={isSubmitting || cart.length === 0 || missingBank || (isCod && refundMode !== "Stock Replacement" && !courierAction)}
-							className="w-full h-10 text-xs font-bold gap-2 cursor-pointer"
-						>
-							{isSubmitting ? <Loader2 className="size-3.5 animate-spin" /> : <RotateCcw className="size-3.5" />}
-							Confirm Sale Return &amp; Restore Stock
-						</Button>
-					</div>
-				</div>
-			</form>
-
-			{/* Sale Return History */}
-			<div className="rounded-2xl border bg-card shadow-xs overflow-hidden">
-				<div className="px-5 py-3.5 border-b flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-muted/20">
-					<h2 className="font-heading font-bold text-sm text-foreground">
-						Sale Return History{hasLoadedHistory ? ` (${historyTotalCount})` : ""}
-					</h2>
+									className="h-10 w-full">
+									{isSubmitting ? <Loader2 className="animate-spin" /> : <RotateCcw />}
+									{returnType === "Claim" ? "Confirm claim" : "Confirm return and restock"}
+								</Button>
+							</Card>
+						</div>
+					</form>
+					<Card className="min-w-0 gap-0 py-0">
+						<div className="flex flex-wrap items-center justify-between gap-3 p-5">
+							<h2 className="flex items-center gap-2 font-semibold"><History className="size-4 text-primary" />Return history
+								{hasLoadedHistory && <Badge variant="secondary">{historyTotalCount}</Badge>}
+							</h2>
+							{!hasLoadedHistory && !isLoading && <Button variant="outline" onClick={() => fetchReturns(historySearch, 1)}>View history</Button>}
 					{hasLoadedHistory && (
 						<div className="flex items-center gap-2">
 							<Input
-								placeholder="Search return #, customer, invoice #..."
+								aria-label="Search returns" placeholder="Return, customer or invoice"
 								value={historySearch}
 								onChange={(e) => setHistorySearch(e.target.value)}
-								className="h-8 w-56 text-xs"
+								className="h-9 min-w-0 @sm:w-64"
 							/>
 							<Button
 								type="button"
@@ -1440,19 +1332,7 @@ export function SaleReturnsView() {
 						</div>
 					)}
 				</div>
-
-				{!hasLoadedHistory && !isLoading ? (
-					<div className="py-10 px-4 flex justify-center">
-						<Button
-							type="button"
-							size="sm"
-							onClick={() => fetchReturns(historySearch, 1)}
-							className="h-9 px-5 text-xs font-bold cursor-pointer"
-						>
-							View Return History
-						</Button>
-					</div>
-				) : isLoading ? (
+						{(hasLoadedHistory || isLoading) && (isLoading ? (
 					<div className="py-12 text-center text-xs text-muted-foreground">
 						<Loader2 className="size-5 animate-spin mx-auto mb-2 text-primary" />
 						Loading sale returns...
@@ -1462,23 +1342,23 @@ export function SaleReturnsView() {
 						No sale returns recorded yet.
 					</div>
 				) : (
-					<div className="overflow-x-auto">
-						<table className="w-full text-xs text-left">
-							<thead className="bg-muted/40 text-muted-foreground font-semibold border-b">
-								<tr>
-									<th className="py-2.5 px-4">Return #</th>
-									<th className="py-2.5 px-3">Date</th>
-									<th className="py-2.5 px-3">Customer & Invoice</th>
-									<th className="py-2.5 px-3">Items</th>
-									<th className="py-2.5 px-3 text-center">Qty</th>
-									<th className="py-2.5 px-3 text-right">Amount</th>
-									<th className="py-2.5 px-4 text-right">Actions</th>
-								</tr>
-							</thead>
-							<tbody className="divide-y">
+					<div className="border-t overflow-x-auto">
+						<Table className="w-full text-sm text-left">
+							<TableHeader className="bg-muted/40 text-muted-foreground font-semibold border-b">
+								<TableRow>
+									<TableHead className="py-2.5 px-4">Return #</TableHead>
+									<TableHead className="py-2.5 px-3">Date</TableHead>
+									<TableHead className="py-2.5 px-3">Customer & Invoice</TableHead>
+									<TableHead className="py-2.5 px-3">Items</TableHead>
+									<TableHead className="py-2.5 px-3 text-center">Qty</TableHead>
+									<TableHead className="py-2.5 px-3 text-right">Amount</TableHead>
+									<TableHead className="py-2.5 px-4 text-right">Actions</TableHead>
+								</TableRow>
+							</TableHeader>
+							<TableBody className="divide-y">
 								{returns.map((ret) => (
-									<tr key={ret.id} className="hover:bg-muted/20">
-										<td className="py-3 px-4 font-mono font-bold text-primary">
+									<TableRow key={ret.id} className="hover:bg-muted/20">
+										<TableCell className="py-3 px-4 tabular-nums font-semibold text-primary">
 											<div>{ret.returnNumber}</div>
 											{ret.returnType === "Claim" ? (
 												<div className="flex flex-wrap gap-1 mt-0.5">
@@ -1497,40 +1377,40 @@ export function SaleReturnsView() {
 													Normal
 												</Badge>
 											)}
-										</td>
-										<td className="py-3 px-3 text-muted-foreground">
+										</TableCell>
+										<TableCell className="py-3 px-3 text-muted-foreground">
 											{new Date(ret.returnDate).toLocaleDateString("en-GB", {
 												day: "2-digit",
 												month: "short",
 												year: "numeric",
 											})}
-										</td>
-										<td className="py-3 px-3">
+										</TableCell>
+										<TableCell className="py-3 px-3">
 											<div className="font-semibold text-foreground">{ret.customerName}</div>
-											<div className="text-[10px] text-muted-foreground">
+											<div className="text-xs text-muted-foreground">
 												{ret.branchName} • {ret.refundMode}{ret.courierCollectionStatus && <span> · {ret.courierCollectionStatus} · Refund by {ret.refundResponsibility} · Courier reduction Rs. {ret.courierAdjustmentAmount}</span>}
 												{ret.invoiceNumber ? ` • Inv #${ret.invoiceNumber}` : ""}
 											</div>
-										</td>
-										<td className="py-3 px-3">
+										</TableCell>
+										<TableCell className="py-3 px-3">
 											<div className="max-w-xs truncate">
 												{ret.items.map((i) => `${i.productName} (${i.quantity})`).join(", ")}
 											</div>
-										</td>
-										<td className="py-3 px-3 text-center font-mono font-bold">
+										</TableCell>
+										<TableCell className="py-3 px-3 text-center tabular-nums font-semibold">
 											{ret.totalQuantity}
-										</td>
-										<td className="py-3 px-3 text-right font-mono font-bold text-emerald-600">
+										</TableCell>
+										<TableCell className="py-3 px-3 text-right tabular-nums font-semibold text-emerald-600">
 											Rs. {ret.totalAmount.toLocaleString()}
-										</td>
-										<td className="py-3 px-4 text-right">
+										</TableCell>
+										<TableCell className="py-3 px-4 text-right">
 											<div className="inline-flex items-center gap-1.5">
 												<Button
 													type="button"
 													variant="outline"
 													size="xs"
 													onClick={() => handlePrintReturnSlip(ret)}
-													className="h-7 px-2 gap-1 text-[11px] cursor-pointer"
+													className="h-7 px-2 gap-1 text-xs cursor-pointer"
 												>
 													<Printer className="size-3" />
 													Slip
@@ -1540,7 +1420,7 @@ export function SaleReturnsView() {
 													variant="outline"
 													size="xs"
 													onClick={() => sendWhatsAppReturn(ret)}
-													className="h-7 px-2 gap-1 text-[11px] text-emerald-700 border-emerald-500/30 hover:bg-emerald-500/10 cursor-pointer"
+													className="h-7 px-2 gap-1 text-xs text-emerald-700 border-emerald-500/30 hover:bg-emerald-500/10 cursor-pointer"
 												>
 													<MessageCircle className="size-3" />
 													WA
@@ -1550,7 +1430,7 @@ export function SaleReturnsView() {
 													variant="outline"
 													size="xs"
 													onClick={() => downloadSaleReturnPdf(ret)}
-													className="h-7 px-2 gap-1 text-[11px] text-rose-600 border-rose-500/30 hover:bg-rose-500/10 cursor-pointer"
+													className="h-7 px-2 gap-1 text-xs text-rose-600 border-rose-500/30 hover:bg-rose-500/10 cursor-pointer"
 													title="Download Return / Claim PDF"
 												>
 													<FileDown className="size-3" />
@@ -1581,17 +1461,15 @@ export function SaleReturnsView() {
 													</>
 												)}
 											</div>
-										</td>
-									</tr>
+										</TableCell>
+									</TableRow>
 								))}
-							</tbody>
-						</table>
+							</TableBody>
+						</Table>
 					</div>
-				)}
-			</div>
-
+						))}
 			{hasLoadedHistory && historyTotalPages > 1 && (
-				<div className="flex flex-col sm:flex-row items-center justify-between gap-3 pt-1">
+				<div className="flex flex-col @4xl:flex-row items-center justify-between gap-3 border-t p-4">
 					<p className="text-xs text-muted-foreground font-medium">
 						Showing{" "}
 						<strong className="text-foreground">
@@ -1605,7 +1483,7 @@ export function SaleReturnsView() {
 					</p>
 
 					<Pagination className="justify-center sm:justify-end w-auto mx-0">
-						<PaginationContent className="gap-1">
+						<PaginationContent className="flex-wrap justify-center gap-1">
 							<PaginationItem>
 								<PaginationPrevious
 									href="#"
@@ -1670,9 +1548,9 @@ export function SaleReturnsView() {
 					</Pagination>
 				</div>
 			)}
-			</>
-			)}
-
+					</Card>
+				</TabsContent>
+			</Tabs>
 			{/* Edit Sale Return Modal */}
 			<Dialog open={Boolean(editingReturn)} onOpenChange={(open) => !open && setEditingReturn(null)}>
 				<DialogContent className="w-[95vw] sm:max-w-3xl max-h-[90vh] overflow-y-auto p-5">

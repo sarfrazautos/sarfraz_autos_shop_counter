@@ -14,7 +14,8 @@ import {
 	Ban,
 	RefreshCw,
 	Loader2,
-	Lock,
+	Search,
+	RotateCcw,
 } from "lucide-react";
 import { correctionFetch } from "@/lib/api/correction";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -22,21 +23,11 @@ import { SCHEME_OVERRIDE } from "@/lib/scheme-permission";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
-import {
-	Card,
-	CardContent,
-	CardDescription,
-	CardHeader,
-	CardTitle,
-} from "@/components/ui/card";
-import {
-	Dialog,
-	DialogContent,
-	DialogDescription,
-	DialogFooter,
-	DialogHeader,
-	DialogTitle,
-} from "@/components/ui/dialog";
+import { Card } from "@/components/ui/card";
+import { Avatar, AvatarFallback } from "@/components/ui/avatar";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetDescription, SheetFooter } from "@/components/ui/sheet";
+import { Table, TableHeader, TableBody, TableRow, TableCell, TableHead } from "@/components/ui/table";
 import { toast } from "@/components/ui/toast";
 
 interface StaffAccountRow {
@@ -87,7 +78,7 @@ function SchemePermission({ pages, onChange }: { pages: string[]; onChange: (pag
 					: pages.filter(key => key !== SCHEME_OVERRIDE))}
 			/>
 			<span className="space-y-1">
-				<span className="block text-xs font-semibold">{schemeLabel}</span>
+				<span className="block text-sm font-medium">{schemeLabel}</span>
 				<span className="block text-xs text-muted-foreground">
 					{enabled ? "Change free pieces on a single bill. Prices and official offers stay unchanged." : "Select Shop Counter to enable this permission."}
 				</span>
@@ -100,22 +91,22 @@ const PAGE_OPTIONS = [
 	{
 		key: "counter",
 		label: "Shop Counter",
-		description: "Create counter bills & invoices",
+		description: "Create bills and invoices",
 	},
 	{
 		key: "orders",
 		label: "Orders & Sales",
-		description: "View & print branch orders (Edit/Delete hidden)",
+		description: "View and print orders only",
 	},
 	{
 		key: "sale-returns",
 		label: "Sale Returns",
-		description: "Process customer returns & stock credit",
+		description: "Process returns and stock credits",
 	},
 	{
 		key: "trade-schemes",
 		label: "Trade Schemes",
-		description: "View, create & edit promotional trade schemes",
+		description: "View, create and edit offers",
 	},
 ] as const;
 
@@ -143,6 +134,10 @@ function generateStrongPassword(): string {
 }
 
 export function StaffAccessView() {
+	const [creating, setCreating] = useState(false);
+	const [search, setSearch] = useState("");
+	const [status, setStatus] = useState("all");
+	const [loadFailed, setLoadFailed] = useState(false);
 	const [accounts, setAccounts] = useState<StaffAccountRow[]>([]);
 	const [teamMembers, setTeamMembers] = useState<TeamMemberOption[]>([]);
 	const [branches, setBranches] = useState<BranchOption[]>([]);
@@ -171,6 +166,7 @@ export function StaffAccessView() {
 
 	const loadData = useCallback(async () => {
 		setIsLoading(true);
+		setLoadFailed(false);
 		try {
 			const res = await fetch("/api/staff-access");
 			const data = await res.json();
@@ -179,6 +175,7 @@ export function StaffAccessView() {
 				setTeamMembers(data.teamMembers || []);
 				setBranches(data.branches || []);
 			} else {
+				setLoadFailed(true);
 				toast.add({
 					title: "Access Error",
 					description: data.error || "Unable to load staff access records.",
@@ -186,6 +183,7 @@ export function StaffAccessView() {
 				});
 			}
 		} catch {
+			setLoadFailed(true);
 			toast.add({
 				title: "Network Error",
 				description: "Failed to load staff access data.",
@@ -263,6 +261,8 @@ export function StaffAccessView() {
 				description: `Login credentials created for ${email}.`,
 				type: "success",
 			});
+			setCreating(false);
+			setShowPassword(false);
 			setSelectedMemberId("");
 			setEmail("");
 			setPassword("");
@@ -336,6 +336,8 @@ export function StaffAccessView() {
 					type: "success",
 				});
 				setEditingAccount(null);
+				setEditPassword("");
+				setShowPassword(false);
 				loadData();
 			} else {
 				toast.add({ title: "Update Failed", description: data.error || "Failed to update.", type: "error" });
@@ -369,314 +371,219 @@ export function StaffAccessView() {
 		}
 	};
 
+	const query = search.trim().toLowerCase();
+	const visibleAccounts = accounts.filter(account =>
+		(status === "all" || account.isActive === (status === "active")) &&
+		(!query || [account.memberName, account.email, account.memberRole].some(value => value?.toLowerCase().includes(query)))
+	);
+	const employee = availableMembers.find(member => member.id === selectedMemberId);
+	const editing = !!editingAccount;
+	const busy = isSubmitting || isSavingEdit;
+	const pages = editing ? editAllowedPages : allowedPages;
+	const setPages = editing ? setEditAllowedPages : setAllowedPages;
+	const branch = branches.find(item => item.id === branchId);
+	const closePanel = () => {
+		if (busy) return;
+		setEditingAccount(null);
+		setCreating(false);
+		setSelectedMemberId("");
+		setEmail("");
+		setPassword("");
+		setEditPassword("");
+		setShowPassword(false);
+		setAllowedPages(["counter", "orders", "sale-returns"]);
+	};
+
 	return (
-		<div className="space-y-6 max-w-6xl mx-auto">
-			<div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-				<div>
-					<h1 className="text-2xl font-bold tracking-tight flex items-center gap-2">
-						<ShieldCheck className="size-6 text-primary" />
-						Staff Access &amp; Role Control
-					</h1>
-					<p className="text-sm text-muted-foreground mt-0.5">
-						Create branch-locked logins for employees. Only Admin-created active accounts can log in.
-					</p>
+		<div className="@container flex w-full min-w-0 flex-col gap-5 pb-8">
+			<header className="flex flex-wrap items-center justify-between gap-3">
+				<div className="flex items-center gap-3">
+					<div className="grid size-11 place-items-center rounded-xl bg-primary/10 text-primary"><ShieldCheck className="size-6" /></div>
+					<div>
+						<h1 className="text-2xl font-semibold tracking-tight">Staff access</h1>
+						{!isLoading && !loadFailed && (
+							<p className="text-sm text-muted-foreground">{accounts.filter(a => a.isActive).length} active &middot; {accounts.length} total</p>
+						)}
+					</div>
 				</div>
-				<div className="flex items-center gap-2">
-					<Badge variant="outline" className="gap-1.5 py-1 px-2.5 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 border-emerald-500/20">
-						<Lock className="size-3.5" />
-						Active Logins: {accounts.filter((a) => a.isActive).length}
-					</Badge>
+				<Button disabled={isLoading || loadFailed} onClick={() => setCreating(true)}><UserPlus />Create login</Button>
+			</header>
+			<Card className="min-w-0 gap-0 py-0">
+				<div className="flex flex-wrap items-center gap-3 border-b p-4">
+					<div className="relative min-w-0 flex-[2_1_18rem]">
+						<Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" />
+						<Input type="search" aria-label="Search staff accounts" placeholder="Search by name, role or email"
+							value={search} onChange={e => setSearch(e.target.value)} className="h-9 pl-9" />
+					</div>
+					<Select value={status} onValueChange={v => { if (v) setStatus(v); }}>
+						<SelectTrigger aria-label="Access status" className="h-9! min-w-0 flex-1 basis-44">
+							<SelectValue>{status === "all" ? "All statuses" : status === "active" ? "Active" : "Disabled"}</SelectValue>
+						</SelectTrigger>
+						<SelectContent>
+							<SelectItem value="all">All statuses</SelectItem>
+							<SelectItem value="active">Active</SelectItem>
+							<SelectItem value="disabled">Disabled</SelectItem>
+						</SelectContent>
+					</Select>
+					<Button variant="ghost" disabled={!search && status === "all"} onClick={() => { setSearch(""); setStatus("all"); }}>
+						<RotateCcw />Reset
+					</Button>
 				</div>
-			</div>
-
-			{/* Create New Staff Login Card */}
-			<Card>
-				<CardHeader>
-					<CardTitle className="text-base flex items-center gap-2">
-						<UserPlus className="size-4 text-primary" />
-						Generate Employee Login Credentials
-					</CardTitle>
-					<CardDescription>
-						Select an employee and choose which pages they can open.
-					</CardDescription>
-				</CardHeader>
-				<CardContent>
-					<form onSubmit={handleCreateAccount} className="space-y-4">
-						<div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
-							<div className="space-y-1.5">
-								<label className="text-xs font-semibold text-foreground">Select Employee</label>
-								<select
-									value={selectedMemberId}
-									onChange={(e) => handleMemberSelect(e.target.value)}
-									className="w-full h-9 rounded-md border border-input bg-background px-3 text-sm"
-									required
-								>
-									<option value="">-- Choose Employee --</option>
-									{availableMembers.map((m) => (
-										<option key={m.id} value={m.id}>
-											{m.name} ({m.role})
-										</option>
-									))}
-								</select>
-							</div>
-
-							<div className="space-y-1.5">
-								<label className="text-xs font-semibold text-foreground">Login Email</label>
-								<Input
-									type="email"
-									placeholder="staff@shop.com"
-									value={email}
-									onChange={(e) => setEmail(e.target.value)}
-									required
-								/>
-							</div>
-
-							<div className="space-y-1.5">
-								<label className="text-xs font-semibold text-foreground">Password (min 6 chars)</label>
-								<div className="flex gap-1.5">
-									<div className="relative flex-1">
-										<Input
-											type={showPassword ? "text" : "password"}
-											placeholder="Enter password"
-											value={password}
-											onChange={(e) => setPassword(e.target.value)}
-											required
-											minLength={6}
-											className="pr-8"
-										/>
-										<button
-											type="button"
-											onClick={() => setShowPassword(!showPassword)}
-											className="absolute right-2 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground cursor-pointer"
-										>
-											{showPassword ? <EyeOff className="size-3.5" /> : <Eye className="size-3.5" />}
-										</button>
+				{isLoading ? (
+					<div role="status" className="flex items-center justify-center gap-2 py-16 text-sm text-muted-foreground">
+						<Loader2 className="size-4 animate-spin" />Loading staff accounts...
+					</div>
+				) : loadFailed ? (
+					<div role="alert" className="flex flex-col items-center gap-3 py-16">
+						Could not load staff accounts.
+						<Button variant="outline" onClick={loadData}>Try again</Button>
+					</div>
+				) : !visibleAccounts.length ? (
+					<div role="status" className="py-16 text-center text-sm text-muted-foreground">
+						<KeyRound className="mx-auto mb-3 size-7" />
+						{accounts.length ? "No accounts match these filters." : "No staff logins yet."}
+					</div>
+				) : (
+					<Table className="min-w-[760px]">
+						<TableHeader>
+							<TableRow className="bg-muted/40 hover:bg-muted/40 [&>th]:h-11 [&>th]:px-4 [&>th]:text-muted-foreground">
+								<TableHead>Member</TableHead>
+								<TableHead>Login email</TableHead>
+								<TableHead>Permissions</TableHead>
+								<TableHead>Status</TableHead>
+								<TableHead className="text-right">Actions</TableHead>
+							</TableRow>
+						</TableHeader>
+						<TableBody>
+							{visibleAccounts.map(acc => (
+								<TableRow key={acc.id}>
+									<TableCell className="min-w-44 px-4 py-4 whitespace-normal">
+										<div className="flex items-center gap-3">
+											<Avatar size="lg" className="size-10 shrink-0">
+												<AvatarFallback className="bg-primary/10 text-sm font-semibold text-primary">
+													{acc.memberName.trim().split(/\s+/).slice(0, 2).map(part => part[0]).join("").toUpperCase()}
+												</AvatarFallback>
+											</Avatar>
+											<div className="wrap-anywhere">
+												<div className="font-semibold">{acc.memberName}</div>
+												<div className="text-xs text-muted-foreground">{acc.memberRole}</div>
+											</div>
+										</div>
+									</TableCell>
+									<TableCell className="min-w-36 px-4 whitespace-normal wrap-anywhere">
+										{acc.email}
+										<div className="mt-1 flex items-center gap-1 text-xs text-muted-foreground">
+											<Building2 className="size-3" />{acc.branchShortName || acc.branchName || acc.branchId}
+										</div>
+									</TableCell>
+									<TableCell className="px-4 py-3">
+										<div className="flex max-w-96 min-w-36 flex-wrap gap-1.5">
+											{(acc.allowedPages || []).map(key => (
+												<Badge key={key} variant="secondary" className="whitespace-normal">
+													{key === SCHEME_OVERRIDE ? "Manual scheme override" : PAGE_OPTIONS.find(p => p.key === key)?.label || key}
+												</Badge>
+											))}
+										</div>
+									</TableCell>
+									<TableCell className="px-4">
+										{acc.isActive
+											? <Badge className="bg-emerald-500/10 text-emerald-700 dark:text-emerald-400"><CheckCircle2 />Active</Badge>
+											: <Badge variant="secondary"><Ban />Disabled</Badge>}
+									</TableCell>
+									<TableCell className="px-4">
+										<div className="flex items-center justify-end gap-1">
+											<Button size="sm" variant="outline" onClick={() => handleToggleActive(acc)}>{acc.isActive ? "Disable" : "Enable"}</Button>
+											<Button size="icon" variant="ghost" title="Edit access" aria-label={"Edit access for " + acc.memberName} onClick={() => openEditDialog(acc)}><Pencil /></Button>
+											<Button size="icon" variant="ghost" title="Delete access" aria-label={"Delete access for " + acc.memberName}
+												className="text-muted-foreground hover:text-destructive" onClick={() => handleDeleteAccess(acc)}><Trash2 /></Button>
+										</div>
+									</TableCell>
+								</TableRow>
+							))}
+						</TableBody>
+					</Table>
+				)}
+			</Card>
+			<Sheet open={creating || editing} onOpenChange={open => { if (!open) closePanel(); }}>
+				<SheetContent side="right" className="w-full gap-0 overflow-y-auto sm:max-w-lg">
+					<SheetHeader className="border-b p-5">
+						<SheetTitle className="pr-6 text-xl font-semibold tracking-tight">{editing ? "Edit access" : "Create login"}</SheetTitle>
+						<SheetDescription>{editingAccount ? editingAccount.memberName + " / " + (editingAccount.branchShortName || editingAccount.branchName || editingAccount.branchId) : "Choose a team member and their permissions."}</SheetDescription>
+					</SheetHeader>
+					{creating && !availableMembers.length ? (
+						<p className="p-5 text-sm text-muted-foreground">{teamMembers.length ? "Every team member already has a login." : "Add a member on the Team page first."}</p>
+					) : (
+						<form className="flex flex-1 flex-col" onSubmit={e => {
+							e.preventDefault();
+							if (busy) return;
+							if (editing) void handleSaveEdit();
+							else void handleCreateAccount(e);
+						}}>
+							<div className="space-y-4 p-5">
+								{!editing && (
+									<div className="space-y-2">
+										<label htmlFor="staff-member" className="block text-sm font-medium">Team member</label>
+										<Select value={selectedMemberId || null} onValueChange={id => { if (id) handleMemberSelect(id); }}>
+											<SelectTrigger id="staff-member" className="h-9! w-full">
+												<SelectValue placeholder="Choose a member">{employee?.name}</SelectValue>
+											</SelectTrigger>
+											<SelectContent>
+												{availableMembers.map(m => <SelectItem key={m.id} value={m.id}>{m.name} ({m.role})</SelectItem>)}
+											</SelectContent>
+										</Select>
+										{employee && <p className="text-xs text-muted-foreground">Login restricted to {branch?.shortName || branch?.name || branchId}</p>}
 									</div>
-									<Button
-										type="button"
-										variant="outline"
-										size="icon"
-										title="Generate Strong Password"
-										onClick={() => {
+								)}
+								<div className="space-y-2">
+									<label htmlFor="staff-email" className="block text-sm font-medium">Login email</label>
+									<Input id="staff-email" type="email" autoComplete="off" required value={editing ? editEmail : email}
+										onChange={e => editing ? setEditEmail(e.target.value) : setEmail(e.target.value)} />
+								</div>
+								<div className="space-y-2">
+									<label htmlFor="staff-password" className="block text-sm font-medium">{editing ? "New password" : "Password"}</label>
+									<div className="flex gap-2">
+										<div className="relative flex-1">
+											<Input id="staff-password" type={showPassword ? "text" : "password"} autoComplete="new-password"
+												placeholder="At least 8 characters" className="h-9 pr-10" required={!editing} minLength={8} maxLength={128}
+												value={editing ? editPassword : password} onChange={e => editing ? setEditPassword(e.target.value) : setPassword(e.target.value)} />
+											<Button type="button" variant="ghost" size="icon" className="absolute top-1/2 right-1 size-7 -translate-y-1/2"
+												aria-label={showPassword ? "Hide password" : "Show password"} onClick={() => setShowPassword(!showPassword)}>
+												{showPassword ? <EyeOff /> : <Eye />}
+											</Button>
+										</div>
+										{!editing && <Button type="button" variant="outline" className="h-9" onClick={() => {
 											setPassword(generateStrongPassword());
 											setShowPassword(true);
-										}}
-										className="shrink-0 cursor-pointer"
-									>
-										<RefreshCw className="size-3.5" />
-									</Button>
+										}}><RefreshCw />Generate</Button>}
+									</div>
+									{editing && <p className="text-xs text-muted-foreground">Leave blank to keep the current password.</p>}
 								</div>
+								<fieldset className="space-y-2">
+									<legend className="mb-2 text-sm font-medium">Allowed pages</legend>
+									<div className="divide-y rounded-xl border">
+										{PAGE_OPTIONS.map(page => (
+											<label key={page.key} className="flex cursor-pointer items-start gap-3 p-3 hover:bg-muted/30">
+												<Checkbox className="mt-0.5" checked={pages.includes(page.key)} onCheckedChange={() => togglePage(page.key, pages, setPages)} />
+												<span>
+													<span className="block text-sm font-medium">{page.label}</span>
+													<span className="block text-xs text-muted-foreground">{page.description}</span>
+												</span>
+											</label>
+										))}
+									</div>
+									<SchemePermission pages={pages} onChange={setPages} />
+								</fieldset>
 							</div>
-
-						</div>
-
-						<div className="space-y-2">
-							<label className="text-xs font-semibold text-foreground">Allowed Pages</label>
-							<div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-								{PAGE_OPTIONS.map((page) => {
-									const checked = allowedPages.includes(page.key);
-									return (
-										<label
-											key={page.key}
-											className={`flex items-start gap-2.5 p-3 rounded-lg border cursor-pointer transition-colors ${
-												checked
-													? "border-primary bg-primary/5"
-													: "border-border bg-card hover:bg-muted/40"
-											}`}
-										>
-											<input
-												type="checkbox"
-												checked={checked}
-												onChange={() => togglePage(page.key, allowedPages, setAllowedPages)}
-												className="mt-0.5 accent-primary"
-											/>
-											<div>
-												<div className="text-xs font-bold text-foreground">{page.label}</div>
-												<div className="text-[11px] text-muted-foreground">{page.description}</div>
-											</div>
-										</label>
-									);
-								})}
-							</div>
-							<SchemePermission pages={allowedPages} onChange={setAllowedPages} />
-						</div>
-
-						<div className="flex justify-end">
-							<Button type="submit" disabled={isSubmitting || availableMembers.length === 0} className="gap-1.5 cursor-pointer">
-								{isSubmitting ? <Loader2 className="size-4 animate-spin" /> : <KeyRound className="size-4" />}
-								Create Staff Access
-							</Button>
-						</div>
-					</form>
-				</CardContent>
-			</Card>
-
-			{/* Existing Staff Accounts Table */}
-			<Card>
-				<CardHeader>
-					<CardTitle className="text-base">Authorized Staff Accounts</CardTitle>
-					<CardDescription>
-						Employees listed here can log in at /auth. Edit permissions, reset passwords, or disable access anytime.
-					</CardDescription>
-				</CardHeader>
-				<CardContent>
-					{isLoading ? (
-						<div className="py-10 text-center text-sm text-muted-foreground">
-							<Loader2 className="size-5 animate-spin mx-auto mb-2 text-primary" />
-							Loading staff access accounts...
-						</div>
-					) : accounts.length === 0 ? (
-						<div className="py-10 text-center text-sm text-muted-foreground">
-							No staff login accounts created yet. Use the form above to grant access to an employee.
-						</div>
-					) : (
-						<div className="rounded-lg border overflow-x-auto">
-							<table className="w-full text-xs text-left">
-								<thead className="bg-muted/50 text-muted-foreground font-semibold border-b">
-									<tr>
-										<th className="py-2.5 px-3">Employee</th>
-										<th className="py-2.5 px-3">Login Email</th>
-										<th className="py-2.5 px-3">Locked Branch</th>
-										<th className="py-2.5 px-3">Allowed Pages</th>
-										<th className="py-2.5 px-3">Status</th>
-										<th className="py-2.5 px-3 text-right">Actions</th>
-									</tr>
-								</thead>
-								<tbody className="divide-y">
-									{accounts.map((acc) => (
-										<tr key={acc.id} className="hover:bg-muted/20">
-											<td className="py-2.5 px-3">
-												<div className="font-semibold text-foreground">{acc.memberName}</div>
-												<div className="text-[11px] text-muted-foreground">{acc.memberRole}</div>
-											</td>
-											<td className="py-2.5 px-3 font-mono text-foreground">{acc.email}</td>
-											<td className="py-2.5 px-3">
-												<Badge variant="outline" className="gap-1">
-													<Building2 className="size-3" />
-													{acc.branchShortName || acc.branchName}
-												</Badge>
-											</td>
-											<td className="py-2.5 px-3">
-												<div className="flex flex-wrap gap-1">
-													{(acc.allowedPages || []).map((p) => (
-														<Badge key={p} variant="secondary" className="text-[10px]">
-															{p === SCHEME_OVERRIDE ? schemeLabel : PAGE_OPTIONS.find((o) => o.key === p)?.label || p}
-														</Badge>
-													))}
-												</div>
-											</td>
-											<td className="py-2.5 px-3">
-												{acc.isActive ? (
-													<Badge className="bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 border-emerald-500/20 gap-1">
-														<CheckCircle2 className="size-3" />
-														Active
-													</Badge>
-												) : (
-													<Badge variant="destructive" className="gap-1">
-														<Ban className="size-3" />
-														Disabled
-													</Badge>
-												)}
-											</td>
-											<td className="py-2.5 px-3 text-right">
-												<div className="flex items-center justify-end gap-1.5">
-													<Button
-														size="sm"
-														variant="outline"
-														onClick={() => handleToggleActive(acc)}
-														className="h-7 text-[11px] cursor-pointer"
-													>
-														{acc.isActive ? "Disable" : "Enable"}
-													</Button>
-													<Button
-														size="icon"
-														variant="outline"
-														onClick={() => openEditDialog(acc)}
-														className="size-7 cursor-pointer"
-														title="Edit Access"
-													>
-														<Pencil className="size-3.5" />
-													</Button>
-													<Button
-														size="icon"
-														variant="ghost"
-														onClick={() => handleDeleteAccess(acc)}
-														className="size-7 text-muted-foreground hover:text-destructive cursor-pointer"
-														title="Delete Access"
-													>
-														<Trash2 className="size-3.5" />
-													</Button>
-												</div>
-											</td>
-										</tr>
-									))}
-								</tbody>
-							</table>
-						</div>
+							<SheetFooter className="mt-auto flex-row justify-end border-t p-5">
+								<Button type="button" variant="outline" disabled={busy} onClick={closePanel}>Cancel</Button>
+								<Button type="submit" disabled={busy || (!editing && !employee) || !pages.length}>
+									{busy && <Loader2 className="animate-spin" />}{editing ? "Save changes" : "Create login"}
+								</Button>
+							</SheetFooter>
+						</form>
 					)}
-				</CardContent>
-			</Card>
-
-			{/* Edit Staff Access Dialog */}
-			<Dialog open={!!editingAccount} onOpenChange={(open) => !open && setEditingAccount(null)}>
-				<DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-lg">
-					<DialogHeader>
-						<DialogTitle>Edit Staff Access — {editingAccount?.memberName}</DialogTitle>
-						<DialogDescription>
-							Update login details or permissions.
-						</DialogDescription>
-					</DialogHeader>
-					<div className="space-y-4 py-2">
-						<div className="space-y-1.5">
-							<label className="text-xs font-semibold">Login Email</label>
-							<Input
-								type="email"
-								value={editEmail}
-								onChange={(e) => setEditEmail(e.target.value)}
-							/>
-						</div>
-						<div className="space-y-1.5">
-							<label className="text-xs font-semibold">New Password (leave blank to keep current)</label>
-							<Input
-								type="password"
-								placeholder="Enter new password (min 8 chars)"
-								value={editPassword}
-								onChange={(e) => setEditPassword(e.target.value)}
-							/>
-						</div>
-						<div className="space-y-2">
-							<label className="text-xs font-semibold">Allowed Pages</label>
-							<div className="space-y-2">
-								{PAGE_OPTIONS.map((page) => {
-									const checked = editAllowedPages.includes(page.key);
-									return (
-										<label key={page.key} className="flex items-center gap-2 text-xs cursor-pointer">
-											<input
-												type="checkbox"
-												checked={checked}
-												onChange={() => togglePage(page.key, editAllowedPages, setEditAllowedPages)}
-												className="accent-primary"
-											/>
-											<span className="font-semibold">{page.label}</span>
-											<span className="text-muted-foreground">— {page.description}</span>
-										</label>
-									);
-								})}
-							</div>
-							<SchemePermission pages={editAllowedPages} onChange={setEditAllowedPages} />
-						</div>
-					</div>
-					<DialogFooter>
-						<Button variant="outline" onClick={() => setEditingAccount(null)} className="cursor-pointer">
-							Cancel
-						</Button>
-						<Button onClick={handleSaveEdit} disabled={isSavingEdit} className="cursor-pointer">
-							{isSavingEdit && <Loader2 className="size-4 animate-spin mr-1.5" />}
-							Save Changes
-						</Button>
-					</DialogFooter>
-				</DialogContent>
-			</Dialog>
+				</SheetContent>
+			</Sheet>
 		</div>
 	);
 }

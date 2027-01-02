@@ -9,7 +9,6 @@ import {
 	AlertCircle,
 	AlertTriangle,
 	CheckCircle2,
-	MapPin,
 	CalendarOff,
 	Hourglass,
 	UserX,
@@ -221,13 +220,6 @@ export function AttendanceTable({
 					</div>
 				</TableCell>
 
-				{/* Branch */}
-				<TableCell className="h-16 px-4 text-xs font-medium text-muted-foreground">
-					<div className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-muted/70 text-foreground border border-border/50">
-						<MapPin className="size-3 text-muted-foreground shrink-0" />
-						<span className="truncate">{record.branchName}</span>
-					</div>
-				</TableCell>
 
 				{/* Status Badge */}
 				<TableCell className="h-16 px-4">
@@ -237,8 +229,8 @@ export function AttendanceTable({
 				{/* Check In / Out Time */}
 				<TableCell className="h-16 px-4 text-xs">
 					<div className="flex flex-col gap-0.5">
-						<span className="text-foreground font-mono font-medium">In: {record.checkInTime}</span>
-						<span className="text-muted-foreground font-mono">Out: {record.checkOutTime}</span>
+						<span className="text-foreground tabular-nums font-medium">In: {record.checkInTime}</span>
+						<span className="text-muted-foreground tabular-nums">Out: {record.checkOutTime}</span>
 					</div>
 				</TableCell>
 
@@ -440,26 +432,23 @@ export function AttendanceTable({
 
 	return (
 		<>
-			<div className="w-full rounded-xl border bg-card shadow-2xs overflow-hidden">
+			<div className="w-full min-w-0 overflow-hidden">
 				<Table>
 					<TableHeader>
 						<TableRow className="border-b bg-muted/40 hover:bg-muted/40">
-							<TableHead className="h-12 px-4 font-semibold text-foreground text-xs uppercase tracking-wider">
-								Staff Member
+							<TableHead className="h-12 px-4 font-medium text-muted-foreground text-sm">
+								Staff member
 							</TableHead>
-							<TableHead className="h-12 px-4 font-semibold text-foreground text-xs uppercase tracking-wider">
-								Branch
-							</TableHead>
-							<TableHead className="h-12 w-[120px] px-4 font-semibold text-foreground text-xs uppercase tracking-wider">
+							<TableHead className="h-12 w-[120px] px-4 font-medium text-muted-foreground text-sm">
 								Status
 							</TableHead>
-							<TableHead className="h-12 px-4 font-semibold text-foreground text-xs uppercase tracking-wider">
-								Punch Time
+							<TableHead className="h-12 px-4 font-medium text-muted-foreground text-sm">
+								Check-in / out
 							</TableHead>
-							<TableHead className="h-12 px-4 font-semibold text-foreground text-xs uppercase tracking-wider">
-								Daily Remarks
+							<TableHead className="h-12 px-4 font-medium text-muted-foreground text-sm">
+								Notes
 							</TableHead>
-							<TableHead className="h-12 w-[220px] px-4 font-semibold text-foreground text-xs uppercase tracking-wider">
+							<TableHead className="h-12 w-[220px] px-4 font-medium text-muted-foreground text-sm">
 								Actions
 							</TableHead>
 						</TableRow>
@@ -469,7 +458,7 @@ export function AttendanceTable({
 							records.map(renderRow)
 						) : (
 							<TableRow>
-								<TableCell colSpan={6} className="h-32 text-center text-muted-foreground text-sm">
+								<TableCell colSpan={5} className="h-32 text-center text-muted-foreground text-sm">
 									No attendance logs match the current filter.
 								</TableCell>
 							</TableRow>
@@ -482,10 +471,8 @@ export function AttendanceTable({
 			<Dialog open={!!activeDetailRecord} onOpenChange={(open) => !open && setActiveDetailRecord(null)}>
 				<DialogContent className="sm:max-w-md">
 					<DialogHeader>
-						<DialogTitle className="text-base font-semibold">Attendance Record Details</DialogTitle>
-						<DialogDescription className="text-xs text-muted-foreground">
-							Daily log overview for Sarfraz Autos staff roster.
-						</DialogDescription>
+						<DialogTitle className="text-base font-semibold">Attendance details</DialogTitle>
+						<DialogDescription>{activeDetailRecord?.branchName}</DialogDescription>
 					</DialogHeader>
 
 					{activeDetailRecord && (
@@ -521,7 +508,7 @@ export function AttendanceTable({
 							</div>
 
 							<div className="p-3 rounded-md border bg-card text-xs">
-								<p className="text-muted-foreground font-medium mb-1">Supervisor Remarks / Notes</p>
+								<p className="text-muted-foreground font-medium mb-1">Notes</p>
 								<p className="text-foreground leading-relaxed">{activeDetailRecord.notes || "None"}</p>
 							</div>
 						</div>

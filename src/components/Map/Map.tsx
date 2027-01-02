@@ -1,9 +1,8 @@
 "use client";
 
 import { isLocalShop } from "@/lib/branch-config";
-import { useQuery } from "@tanstack/react-query";
-import { queryKeys } from "@/lib/query-keys";
-import { fetchRiders, type RiderItem } from "@/lib/api/riders/riders-api";
+import type { RiderItem } from "@/lib/api/riders/riders-api";
+import type { MapViewProps } from "@/components/ui/map";
 import {
     MapControls,
     MapMarker,
@@ -39,23 +38,16 @@ const BRANCH_LOCATIONS = [
     },
 ].filter((_, index) => isLocalShop("Branch " + (index + 1)));
 
-interface MapDemoProps {
-    className?: string;
+interface RiderMapProps {
+    riders: RiderItem[];
+    onReady: MapViewProps["onReady"];
 }
 
-export default function MapDemo({ className = "h-96 rounded-lg border" }: MapDemoProps) {
-    const { data: ridersData } = useQuery({
-        queryKey: queryKeys.riders.all,
-        queryFn: () => fetchRiders(),
-        refetchInterval: 1000 * 20, // poll location every 20s to balance freshness and DB usage
-        staleTime: 1000 * 10,
-    });
-
-    const riders: RiderItem[] = ridersData?.data || [];
-
+export default function RiderMap({ riders, onReady }: RiderMapProps) {
     return (
         <MapView
-            className={className}
+            className="min-h-0 w-full flex-1 rounded-none"
+            onReady={onReady}
             defaultViewport={{ center: [67.025, 24.875], zoom: 11.5 }}
         >
             {BRANCH_LOCATIONS.map((b) => (
@@ -73,9 +65,6 @@ export default function MapDemo({ className = "h-96 rounded-lg border" }: MapDem
                         <div className="p-2 space-y-1 text-xs">
                             <p className="font-bold text-foreground">{b.name}</p>
                             <p className="text-muted-foreground">{b.address}</p>
-                            <Badge variant="outline" className="text-[10px] bg-primary/10 text-primary">
-                                Main Godown / Counter
-                            </Badge>
                         </div>
                     </MapMarkerPopup>
                 </MapMarker>
@@ -92,7 +81,7 @@ export default function MapDemo({ className = "h-96 rounded-lg border" }: MapDem
                     <MapMarkerContent
                         className={`p-1.5 rounded-full shadow-lg border-2 border-white ${
                             r.status === "en_route_delivery"
-                                ? "bg-amber-500 text-white animate-bounce"
+                                ? "bg-amber-500 text-black"
                                 : r.status === "offline"
                                 ? "bg-slate-400 text-white"
                                 : "bg-emerald-600 text-white"
@@ -121,7 +110,7 @@ export default function MapDemo({ className = "h-96 rounded-lg border" }: MapDem
                                         ? "En Route"
                                         : r.status === "offline"
                                         ? "Offline"
-                                        : "Idle / Available"}
+                                        : "Available"}
                                 </Badge>
                             </div>
                             <p className="text-muted-foreground flex items-center gap-1">

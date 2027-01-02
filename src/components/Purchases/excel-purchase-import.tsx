@@ -4,9 +4,12 @@ import { purchasePaymentIssue } from "@/lib/payment-checks";
 import { submitOnce } from "@/lib/api/submit-once";
 
 import React, { useState, useRef, useEffect } from "react";
+import { Card } from "@/components/ui/card";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
+	Upload,
 	FileSpreadsheet,
 	CheckCircle2,
 	AlertCircle,
@@ -678,65 +681,47 @@ export function ExcelPurchaseImport({
 	};
 
 	return (
-		<div className="space-y-5">
-			{/* Dropzone Card */}
-			<div
-				onDragOver={(e) => {
-					e.preventDefault();
-					setIsDragging(true);
-				}}
-				onDragLeave={() => setIsDragging(false)}
-				onDrop={(e) => {
-					e.preventDefault();
-					setIsDragging(false);
-					if (e.dataTransfer.files && e.dataTransfer.files[0]) {
-						handleFile(e.dataTransfer.files[0]);
-					}
-				}}
-				onClick={() => fileInputRef.current?.click()}
-				className={`rounded-2xl border-2 border-dashed p-8 text-center transition-all cursor-pointer ${
-					isDragging
-						? "border-primary bg-primary/10 scale-[1.01]"
-						: "border-muted-foreground/30 hover:border-primary/60 bg-muted/20 hover:bg-muted/40"
-				}`}
-			>
-				<input
-					ref={fileInputRef}
-					type="file"
-					accept=".pdf,.xlsx,.xls,.csv"
-					className="hidden"
-					onChange={(e) => {
-						if (e.target.files && e.target.files[0]) {
-							handleFile(e.target.files[0]);
-						}
-					}}
-				/>
-
-				<div className="flex flex-col items-center justify-center gap-2 max-w-md mx-auto">
-					<div className="size-14 rounded-2xl bg-emerald-500/10 border border-emerald-500/20 text-emerald-600 flex items-center justify-center shadow-xs">
-						<FileSpreadsheet className="size-7" />
+		<div className="min-w-0 space-y-4">
+			<Card className="min-w-0 gap-4 p-5">
+				<div className="flex flex-wrap items-center justify-between gap-2">
+					<h2 className="flex items-center gap-2 font-semibold"><FileText className="size-4 text-primary" />Vendor bill</h2>
+					<div className="flex flex-wrap gap-1.5">
+						{["PDF", "XLSX", "XLS", "CSV"].map(ext => <Badge key={ext} variant="outline" className="text-muted-foreground">{ext}</Badge>)}
 					</div>
-					<h3 className="font-heading font-bold text-sm text-foreground">
-						{fileName ? fileName : "Upload Vendor PDF or Excel / CSV Bill"}
-					</h3>
-					<p className="text-xs text-muted-foreground">
-						Drag & drop your supplier PDF or Excel bill, or{" "}
-						<span className="text-primary font-semibold underline">browse file</span> (.pdf, .xlsx,
-						.xls, .csv)
-					</p>
-					<span className="text-[11px] font-mono text-muted-foreground bg-muted px-2 py-0.5 rounded border mt-1">
-						Auto-detects: SO/Bill #, Date, Item, Model, Buy Qty, FOC, Rate & Discount
-					</span>
 				</div>
-			</div>
-
-			{isParsing && (
-				<div className="p-4 rounded-xl border bg-card flex items-center justify-center gap-2 text-xs text-primary font-semibold">
-					<Loader2 className="size-4 animate-spin" />
-					<span>Parsing bill rows, dates, and discounts...</span>
+				<input type="file" hidden ref={fileInputRef} accept=".pdf,.xlsx,.xls,.csv" disabled={isParsing || isSubmitting}
+					onChange={e => {
+						const file = e.target.files?.[0];
+						if (file) void handleFile(file);
+						e.target.value = "";
+					}} />
+				<div
+					onDragOver={e => { e.preventDefault(); if (!isParsing && !isSubmitting) setIsDragging(true); }}
+					onDragLeave={() => setIsDragging(false)}
+					onDrop={e => {
+						e.preventDefault();
+						setIsDragging(false);
+						const file = e.dataTransfer.files[0];
+						if (file && !isParsing && !isSubmitting) void handleFile(file);
+					}}
+					onClick={() => fileInputRef.current?.click()}
+					data-dragging={isDragging}
+					className="flex cursor-pointer flex-col items-center gap-4 rounded-xl border border-dashed bg-muted/20 px-4 py-10 text-center transition-colors hover:border-primary/50 data-[dragging=true]:border-primary data-[dragging=true]:bg-primary/5">
+					<div className="grid size-12 place-items-center rounded-xl border bg-background shadow-xs">
+						<FileSpreadsheet className="size-6 text-muted-foreground" />
+					</div>
+					<div className="max-w-full space-y-1">
+						<h3 className="wrap-anywhere font-semibold">{isDragging ? "Drop to upload" : fileName || "Drop your bill here"}</h3>
+						<p className="text-sm text-muted-foreground">Review products, quantities and totals before adding stock.</p>
+					</div>
+					<Button type="button" disabled={isParsing || isSubmitting} onClick={e => {
+						e.stopPropagation();
+						fileInputRef.current?.click();
+					}}>
+						{isParsing ? <><Loader2 className="animate-spin" />Reading bill...</> : <><Upload />{fileName ? "Replace file" : "Choose file"}</>}
+					</Button>
 				</div>
-			)}
-
+			</Card>
 			{errorMessage && (
 				<div className="p-3.5 rounded-xl border border-rose-500/30 bg-rose-500/10 text-rose-700 dark:text-rose-300 text-xs flex items-center gap-2">
 					<AlertCircle className="size-4 shrink-0 text-rose-600" />
@@ -768,7 +753,7 @@ export function ExcelPurchaseImport({
 										`Thank you — Sarfraz Autos`;
 									window.open(`https://wa.me/${waPhone}?text=${encodeURIComponent(msg)}`, "_blank", "noopener,noreferrer");
 								}}
-								className="h-7 text-[11px] font-bold gap-1.5 bg-emerald-600 hover:bg-emerald-700 text-white cursor-pointer"
+								className="h-7 text-xs font-semibold gap-1.5 bg-emerald-600 hover:bg-emerald-700 text-white cursor-pointer"
 							>
 								<MessageCircle className="size-3.5" />
 								Send WhatsApp to Vendor
@@ -778,7 +763,7 @@ export function ExcelPurchaseImport({
 								size="xs"
 								variant="outline"
 								onClick={onSuccess}
-								className="h-7 text-[11px] font-semibold cursor-pointer"
+								className="h-7 text-xs font-semibold cursor-pointer"
 							>
 								View Purchases
 							</Button>
@@ -788,48 +773,48 @@ export function ExcelPurchaseImport({
 			)}
 
 			{rows.length > 0 && (
-				<div className="rounded-2xl border bg-card shadow-xs overflow-hidden space-y-4 p-5 animate-in fade-in">
-					{/* Header Purchase Settings */}
-					<div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3.5 pb-4 border-b">
+				<Card className="min-w-0 gap-5 overflow-visible p-5">
+					<h2 className="flex items-center gap-2 font-semibold"><Building2 className="size-4 text-primary" />Bill details</h2>
+					<div className="grid gap-4 border-b pb-5 @xl:grid-cols-2 @4xl:grid-cols-3 @7xl:grid-cols-5">
 						<div className="space-y-1.5">
-							<label className="text-xs font-semibold text-foreground flex items-center gap-1.5">
+							<label className="text-sm font-medium flex items-center gap-1.5">
 								<Building2 className="size-3 text-muted-foreground" />
-								Supplier / Vendor *
+								Vendor *
 							</label>
 							<VendorPicker id={selectedVendorId} name={chosen?.name ?? vendors.find(v=>v.id===selectedVendorId)?.name}
 								onSelect={v=>{setChosen(v);setBankAccountId("");setSelectedVendorId(v.id)}}/>
 						</div>
 
 						<div className="space-y-1.5">
-							<label className="text-xs font-semibold text-foreground flex items-center gap-1.5">
+							<label className="text-sm font-medium flex items-center gap-1.5">
 								<FileText className="size-3 text-muted-foreground" />
-								Vendor Bill / SO #
+								Vendor bill number
 							</label>
 							<Input
 								placeholder="e.g. 1697"
 								value={invoiceNumber}
 								onChange={(e) => setInvoiceNumber(e.target.value)}
-								className="h-9 text-xs font-mono"
+								className="h-9 text-sm tabular-nums"
 							/>
 						</div>
 
 						<div className="space-y-1.5">
-							<label className="text-xs font-semibold text-foreground flex items-center gap-1.5">
+							<label className="text-sm font-medium flex items-center gap-1.5">
 								<Calendar className="size-3 text-muted-foreground" />
-								Purchase / DC Date
+								Purchase date
 							</label>
 							<Input
 								type="date"
 								value={purchaseDate}
 								onChange={(e) => setPurchaseDate(e.target.value)}
-								className="h-9 text-xs font-mono font-semibold"
+								className="h-9 text-sm tabular-nums font-semibold"
 							/>
 						</div>
 
 						<div className="space-y-1.5">
-							<label className="text-xs font-semibold text-foreground flex items-center gap-1.5">
+							<label className="text-sm font-medium flex items-center gap-1.5">
 								<Store className="size-3 text-muted-foreground" />
-								Receiving Branch *
+								Receiving branch *
 							</label>
 							<select
 								value={targetBranchId}
@@ -846,27 +831,27 @@ export function ExcelPurchaseImport({
 
 						<div className="space-y-1.5">
 							<label className="text-xs font-semibold text-foreground">
-								Amount Paid to Vendor (PKR)
+								Amount paid (Rs.)
 							</label>
 							<Input
 								type="number"
 								min="0" step="0.01"
 								inputMode="decimal"
-								placeholder="0 (Unpaid on Credit)"
+								placeholder="0 for an unpaid bill"
 								value={paidAmount || ""}
 								onChange={e => {
 									const paid = Number(e.target.value);
 									if (!paid) setBankAccountId("");
 									setPaidAmount(paid);
 								}}
-								className="h-9 text-xs font-mono font-bold"
+								className="h-9 text-sm tabular-nums font-semibold"
 							/>
 						</div>
 						{paidAmount > 0 && (
 							<>
 								<div className="space-y-1.5">
 									<label className="text-xs font-semibold text-foreground">
-										Payment Mode
+										Payment method
 									</label>
 									<select
 										value={paymentMode}
@@ -907,16 +892,16 @@ export function ExcelPurchaseImport({
 					<div>
 						<div className="flex flex-wrap items-center justify-between gap-2 pb-2">
 							<div className="min-w-0">
-								<h4 className="text-xs font-bold text-foreground">
-									Parsed Bill Items ({rows.length} lines)
+								<h4 className="font-semibold">
+									Bill items <Badge variant="secondary">{rows.length}</Badge>
 								</h4>
-								<span className="text-[11px] text-muted-foreground">
+								<span className="text-xs text-muted-foreground">
 									Verify catalog match, rates, and quantities before saving
 								</span>
 							</div>
 							<div className="flex items-center gap-2">
 								{netSchemeCount > 0 && (
-									<span className="text-[11px] font-semibold text-amber-600 dark:text-amber-400 whitespace-nowrap">
+									<span className="text-xs font-semibold text-amber-600 dark:text-amber-400 whitespace-nowrap">
 										{netSchemeCount} on net scheme
 									</span>
 								)}
@@ -926,42 +911,28 @@ export function ExcelPurchaseImport({
 									variant={allNetScheme ? "default" : "outline"}
 									onClick={toggleAllNetScheme}
 									title="Apply / reset net scheme on every item at once"
-									className="h-8 px-3 text-[11px] font-bold gap-1.5 cursor-pointer"
+									className="h-8 px-3 text-xs font-semibold gap-1.5 cursor-pointer"
 								>
 									<Zap
 										className={`size-3.5 ${allNetScheme ? "fill-current" : ""}`}
 									/>
-									{allNetScheme ? "Reset Net Scheme (All)" : "Total Net Scheme (All Items)"}
+									{allNetScheme ? "Reset net scheme" : "Apply net scheme to all"}
 								</Button>
 							</div>
 						</div>
 
 						<div className="overflow-x-auto rounded-xl border">
-							<table className="w-full text-xs text-left">
+							<table className="w-full text-sm text-left">
 								<thead className="bg-muted/40 text-muted-foreground font-semibold border-b">
 									<tr>
 										<th className="py-2 px-3 w-8">#</th>
-										<th className="py-2 px-3 min-w-[220px]">Product & Catalog Match</th>
+										<th className="py-2 px-3 min-w-[220px]">Product / Match</th>
 										<th className="py-2 px-3 w-28 text-right">List Rate</th>
 										<th className="py-2 px-3 w-20 text-center">Disc %</th>
 										<th className="py-2 px-3 w-28 text-right">Net Cost</th>
 										<th className="py-2 px-3 w-28 text-center">Buy Qty</th>
-										<th className="py-2 px-3 w-24 text-center">FOC / Free</th>
-										<th className="py-2 px-3 w-28 text-center">
-											<button
-												type="button"
-												onClick={toggleAllNetScheme}
-												className={`inline-flex items-center gap-1 px-2 py-0.5 rounded border text-[10px] font-bold cursor-pointer transition-colors ${
-													allNetScheme
-														? "bg-amber-500/20 border-amber-500 text-amber-700 dark:text-amber-300"
-														: "bg-background hover:bg-muted text-foreground border-border"
-												}`}
-												title="Apply or reset Net Scheme for all rows"
-											>
-												<Zap className="size-2.5" />
-												{allNetScheme ? "All Net" : "Net Scheme"}
-											</button>
-										</th>
+										<th className="py-2 px-3 w-24 text-center">Free units</th>
+									<th className="px-3 py-2 text-center">Net scheme</th>
 										<th className="py-2 px-3 w-28 text-right">Total (PKR)</th>
 										<th className="py-2 px-2 w-8 text-center"></th>
 									</tr>
@@ -974,7 +945,7 @@ export function ExcelPurchaseImport({
 												!row.productId ? "bg-amber-500/5" : ""
 											}`}
 										>
-											<td className="py-2 px-3 font-mono text-muted-foreground text-center">
+											<td className="py-2 px-3 tabular-nums text-muted-foreground text-center">
 												{index + 1}
 											</td>
 											<td className="py-2 px-3 space-y-1">
@@ -986,18 +957,18 @@ export function ExcelPurchaseImport({
 													className="h-7 text-xs font-medium"
 												/>
 												<div className="flex items-center gap-1.5 flex-wrap">
-													<span className="text-[10px] font-mono text-muted-foreground">
+													<span className="text-xs tabular-nums text-muted-foreground">
 														{row.sku} • {row.bikeModel}
 													</span>
 													{row.schemeNote && (
-														<span className="text-[10px] font-semibold text-amber-700 dark:text-amber-300 bg-amber-500/10 border border-amber-500/30 rounded px-1">
+														<span className="text-xs font-semibold text-amber-700 dark:text-amber-300 bg-amber-500/10 border border-amber-500/30 rounded px-1">
 															{row.schemeNote}
 														</span>
 													)}
 													<button
 														type="button"
 														onClick={() => toggleRowFixedRate(row.id)}
-														className={`text-[9.5px] font-bold px-2 py-0.5 rounded-full border transition-colors cursor-pointer inline-flex items-center gap-1 ${
+														className={`text-[9.5px] font-semibold px-2 py-0.5 rounded-full border transition-colors cursor-pointer inline-flex items-center gap-1 ${
 															row.isFixedRate
 																? "bg-amber-600 text-white border-amber-700 shadow-2xs"
 																: "bg-muted/40 hover:bg-muted text-muted-foreground border-border hover:border-amber-400"
@@ -1065,7 +1036,7 @@ export function ExcelPurchaseImport({
 																	}}
 																	onKeyDown={e=>{if(e.key==="Enter") e.preventDefault()}}
 																	placeholder="Search by product name or SKU..."
-																	className="h-7 pl-6 text-[11px] bg-background"
+																	className="h-7 pl-6 text-xs bg-background"
 																/>
 															</div>
 
@@ -1077,7 +1048,7 @@ export function ExcelPurchaseImport({
 																		setPickerSearch("");
 
 																	}}
-																	className="h-7 px-2 text-[10px] font-semibold rounded border bg-background hover:bg-muted cursor-pointer"
+																	className="h-7 px-2 text-xs font-semibold rounded border bg-background hover:bg-muted cursor-pointer"
 																>
 																	Cancel
 																</button>
@@ -1087,7 +1058,7 @@ export function ExcelPurchaseImport({
 															<div className="max-h-44 overflow-y-auto rounded border bg-background divide-y">
 																{picker.pager}
 																{pickerResults.length === 0 ? (
-																	<div className="px-2.5 py-2 text-[10px] text-muted-foreground">
+																	<div className="px-2.5 py-2 text-xs text-muted-foreground">
 																		{picker.status}
 																	</div>
 																) : (
@@ -1096,15 +1067,15 @@ export function ExcelPurchaseImport({
 																			key={p.id}
 																			type="button"
 																			onClick={() => handleAssignCatalogProduct(row.id, p.id)}
-																			className="w-full px-2.5 py-1.5 text-left text-[11px] hover:bg-primary/10 flex items-center justify-between gap-2 cursor-pointer"
+																			className="w-full px-2.5 py-1.5 text-left text-xs hover:bg-primary/10 flex items-center justify-between gap-2 cursor-pointer"
 																		>
 																			<div className="min-w-0">
 																				<div className="font-semibold text-foreground truncate">{p.name}</div>
-																				<div className="text-[10px] font-mono text-muted-foreground">
+																				<div className="text-xs tabular-nums text-muted-foreground">
 																					{p.sku} • {p.bikeModel}
 																				</div>
 																			</div>
-																			<span className="text-[10px] font-mono font-bold text-primary shrink-0">
+																			<span className="text-xs tabular-nums font-semibold text-primary shrink-0">
 																				Cost: Rs. {Number(p.costPrice || 0).toLocaleString()}
 																			</span>
 																		</button>
@@ -1128,7 +1099,7 @@ export function ExcelPurchaseImport({
 													}
 													onChange={(e) => setDecimalDraftAndRow(row.id, "listPrice", e.target.value)}
 													onBlur={() => clearDecimalDraft(row.id, "listPrice")}
-													className="h-8 w-24 ml-auto text-xs font-mono text-right"
+													className="h-8 w-24 ml-auto text-xs tabular-nums text-right"
 												/>
 											</td>
 											<td className="py-2 px-3 text-center">
@@ -1142,7 +1113,7 @@ export function ExcelPurchaseImport({
 													}
 													onChange={(e) => setDecimalDraftAndRow(row.id, "discountPercent", e.target.value)}
 													onBlur={() => clearDecimalDraft(row.id, "discountPercent")}
-													className="h-8 w-16 mx-auto text-xs font-mono text-center"
+													className="h-8 w-16 mx-auto text-xs tabular-nums text-center"
 												/>
 											</td>
 											<td className="py-2 px-3 text-right">
@@ -1156,7 +1127,7 @@ export function ExcelPurchaseImport({
 													}
 													onChange={(e) => setDecimalDraftAndRow(row.id, "purchaseRate", e.target.value)}
 													onBlur={() => clearDecimalDraft(row.id, "purchaseRate")}
-													className="h-8 w-24 ml-auto text-xs font-mono font-bold text-right"
+													className="h-8 w-24 ml-auto text-xs tabular-nums font-semibold text-right"
 												/>
 											</td>
 											<td className="py-2 px-3 text-center">
@@ -1173,7 +1144,7 @@ export function ExcelPurchaseImport({
 															cleaned === "" ? 0 : parseInt(cleaned, 10) || 0
 														);
 													}}
-													className={`h-8 w-24 mx-auto text-xs font-mono text-center font-bold ${
+													className={`h-8 w-24 mx-auto text-xs tabular-nums text-center font-semibold ${
 														row.quantity <= 0 ? "border-rose-500" : ""
 													}`}
 												/>
@@ -1193,14 +1164,14 @@ export function ExcelPurchaseImport({
 														);
 													}}
 													disabled={row.isNetScheme}
-													className="h-8 w-20 mx-auto text-xs font-mono text-center disabled:opacity-50"
+													className="h-8 w-20 mx-auto text-xs tabular-nums text-center disabled:opacity-50"
 												/>
 											</td>
 											<td className="py-2 px-3 text-center">
 												<button
 													type="button"
 													onClick={() => toggleNetScheme(row.id)}
-													className={`text-[10px] font-bold px-2 py-1 rounded border transition-colors cursor-pointer flex items-center justify-center gap-1 mx-auto ${
+													className={`text-xs font-semibold px-2 py-1 rounded border transition-colors cursor-pointer flex items-center justify-center gap-1 mx-auto ${
 														row.isNetScheme
 															? "bg-amber-500/20 border-amber-500 text-amber-700 dark:text-amber-300"
 															: "bg-muted hover:bg-muted/80 text-muted-foreground border-border"
@@ -1214,7 +1185,7 @@ export function ExcelPurchaseImport({
 													{row.isNetScheme ? "Net Rate" : "Normal"}
 												</button>
 											</td>
-											<td className="py-2 px-3 text-right font-mono font-bold text-foreground">
+											<td className="py-2 px-3 text-right tabular-nums font-semibold text-foreground">
 												Rs. {row.lineTotal.toLocaleString()}
 											</td>
 											<td className="py-2 px-2 text-center">
@@ -1236,23 +1207,23 @@ export function ExcelPurchaseImport({
 
 					{/* Summary Calculation & Big Apply Button */}
 					{billTotalMismatch && (
-						<div className="mb-3 rounded-xl border border-amber-500/40 bg-amber-500/10 p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-[11px] text-amber-800 dark:text-amber-300">
+						<div className="mb-3 rounded-xl border border-amber-500/40 bg-amber-500/10 p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs text-amber-800 dark:text-amber-300">
 							<div className="flex items-start gap-2">
 								<AlertTriangle className="size-4 shrink-0 text-amber-600 mt-0.5" />
 								<span>
-									<strong className="font-bold">
+									<strong className="font-semibold">
 										Net bill does not match the uploaded file.
 									</strong>{" "}
 									File says{" "}
-									<strong className="font-mono">
+									<strong className="tabular-nums">
 										Rs. {fileNetTotal?.toLocaleString()}
 									</strong>{" "}
 									— current settings give{" "}
-									<strong className="font-mono">
+									<strong className="tabular-nums">
 										Rs. {totalBillAmount.toLocaleString()}
 									</strong>{" "}
 									(difference{" "}
-									<strong className="font-mono">
+									<strong className="tabular-nums">
 										Rs. {(totalBillAmount - (fileNetTotal ?? 0)).toLocaleString()}
 									</strong>
 									).
@@ -1263,46 +1234,46 @@ export function ExcelPurchaseImport({
 								size="xs"
 								variant="outline"
 								onClick={applyBillDiscountFromFile}
-								className="h-7 shrink-0 text-[11px] font-bold cursor-pointer"
+								className="h-7 shrink-0 text-xs font-semibold cursor-pointer"
 							>
 								Use Bill Discount
 							</Button>
 						</div>
 					)}
-					<div className="pt-3 border-t flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-						<div className="flex items-center gap-4 text-xs flex-wrap">
+					<div className="space-y-4 border-t pt-4">
+						<div className="grid grid-cols-2 gap-4 rounded-xl bg-muted/40 p-4 text-sm @2xl:grid-cols-3 @6xl:grid-cols-6">
 							<div>
-								<span className="text-muted-foreground block text-[11px]">Billed Quantity:</span>
-								<strong className="font-mono text-foreground text-sm">
+								<span className="text-muted-foreground block text-xs">Billed units</span>
+								<strong className="tabular-nums text-foreground text-sm">
 									{totalBilledQty} units
 								</strong>
 							</div>
 							<div>
-								<span className="text-muted-foreground block text-[11px]">Free Bonus (FOC):</span>
-								<strong className="font-mono text-emerald-600 text-sm">
+								<span className="text-muted-foreground block text-xs">Free units</span>
+								<strong className="tabular-nums text-emerald-600 text-sm">
 									+{totalFreeQty} Free
 								</strong>
 							</div>
 							<div>
-								<span className="text-muted-foreground block text-[11px]">Total Stock Inward:</span>
-								<strong className="font-mono text-foreground text-sm">
+								<span className="text-muted-foreground block text-xs">Stock received</span>
+								<strong className="tabular-nums text-foreground text-sm">
 									{totalDeliveredQty} pieces
 								</strong>
 							</div>
-							<div className="border-l pl-4">
-								<span className="text-muted-foreground block text-[11px]">Gross Total:</span>
-								<strong className="font-mono text-foreground text-sm">
+							<div className="min-w-0">
+								<span className="text-muted-foreground block text-xs">Gross total</span>
+								<strong className="tabular-nums text-foreground text-sm">
 									Rs. {grossSubtotal.toLocaleString()}
 								</strong>
 							</div>
-							<div className="border-l pl-4 space-y-1">
+							<div className="min-w-0 space-y-1">
 								<div className="flex items-center gap-1.5">
-									<span className="text-muted-foreground text-[11px]">Bill Discount:</span>
+									<span className="text-muted-foreground text-xs">Discount</span>
 									<div className="inline-flex items-center bg-muted p-0.5 rounded border">
 										<button
 											type="button"
 											onClick={() => setDiscountMode("percent")}
-											className={`px-1.5 py-0.5 text-[10px] font-bold rounded cursor-pointer ${
+											className={`px-1.5 py-0.5 text-xs font-semibold rounded cursor-pointer ${
 												discountMode === "percent"
 													? "bg-primary text-primary-foreground"
 													: "text-muted-foreground"
@@ -1313,7 +1284,7 @@ export function ExcelPurchaseImport({
 										<button
 											type="button"
 											onClick={() => setDiscountMode("fixed")}
-											className={`px-1.5 py-0.5 text-[10px] font-bold rounded cursor-pointer ${
+											className={`px-1.5 py-0.5 text-xs font-semibold rounded cursor-pointer ${
 												discountMode === "fixed"
 													? "bg-background text-foreground shadow-2xs"
 													: "text-muted-foreground"
@@ -1326,27 +1297,27 @@ export function ExcelPurchaseImport({
 								<div className="flex items-center gap-1.5">
 									<Input
 										type="text"
-										value={discountInput}
+										aria-label="Bill discount" value={discountInput}
 										onChange={(e) => setDiscountInput(e.target.value)}
 										placeholder="0"
-										className="h-7 w-20 text-xs font-mono font-bold text-right bg-background"
+										className="h-7 w-20 text-xs tabular-nums font-semibold text-right bg-background"
 									/>
 									{discountValue > 0 && (
-										<span className="text-[11px] font-mono font-bold text-emerald-600">
+										<span className="text-xs tabular-nums font-semibold text-emerald-600">
 											(-Rs. {discountValue.toLocaleString()})
 										</span>
 									)}
 								</div>
 							</div>
-							<div className="border-l pl-4">
-								<span className="text-muted-foreground block text-[11px]">Net Bill Value:</span>
-								<strong className="font-mono font-black text-rose-600 dark:text-rose-400 text-base">
+							<div className="min-w-0">
+								<span className="text-muted-foreground block text-xs">Net bill</span>
+								<strong className="tabular-nums font-semibold text-lg wrap-anywhere">
 									Rs. {totalBillAmount.toLocaleString()}
 								</strong>
 							</div>
 						</div>
 
-						<div className="flex items-center gap-2">
+						<div className="flex flex-wrap items-center justify-end gap-2">
 							<Button
 								type="button"
 								variant="ghost"
@@ -1360,7 +1331,7 @@ export function ExcelPurchaseImport({
 								}}
 								className="text-xs cursor-pointer text-muted-foreground hover:text-rose-600"
 							>
-								Clear Table
+								Clear items
 							</Button>
 							{paymentIssue && <p role="status" className="text-xs text-amber-700">{paymentIssue}</p>}
 							<Button
@@ -1368,18 +1339,18 @@ export function ExcelPurchaseImport({
 								size="sm"
 								disabled={isSubmitting || isParsing || !selectedVendorId || rows.length === 0 || !!paymentIssue}
 								onClick={handleImportToDatabase}
-								className="text-xs font-bold gap-2 cursor-pointer bg-primary text-primary-foreground shadow-sm h-9 px-4"
+								className="h-10 px-4"
 							>
 								{isSubmitting ? (
 									<Loader2 className="size-4 animate-spin" />
 								) : (
 									<CheckCircle2 className="size-4" />
 								)}
-								Apply & Import into Inventory
+								Save bill and add stock
 							</Button>
 						</div>
 					</div>
-				</div>
+				</Card>
 			)}
 		</div>
 	);

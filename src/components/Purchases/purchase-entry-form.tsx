@@ -7,6 +7,8 @@ import { purchasePaymentIssue } from "@/lib/payment-checks";
 import { submitOnce } from "@/lib/api/submit-once";
 
 import React, { useState, useEffect } from "react";
+import { Card } from "@/components/ui/card";
+import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
@@ -541,76 +543,36 @@ export function PurchaseEntryForm({ editPurchaseId }: PurchaseEntryFormProps = {
 	};
 
 	return (
-		<div className="space-y-6 rounded-2xl bg-rose-200/80 dark:bg-rose-950/50 border-2 border-rose-300 dark:border-rose-800 p-4 sm:p-5">
-			{/* Header */}
-			<div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-				<div className="flex items-center gap-3">
-					<Link href="/dashboard/purchases">
-						<Button variant="ghost" size="icon" className="size-8 cursor-pointer">
-							<ArrowLeft className="size-4" />
-						</Button>
-					</Link>
+		<div className={isEditMode
+			? "@container flex w-full min-w-0 flex-col gap-5 pb-8"
+			: "@container -m-4 flex min-w-0 flex-1 flex-col gap-5 bg-red-100 p-4 md:-m-6 md:p-6 dark:bg-red-950"}>
+			<header className="flex flex-wrap items-center justify-between gap-3">
+				<div className="flex min-w-0 items-center gap-3">
+					<div className="grid size-11 shrink-0 place-items-center rounded-xl bg-red-700 text-white"><ShoppingCart className="size-6" /></div>
 					<div>
-						<h1 className="font-heading font-black text-xl text-foreground flex items-center gap-2">
-							<ShoppingCart className="size-5 text-primary" />
-							{isEditMode
-								? `Edit Purchase Bill ${billNumber ? `#${billNumber}` : ""}`
-								: "Enter Purchase Bill & Inward Stock"}
+						<h1 className="wrap-anywhere text-2xl font-semibold tracking-tight">
+							{isEditMode ? "Edit purchase bill" : "New purchase bill"}{isEditMode && billNumber && " #" + billNumber}
 						</h1>
-						<p className="text-xs text-muted-foreground mt-0.5">
-							{isEditMode
-								? "Update vendor, discount, or line items — stock & vendor Khata sync automatically"
-								: "Record vendor invoices, upload factory spreadsheets, and automatically update warehouse inventory"}
-						</p>
+						{isEditMode && <p className="text-sm text-muted-foreground">Saving updates stock and the vendor ledger.</p>}
 					</div>
 				</div>
-
-				{/* Tab Switcher */}
+				<Button variant="outline" render={<Link href="/dashboard/purchases" />} nativeButton={false}>
+					<ArrowLeft />Purchase bills
+				</Button>
+			</header>
+			<Tabs className="min-w-0 gap-4" value={activeTab} onValueChange={v => { if (v === "manual" || v === "excel") setActiveTab(v); }}>
 				{!isEditMode && (
-				<div className="flex items-center p-1 bg-muted rounded-xl border">
-					<button
-						type="button"
-						onClick={() => setActiveTab("excel")}
-						className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
-							activeTab === "excel"
-								? "bg-background text-foreground shadow-2xs"
-								: "text-muted-foreground hover:text-foreground"
-						}`}
-					>
-						<FileSpreadsheet className="size-3.5 text-emerald-600" />
-						Upload PDF / Excel Bill
-					</button>
-					<button
-						type="button"
-						onClick={() => setActiveTab("manual")}
-						className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
-							activeTab === "manual"
-								? "bg-background text-foreground shadow-2xs"
-								: "text-muted-foreground hover:text-foreground"
-						}`}
-					>
-						<Plus className="size-3.5 text-primary" />
-						Manual Item Entry
-					</button>
-				</div>
+					<TabsList aria-label="Purchase entry method" className="h-10 w-full bg-red-200/80 @sm:w-fit dark:bg-red-900 [&_button]:text-red-950 dark:[&_button]:text-red-50">
+						<TabsTrigger value="excel"><FileSpreadsheet />Upload bill</TabsTrigger>
+						<TabsTrigger value="manual"><Plus />Manual entry</TabsTrigger>
+					</TabsList>
 				)}
-			</div>
-
-			{/* TAB 1: PDF / EXCEL BILL UPLOAD */}
-			{activeTab === "excel" && (
-				<ExcelPurchaseImport
-					vendors={vendors}
-
-					onSuccess={() => {
-						router.push("/dashboard/purchases");
-					}}
-				/>
-			)}
-
-			{/* TAB 2: MANUAL ITEM ENTRY */}
-			{activeTab === "manual" && (
-				<div className="space-y-5 animate-in fade-in">
-					{/* Status alerts */}
+				{activeTab === "excel" && (
+					<TabsContent value="excel" className="min-w-0">
+						<ExcelPurchaseImport vendors={vendors} onSuccess={() => router.push("/dashboard/purchases")} />
+					</TabsContent>
+				)}
+				<TabsContent value="manual" className="min-w-0 space-y-4">
 					{error && (
 						<div className="p-3.5 rounded-xl border border-rose-500/30 bg-rose-500/10 text-rose-700 dark:text-rose-300 text-xs">
 							{error}
@@ -641,7 +603,7 @@ export function PurchaseEntryForm({ editPurchaseId }: PurchaseEntryFormProps = {
 												`Thank you — Sarfraz Autos`;
 											window.open(`https://wa.me/${waPhone}?text=${encodeURIComponent(msg)}`, "_blank", "noopener,noreferrer");
 										}}
-										className="h-7 text-[11px] font-bold gap-1.5 border-emerald-500/40 bg-emerald-600 text-white hover:bg-emerald-700 cursor-pointer"
+										className="h-7 text-xs font-semibold gap-1.5 border-emerald-500/40 bg-emerald-600 text-white hover:bg-emerald-700 cursor-pointer"
 									>
 										<MessageCircle className="size-3.5" />
 										Send WhatsApp to Vendor
@@ -651,7 +613,7 @@ export function PurchaseEntryForm({ editPurchaseId }: PurchaseEntryFormProps = {
 										size="xs"
 										variant="outline"
 										onClick={() => router.push("/dashboard/purchases")}
-										className="h-7 text-[11px] font-semibold cursor-pointer"
+										className="h-7 text-xs font-semibold cursor-pointer"
 									>
 										View Purchases
 									</Button>
@@ -659,18 +621,12 @@ export function PurchaseEntryForm({ editPurchaseId }: PurchaseEntryFormProps = {
 							)}
 						</div>
 					)}
-
-					{/* POS-Style 2-Column Workspace: Left Search+Cart (8 cols), Right Vendor+Bill+Save (4 cols) */}
-					<div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
-						{/* LEFT COLUMN: Catalog Search + Purchase Items Cart */}
-						<div className="lg:col-span-8 space-y-4 min-w-0">
-							{/* Search Spare Part from Catalog + 1-Click Load Minus Stock */}
-							<div className="rounded-2xl border bg-card p-5 shadow-xs space-y-3">
-						<div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-							<h3 className="font-heading font-bold text-sm text-foreground flex items-center gap-2">
-								<Search className="size-4 text-primary" />
-								Search & Add Spare Parts from Catalog
-							</h3>
+					<Card className="min-w-0 gap-0 overflow-visible py-0">
+						<div className="space-y-4 p-5">
+							<div className="flex flex-wrap items-center justify-between gap-3">
+								<h2 className="flex items-center gap-2 font-semibold">
+									<ShoppingCart className="size-4 text-primary" />Bill items <Badge variant="secondary">{items.length}</Badge>
+								</h2>
 							<div className="flex flex-wrap items-center gap-2">
 								<Button
 									type="button"
@@ -678,7 +634,7 @@ export function PurchaseEntryForm({ editPurchaseId }: PurchaseEntryFormProps = {
 									variant="outline"
 									disabled={isLoadingReorder}
 									onClick={handleLoadReorderQueue}
-									className="h-8 px-3 gap-1.5 text-xs font-bold border-primary/40 bg-primary/10 text-primary hover:bg-primary/20 cursor-pointer shrink-0"
+									className="h-8"
 									title="Load items queued from Stock Alerts or Counter POS"
 								>
 									{isLoadingReorder ? (
@@ -686,7 +642,7 @@ export function PurchaseEntryForm({ editPurchaseId }: PurchaseEntryFormProps = {
 									) : (
 										<Plus className="size-3.5" />
 									)}
-									Load Reorder List
+									Load reorder list
 								</Button>
 								<Button
 									type="button"
@@ -694,7 +650,7 @@ export function PurchaseEntryForm({ editPurchaseId }: PurchaseEntryFormProps = {
 									variant="outline"
 									disabled={isLoadingDeficit}
 									onClick={handleLoadDeficitStock}
-									className="h-8 px-3 gap-1.5 text-xs font-bold border-amber-500/40 bg-amber-500/10 text-amber-800 dark:text-amber-300 hover:bg-amber-500/20 cursor-pointer shrink-0"
+									className="h-8"
 									title="Auto-load all items with minus/sold stock in this shop"
 								>
 									{isLoadingDeficit ? (
@@ -702,32 +658,32 @@ export function PurchaseEntryForm({ editPurchaseId }: PurchaseEntryFormProps = {
 									) : (
 										<Zap className="size-3.5 text-amber-600 fill-amber-500" />
 									)}
-									Load Minus / Sold Stock (1-Click)
+									Load stock shortages
 								</Button>
 							</div>
 						</div>
 						<div className="relative">
-							<Search className="size-4 absolute left-3 top-2.5 text-muted-foreground" />
+							<Search className="size-4 absolute left-3 top-3 text-muted-foreground" />
 							<Input
-								placeholder="Search product by name, SKU, or bike model to add to purchase bill..."
+								aria-label="Find a product" placeholder="Search by product name, SKU or bike model"
 								value={productSearch}
 								onChange={(e) => {
 									setProductSearch(e.target.value);
 
 								}}
-								className="pl-9 h-9 text-xs bg-background"
+								className="pl-9 h-10 bg-background"
 							/>
 						</div>
 
 						{lookup.status}
 						{filteredProducts.length > 0 && (
 							<div className="rounded-xl border bg-popover shadow-md overflow-hidden">
-								<div className="px-3 py-1.5 bg-muted/40 border-b flex items-center justify-between text-[11px] text-muted-foreground font-medium">
+								<div className="px-3 py-1.5 bg-muted/40 border-b flex items-center justify-between text-xs text-muted-foreground font-medium">
 									<span>
 										Showing <strong>{filteredProducts.length}</strong> of{" "}
 										<strong>{lookup.total}</strong> matching items
 									</span>
-									<span>Scroll or Load More</span>
+
 								</div>
 								<div className="max-h-80 overflow-y-auto divide-y divide-border">
 									{filteredProducts.map((p) => (
@@ -740,15 +696,15 @@ export function PurchaseEntryForm({ editPurchaseId }: PurchaseEntryFormProps = {
 												<span className="font-semibold text-xs text-foreground block">
 													{p.name}
 												</span>
-												<div className="flex items-center gap-2 text-[11px] text-muted-foreground mt-0.5">
+												<div className="flex items-center gap-2 text-xs text-muted-foreground mt-0.5">
 													<span>SKU: {p.sku}</span>
 													<span>•</span>
 													<span>Model: {p.bikeModel}</span>
 													<span>•</span>
-													<span>Retail: Rs. {p.price}</span>
+													<span>Price: Rs. {p.price}</span>
 												</div>
 											</div>
-											<Button size="xs" type="button" className="h-6 text-[10px] gap-1 cursor-pointer shrink-0">
+											<Button size="xs" type="button" className="h-6 text-xs gap-1 cursor-pointer shrink-0">
 												<Plus className="size-2.5" />
 												Add to Bill
 											</Button>
@@ -758,37 +714,25 @@ export function PurchaseEntryForm({ editPurchaseId }: PurchaseEntryFormProps = {
 								{lookup.pager}
 							</div>
 						)}
-					</div>
-
-					{/* Purchase Items Table */}
-					<div className="rounded-2xl border bg-card shadow-xs overflow-hidden">
-						<div className="p-4 border-b bg-muted/20 flex items-center justify-between">
-							<h3 className="font-heading font-bold text-sm text-foreground">
-								Purchase Items ({items.length} items)
-							</h3>
-							<span className="text-[11px] text-muted-foreground">
-								Billed Qty + Free Bonus will be added to warehouse stock
-							</span>
 						</div>
-
 						{items.length === 0 ? (
-							<div className="py-12 text-center text-xs text-muted-foreground space-y-1">
-								<ShoppingCart className="size-8 mx-auto opacity-30" />
-								<p className="font-medium">No items added to this bill yet.</p>
-								<p className="text-[11px]">Use the search bar above to add spare parts.</p>
+							<div className="border-t py-10 text-center text-sm text-muted-foreground">
+								<ShoppingCart className="mx-auto mb-3 size-7" />
+								<p className="font-medium text-foreground">No items added</p>
+								<p className="mt-1">Search for a product or load a list to start the bill.</p>
 							</div>
 						) : (
-							<div className="overflow-x-auto">
-								<table className="w-full text-xs text-left">
+							<div className="overflow-x-auto rounded-b-xl border-t">
+								<table className="w-full text-sm text-left">
 									<thead className="bg-muted/40 text-muted-foreground font-semibold border-b">
 										<tr>
 											<th className="py-2 px-3 w-8">#</th>
-											<th className="py-2 px-3 min-w-[200px]">Product & Past Price</th>
+											<th className="py-2 px-3 min-w-[200px]">Product / Last purchase</th>
 											<th className="py-2 px-3 w-28 text-right">List Price</th>
 											<th className="py-2 px-3 w-20 text-center">Disc %</th>
 											<th className="py-2 px-3 w-28 text-right">Net Cost</th>
-											<th className="py-2 px-3 w-28 text-center">Billed Qty</th>
-											<th className="py-2 px-3 w-24 text-center">Free Bonus</th>
+											<th className="py-2 px-3 w-28 text-center">Quantity</th>
+											<th className="py-2 px-3 w-24 text-center">Free units</th>
 											<th className="py-2 px-3 w-24 text-center">Net Scheme</th>
 											<th className="py-2 px-3 w-28 text-right">Total (PKR)</th>
 											<th className="py-2 px-2 w-8 text-center"></th>
@@ -797,7 +741,7 @@ export function PurchaseEntryForm({ editPurchaseId }: PurchaseEntryFormProps = {
 									<tbody className="divide-y divide-border">
 										{items.map((it, idx) => (
 											<tr key={idx} className="hover:bg-muted/20">
-												<td className="py-2.5 px-3 font-mono text-muted-foreground text-center">
+												<td className="py-2.5 px-3 tabular-nums text-muted-foreground text-center">
 													{idx + 1}
 												</td>
 												{/* Product Name & Last Purchase Reminder */}
@@ -806,11 +750,11 @@ export function PurchaseEntryForm({ editPurchaseId }: PurchaseEntryFormProps = {
 														{it.productName}
 													</div>
 													<div className="flex items-center gap-2 mt-0.5 flex-wrap">
-														<span className="text-[10px] font-mono text-muted-foreground">
+														<span className="text-xs tabular-nums text-muted-foreground">
 															{it.sku} • {it.bikeModel}
 														</span>
 														{it.catalogCost !== undefined && it.catalogCost > 0 && (
-															<span className="text-[10px] font-mono text-muted-foreground bg-muted px-1.5 py-0.2 rounded">
+															<span className="text-xs tabular-nums text-muted-foreground bg-muted px-1.5 py-0.2 rounded">
 																Catalog Cost: Rs. {it.catalogCost}
 															</span>
 														)}
@@ -820,7 +764,7 @@ export function PurchaseEntryForm({ editPurchaseId }: PurchaseEntryFormProps = {
 														<button
 															type="button"
 															onClick={() => toggleFixedRate(idx)}
-															className={`text-[9.5px] font-bold px-2 py-0.5 rounded-full border transition-colors cursor-pointer inline-flex items-center gap-1 ${
+															className={`text-[9.5px] font-semibold px-2 py-0.5 rounded-full border transition-colors cursor-pointer inline-flex items-center gap-1 ${
 																it.isFixedRate
 																	? "bg-amber-600 text-white border-amber-700 shadow-2xs"
 																	: "bg-muted/40 hover:bg-muted text-muted-foreground border-border hover:border-amber-400"
@@ -851,7 +795,7 @@ export function PurchaseEntryForm({ editPurchaseId }: PurchaseEntryFormProps = {
 																cleaned === "" ? 0 : parseFloat(cleaned) || 0
 															);
 														}}
-														className="h-8 w-24 ml-auto text-xs font-mono text-right"
+														className="h-8 w-24 ml-auto text-xs tabular-nums text-right"
 													/>
 												</td>
 												{/* Per-item Discount % */}
@@ -869,7 +813,7 @@ export function PurchaseEntryForm({ editPurchaseId }: PurchaseEntryFormProps = {
 																cleaned === "" ? 0 : parseFloat(cleaned) || 0
 															);
 														}}
-														className="h-8 w-16 mx-auto text-xs font-mono text-center"
+														className="h-8 w-16 mx-auto text-xs tabular-nums text-center"
 													/>
 												</td>
 												{/* Net Cost Rate Input */}
@@ -887,7 +831,7 @@ export function PurchaseEntryForm({ editPurchaseId }: PurchaseEntryFormProps = {
 																cleaned === "" ? 0 : parseFloat(cleaned) || 0
 															);
 														}}
-														className="h-8 w-24 ml-auto text-xs font-mono font-bold text-right"
+														className="h-8 w-24 ml-auto text-xs tabular-nums font-semibold text-right"
 													/>
 												</td>
 												{/* Quantity */}
@@ -905,7 +849,7 @@ export function PurchaseEntryForm({ editPurchaseId }: PurchaseEntryFormProps = {
 																cleaned === "" ? 0 : parseInt(cleaned, 10) || 0
 															);
 														}}
-														className={`h-8 w-28 mx-auto text-xs font-mono text-center font-bold ${
+														className={`h-8 w-28 mx-auto text-xs tabular-nums text-center font-semibold ${
 															it.quantity <= 0 ? "border-rose-500 focus-visible:ring-rose-500/30" : ""
 														}`}
 													/>
@@ -926,7 +870,7 @@ export function PurchaseEntryForm({ editPurchaseId }: PurchaseEntryFormProps = {
 															);
 														}}
 														disabled={it.isNetScheme}
-														className="h-8 w-24 mx-auto text-xs font-mono text-center disabled:opacity-50"
+														className="h-8 w-24 mx-auto text-xs tabular-nums text-center disabled:opacity-50"
 													/>
 												</td>
 												{/* Net Scheme Toggle */}
@@ -934,7 +878,7 @@ export function PurchaseEntryForm({ editPurchaseId }: PurchaseEntryFormProps = {
 													<button
 														type="button"
 														onClick={() => toggleNetScheme(idx)}
-														className={`text-[10px] font-bold px-2 py-1 rounded border transition-colors cursor-pointer flex items-center justify-center gap-1 mx-auto ${
+														className={`text-xs font-semibold px-2 py-1 rounded border transition-colors cursor-pointer flex items-center justify-center gap-1 mx-auto ${
 															it.isNetScheme
 																? "bg-amber-500/20 border-amber-500 text-amber-700 dark:text-amber-300 font-black shadow-2xs"
 																: "bg-muted hover:bg-muted/80 text-muted-foreground border-border"
@@ -949,7 +893,7 @@ export function PurchaseEntryForm({ editPurchaseId }: PurchaseEntryFormProps = {
 													</button>
 												</td>
 												{/* Total */}
-												<td className="py-2.5 px-3 text-right font-mono font-bold text-foreground">
+												<td className="py-2.5 px-3 text-right tabular-nums font-semibold text-foreground">
 													Rs. {it.lineTotal.toLocaleString()}
 												</td>
 												{/* Delete */}
@@ -968,158 +912,63 @@ export function PurchaseEntryForm({ editPurchaseId }: PurchaseEntryFormProps = {
 								</table>
 							</div>
 						)}
-					</div>
-				</div>
-
-						{/* RIGHT COLUMN: Vendor Info + Bill Calculation + Save (POS Style) */}
-						<div className="lg:col-span-4 space-y-4 lg:sticky lg:top-4">
-							{/* Vendor & Invoice Information */}
-							<div className="rounded-2xl border bg-card p-4 shadow-xs space-y-3">
-								<h3 className="font-heading font-bold text-sm text-foreground flex items-center gap-2">
-									<Building2 className="size-4 text-primary" />
-									Vendor &amp; Invoice Details
-								</h3>
+					</Card>
+					<div className="grid min-w-0 items-start gap-4 @4xl:grid-cols-2">
+						<Card className="min-w-0 gap-4 overflow-visible p-5">
+							<h2 className="flex items-center gap-2 font-semibold"><Building2 className="size-4 text-primary" />Vendor details</h2>
 								<div className="space-y-2.5">
 									<div className="space-y-1">
-										<label className="text-[11px] font-semibold text-foreground">Supplier / Vendor *</label>
+										<label className="block text-sm font-medium">Vendor *</label>
 										<VendorPicker id={selectedVendorId} name={vendors.find(v=>v.id===selectedVendorId)?.name || editVendorName}
 											onSelect={v=>{setBankAccountId("");setSelectedVendorId(v.id);setVendors([v])}}/>
 									</div>
-									<div className="grid grid-cols-2 gap-2">
+									<div className="grid gap-3 @xl:grid-cols-2">
 										<div className="space-y-1">
-											<label className="text-[11px] font-semibold text-foreground">Vendor Bill #</label>
+											<label htmlFor="bill-number" className="block text-sm font-medium">Vendor bill number</label>
 											<Input
-												placeholder="e.g. CRW-9812"
+												id="bill-number" placeholder="e.g. CRW-9812"
 												value={billNumber}
 												onChange={(e) => setBillNumber(e.target.value)}
-												className="h-9 text-xs font-mono"
+												className="h-9 text-sm tabular-nums"
 											/>
 										</div>
 										<div className="space-y-1">
-											<label htmlFor="purchase-dc-date" className="text-[11px] font-semibold text-foreground block">
-												Purchase / DC Date
+											<label htmlFor="purchase-dc-date" className="block text-sm font-medium block">
+												Purchase date
 											</label>
 											<Input
 												id="purchase-dc-date"
 												type="date"
 												value={purchaseDate}
 												onChange={(e) => setPurchaseDate(e.target.value)}
-												className="h-9 text-xs font-mono font-semibold"
+												className="h-9 text-sm tabular-nums font-semibold"
 											/>
 										</div>
 									</div>
 								</div>
-							</div>
-
-							{/* Bill Calculation & Payment Summary */}
-							<div className="rounded-2xl border bg-card p-4 shadow-xs space-y-3">
-								<h3 className="font-heading font-bold text-sm text-foreground">
-									Bill Summary &amp; Payment
-								</h3>
-								<div className="grid grid-cols-3 gap-2 text-center p-2.5 rounded-xl bg-muted/40 border text-xs">
-									<div>
-										<span className="text-[10px] text-muted-foreground block">Billed Qty</span>
-										<strong className="font-mono">{totalBilledQty}</strong>
-									</div>
-									<div>
-										<span className="text-[10px] text-muted-foreground block">Free Bonus</span>
-										<strong className="font-mono text-emerald-600">+{totalFreeQty}</strong>
-									</div>
-									<div>
-										<span className="text-[10px] text-muted-foreground block">Total Inward</span>
-										<strong className="font-mono">{totalDelivered}</strong>
-									</div>
-								</div>
-
-								<div className="space-y-2 text-xs">
-									<div className="flex items-center justify-between">
-										<span className="text-muted-foreground">Gross Subtotal</span>
-										<span className="font-mono font-bold">Rs. {grossSubtotal.toLocaleString()}</span>
-									</div>
-									{fixedSubtotal > 0 && (
-										<div className="flex items-center justify-between text-[11px] bg-amber-500/10 border border-amber-500/30 rounded-lg px-2 py-1 text-amber-800 dark:text-amber-300 font-semibold">
-											<span className="flex items-center gap-1">
-												<Lock className="size-3" />
-												Fixed (No % Disc): Rs. {fixedSubtotal.toLocaleString()}
-											</span>
-											<span className="font-mono text-[10px]">
-												% on Rs. {discountableSubtotal.toLocaleString()}
-											</span>
-										</div>
-									)}
-									<div className="flex items-center justify-between gap-2">
-										<div className="flex items-center gap-1.5">
-											<span className="text-muted-foreground">Bill Discount</span>
-											<div className="inline-flex items-center bg-muted p-0.5 rounded border">
-												<button
-													type="button"
-													onClick={() => setDiscountMode("percent")}
-													className={`px-1.5 py-0.5 text-[10px] font-bold rounded cursor-pointer ${
-														discountMode === "percent"
-															? "bg-primary text-primary-foreground"
-															: "text-muted-foreground"
-													}`}
-												>
-													%
-												</button>
-												<button
-													type="button"
-													onClick={() => setDiscountMode("fixed")}
-													className={`px-1.5 py-0.5 text-[10px] font-bold rounded cursor-pointer ${
-														discountMode === "fixed"
-															? "bg-background text-foreground shadow-2xs"
-															: "text-muted-foreground"
-													}`}
-												>
-													Rs.
-												</button>
-											</div>
-										</div>
-										<Input
-											type="text"
-											value={discountInput}
-											onChange={(e) => setDiscountInput(e.target.value)}
-											placeholder={discountMode === "percent" ? "5" : "500"}
-											className="h-7 w-20 text-xs font-mono font-bold text-right bg-background"
-										/>
-									</div>
-									{discountValue > 0 && (
-										<div className="flex items-center justify-between text-emerald-600 font-mono font-semibold">
-											<span>Discount Applied</span>
-											<span>-Rs. {discountValue.toLocaleString()}</span>
-										</div>
-									)}
-									<div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/20 flex items-center justify-between">
-										<span className="font-bold text-xs uppercase text-rose-700 dark:text-rose-300">
-											Net Purchase Bill
-										</span>
-										<strong className="font-mono font-black text-rose-600 dark:text-rose-400 text-lg">
-											Rs. {totalBillPKR.toLocaleString()}
-										</strong>
-									</div>
 									<div className="space-y-1 pt-1">
-										<label className="text-[11px] font-semibold text-foreground">
-											Amount Paid to Vendor (PKR)
+										<label className="block text-sm font-medium">
+											Amount paid (Rs.)
 										</label>
 										<Input
 											type="number"
 											min="0" step="0.01"
-											placeholder="0 (Unpaid on Credit)"
+											placeholder="0 for an unpaid bill"
 											value={paidAmount || ""}
 											onChange={e => {
 												const paid = Number(e.target.value);
 												if (!paid) setBankAccountId("");
 												setPaidAmount(paid);
 											}}
-											className="h-9 text-xs font-mono font-bold"
+											className="h-9 text-sm tabular-nums font-semibold"
 										/>
 									</div>
 									{isEditMode && paidAmount > 0 && <p className="text-xs">Corrections keep the original payment method. New payments here use cash.</p>}
 									{!isEditMode && paidAmount > 0 && (
 										<div className="grid grid-cols-1 gap-2 pt-1">
 											<div className="space-y-1">
-												<label className="text-[11px] font-semibold text-foreground">
-													Payment Mode
+												<label className="block text-sm font-medium">
+													Payment method
 												</label>
 												<select
 													value={paymentMode}
@@ -1135,7 +984,7 @@ export function PurchaseEntryForm({ editPurchaseId }: PurchaseEntryFormProps = {
 											</div>
 											{paymentMode === "Online / Bank" && (
 												<div className="space-y-1">
-													<label className="text-[11px] font-semibold text-foreground">
+													<label className="block text-sm font-medium">
 														Bank Account *
 													</label>
 													<select
@@ -1154,8 +1003,87 @@ export function PurchaseEntryForm({ editPurchaseId }: PurchaseEntryFormProps = {
 											)}
 										</div>
 									)}
+						</Card>
+						<Card className="min-w-0 gap-4 p-5">
+							<h2 className="flex items-center gap-2 font-semibold"><FileText className="size-4 text-primary" />Bill summary</h2>
+								<div className="grid grid-cols-3 gap-2 text-center p-2.5 rounded-xl bg-muted/40 border text-xs">
+									<div>
+										<span className="text-xs text-muted-foreground block">Billed units</span>
+										<strong className="tabular-nums">{totalBilledQty}</strong>
+									</div>
+									<div>
+										<span className="text-xs text-muted-foreground block">Free units</span>
+										<strong className="tabular-nums text-emerald-600">+{totalFreeQty}</strong>
+									</div>
+									<div>
+										<span className="text-xs text-muted-foreground block">Stock received</span>
+										<strong className="tabular-nums">{totalDelivered}</strong>
+									</div>
 								</div>
 
+								<div className="space-y-3 text-sm">
+									<div className="flex items-center justify-between">
+										<span className="text-muted-foreground">Gross Subtotal</span>
+										<span className="tabular-nums font-semibold">Rs. {grossSubtotal.toLocaleString()}</span>
+									</div>
+									{fixedSubtotal > 0 && (
+										<div className="flex items-center justify-between text-xs bg-amber-500/10 border border-amber-500/30 rounded-lg px-2 py-1 text-amber-800 dark:text-amber-300 font-semibold">
+											<span className="flex items-center gap-1">
+												<Lock className="size-3" />
+												Fixed (No % Disc): Rs. {fixedSubtotal.toLocaleString()}
+											</span>
+											<span className="tabular-nums text-xs">
+												% on Rs. {discountableSubtotal.toLocaleString()}
+											</span>
+										</div>
+									)}
+									<div className="flex items-center justify-between gap-2">
+										<div className="flex items-center gap-1.5">
+											<span className="text-muted-foreground">Bill Discount</span>
+											<div className="inline-flex items-center bg-muted p-0.5 rounded border">
+												<button
+													type="button"
+													onClick={() => setDiscountMode("percent")}
+													className={`px-1.5 py-0.5 text-xs font-semibold rounded cursor-pointer ${
+														discountMode === "percent"
+															? "bg-primary text-primary-foreground"
+															: "text-muted-foreground"
+													}`}
+												>
+													%
+												</button>
+												<button
+													type="button"
+													onClick={() => setDiscountMode("fixed")}
+													className={`px-1.5 py-0.5 text-xs font-semibold rounded cursor-pointer ${
+														discountMode === "fixed"
+															? "bg-background text-foreground shadow-2xs"
+															: "text-muted-foreground"
+													}`}
+												>
+													Rs.
+												</button>
+											</div>
+										</div>
+										<Input
+											type="text"
+											aria-label="Bill discount" value={discountInput}
+											onChange={(e) => setDiscountInput(e.target.value)}
+											placeholder={discountMode === "percent" ? "5" : "500"}
+											className="h-9 w-24 text-xs tabular-nums font-semibold text-right bg-background"
+										/>
+									</div>
+									{discountValue > 0 && (
+										<div className="flex items-center justify-between text-emerald-600 tabular-nums font-semibold">
+											<span>Discount Applied</span>
+											<span>-Rs. {discountValue.toLocaleString()}</span>
+										</div>
+									)}
+								<div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-muted/50 p-4">
+									<span className="font-medium">Net bill</span>
+									<strong className="text-xl font-semibold tabular-nums">Rs. {totalBillPKR.toLocaleString()}</strong>
+								</div>
+							</div>
 								<div className="flex flex-col gap-2 pt-2">
 									{paymentIssue && <p role="status" className="text-xs text-amber-700">{paymentIssue}</p>}
 									<Button
@@ -1163,14 +1091,14 @@ export function PurchaseEntryForm({ editPurchaseId }: PurchaseEntryFormProps = {
 										size="sm"
 										disabled={isSubmitting || !selectedVendorId || items.length === 0 || !!paymentIssue}
 										onClick={handleSubmitManualPurchase}
-										className="w-full text-xs font-bold gap-2 cursor-pointer bg-primary text-primary-foreground shadow-sm h-10"
+										className="h-10 w-full"
 									>
 										{isSubmitting ? (
 											<Loader2 className="size-4 animate-spin" />
 										) : (
 											<CheckCircle2 className="size-4" />
 										)}
-										{isEditMode ? "Save Purchase Changes" : "Save Purchase Bill & Add to Stock"}
+										{isEditMode ? "Save changes" : "Save bill and add stock"}
 									</Button>
 									{items.length > 0 && (
 										<Button
@@ -1180,15 +1108,14 @@ export function PurchaseEntryForm({ editPurchaseId }: PurchaseEntryFormProps = {
 											onClick={() => { setItems([]); setBankAccountId(""); setPaidAmount(0); }}
 											className="w-full text-xs cursor-pointer text-muted-foreground hover:text-rose-600"
 										>
-											Clear Items
+											Clear items
 										</Button>
 									)}
 								</div>
-							</div>
-						</div>
+						</Card>
 					</div>
-				</div>
-			)}
+				</TabsContent>
+			</Tabs>
 		</div>
 	);
 }

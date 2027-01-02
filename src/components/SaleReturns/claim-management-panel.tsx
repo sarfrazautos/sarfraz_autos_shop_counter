@@ -2,6 +2,8 @@
 
 import { ReportPager } from "@/components/report-pager"
 import React, { useState, useEffect, useCallback } from "react";
+import { Card } from "@/components/ui/card";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
@@ -361,107 +363,60 @@ export function ClaimManagementPanel({ onPendingCountChange }: ClaimManagementPa
 
 	return (
 		<div className="space-y-4">
-			{/* Summary Cards */}
-			<div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-				<div className="rounded-2xl border bg-card p-4 shadow-xs flex items-center justify-between">
-					<div>
-						<div className="text-[11px] font-semibold text-muted-foreground uppercase tracking-wider">
-							Pending Claim Stock
+			<div className="grid gap-3 @2xl:grid-cols-3">
+				{[
+					{ label: "Pending claims", qty: summary.pendingQty, count: summary.pendingCount, amount: summary.pendingValue, icon: ShieldAlert },
+					{ label: "Sent to company", qty: summary.sentQty, count: summary.sentCount, amount: summary.sentValue, icon: CheckCircle2 },
+					{ label: "Unique products", qty: summary.groups, count: summary.pendingCount + summary.sentCount, icon: Package },
+				].map(({ label, qty, count, amount, icon: Icon }) => (
+					<Card key={label} className="min-w-0 gap-2 p-4 shadow-none">
+						<div className="flex items-center justify-between text-sm text-muted-foreground">{label}<Icon className="size-4" /></div>
+						<div className="text-xl font-semibold tabular-nums">{qty.toLocaleString()}{amount != null && " pcs"}</div>
+						<div className="flex flex-wrap justify-between gap-2 text-sm text-muted-foreground">
+							<span>{count} entries</span>
+							{amount != null && <span className="font-medium text-foreground">Rs. {amount.toLocaleString()}</span>}
 						</div>
-						<div className="text-xl font-black font-mono text-amber-600 mt-1">
-							{summary.pendingQty} pcs{" "}
-							<span className="text-xs font-semibold text-muted-foreground">
-								({summary.pendingCount} lines)
-							</span>
-						</div>
-						<div className="text-xs font-mono font-bold text-foreground mt-0.5">
-							Rs. {summary.pendingValue.toLocaleString()}
-						</div>
-					</div>
-					<div className="size-10 rounded-xl bg-amber-500/10 text-amber-600 flex items-center justify-center">
-						<ShieldAlert className="size-5" />
-					</div>
-				</div>
-
-				<div className="rounded-2xl border bg-card p-4 shadow-xs flex items-center justify-between">
-					<div>
-						<div className="text-[11px] font-semibold text-muted-foreground uppercase tracking-wider">
-							Sent to Company
-						</div>
-						<div className="text-xl font-black font-mono text-emerald-600 mt-1">
-							{summary.sentQty} pcs{" "}
-							<span className="text-xs font-semibold text-muted-foreground">
-								({summary.sentCount} lines)
-							</span>
-						</div>
-						<div className="text-xs font-mono font-bold text-foreground mt-0.5">
-							Rs. {summary.sentValue.toLocaleString()}
-						</div>
-					</div>
-					<div className="size-10 rounded-xl bg-emerald-500/10 text-emerald-600 flex items-center justify-center">
-						<CheckCircle2 className="size-5" />
-					</div>
-				</div>
-
-				<div className="rounded-2xl border bg-card p-4 shadow-xs flex items-center justify-between">
-					<div>
-						<div className="text-[11px] font-semibold text-muted-foreground uppercase tracking-wider">
-							Unique Products
-						</div>
-						<div className="text-xl font-black font-mono text-primary mt-1">
-							{summary.groups}{" "}
-							<span className="text-xs font-semibold text-muted-foreground">
-								({summary.pendingCount+summary.sentCount} entries)
-							</span>
-						</div>
-						<div className="text-xs font-semibold text-muted-foreground mt-0.5">
-							Grouped from current filter
-						</div>
-					</div>
-					<div className="size-10 rounded-xl bg-primary/10 text-primary flex items-center justify-center">
-						<Package className="size-5" />
-					</div>
-				</div>
+					</Card>
+				))}
 			</div>
-
-			{/* Filter & Bulk Action Toolbar */}
-			<div className="rounded-2xl border bg-card p-4 shadow-xs space-y-3">
+			<Card className="min-w-0 gap-3 p-4">
 				<div className="flex flex-wrap items-end gap-3">
 					<div className="space-y-1">
-						<label className="text-[11px] font-semibold text-muted-foreground">Status</label>
-						<select
-							value={statusFilter}
-							onChange={(e) => setStatusFilter(e.target.value as "Pending" | "Sent to Company" | "all")}
-							className="h-9 px-2.5 rounded-lg border text-xs bg-background font-semibold"
-						>
-							<option value="Pending">Pending Claims</option>
-							<option value="Sent to Company">Sent to Company</option>
-							<option value="all">All Claims</option>
-						</select>
+						<label htmlFor="claims-filter" className="block text-sm font-medium">Status</label>
+						<Select value={statusFilter} onValueChange={v => {
+							if (v === "Pending" || v === "Sent to Company" || v === "all") setStatusFilter(v);
+						}}>
+							<SelectTrigger id="claims-filter" className="h-9! w-44"><SelectValue>{statusFilter === "all" ? "All claims" : statusFilter}</SelectValue></SelectTrigger>
+							<SelectContent>
+								<SelectItem value="Pending">Pending</SelectItem>
+								<SelectItem value="Sent to Company">Sent to company</SelectItem>
+								<SelectItem value="all">All claims</SelectItem>
+							</SelectContent>
+						</Select>
 					</div>
 
 					<div className="space-y-1">
-						<label className="text-[11px] font-semibold text-muted-foreground">From Date</label>
+						<label className="block text-sm font-medium">From Date</label>
 						<Input
 							type="date"
 							value={fromDate}
 							onChange={(e) => setFromDate(e.target.value)}
-							className="h-9 w-36 text-xs font-mono"
+							className="h-9 w-36 text-sm tabular-nums"
 						/>
 					</div>
 
 					<div className="space-y-1">
-						<label className="text-[11px] font-semibold text-muted-foreground">To Date</label>
+						<label className="block text-sm font-medium">To Date</label>
 						<Input
 							type="date"
 							value={toDate}
 							onChange={(e) => setToDate(e.target.value)}
-							className="h-9 w-36 text-xs font-mono"
+							className="h-9 w-36 text-sm tabular-nums"
 						/>
 					</div>
 
 					<div className="space-y-1 flex-1 min-w-[200px]">
-						<label className="text-[11px] font-semibold text-muted-foreground">Search</label>
+						<label className="block text-sm font-medium">Search</label>
 						<div className="relative">
 							<Search className="size-3.5 text-muted-foreground absolute left-2.5 top-1/2 -translate-y-1/2" />
 							<Input
@@ -478,7 +433,7 @@ export function ClaimManagementPanel({ onPendingCountChange }: ClaimManagementPa
 						variant="outline"
 						size="sm"
 						onClick={() => fetchClaims()}
-						className="h-9 text-xs gap-1.5 cursor-pointer"
+						className="h-9 text-sm gap-1.5 cursor-pointer"
 					>
 						<RefreshCw className="size-3.5" />
 						Refresh
@@ -486,8 +441,8 @@ export function ClaimManagementPanel({ onPendingCountChange }: ClaimManagementPa
 				</div>
 
 				<div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t">
-					<div className="flex flex-wrap items-center gap-2 flex-1 min-w-[260px]">
-						<div className="inline-flex rounded-lg border bg-muted/40 p-0.5 shrink-0">
+					<div className="flex flex-wrap items-center gap-2 flex-1 min-w-0">
+						<div className="inline-flex flex-wrap rounded-lg bg-muted p-1">
 							<button
 								type="button"
 								onClick={() => setViewMode("summary")}
@@ -514,21 +469,21 @@ export function ClaimManagementPanel({ onPendingCountChange }: ClaimManagementPa
 							</button>
 						</div>
 						<Input
-							placeholder="Optional dispatch / company note (e.g. Sent via Faisal Movers)..."
+							placeholder="Company note (optional)"
 							value={companyNote}
 							onChange={(e) => setCompanyNote(e.target.value)}
-							className="h-9 text-xs max-w-sm flex-1 min-w-[200px]"
+							className="h-9 text-sm max-w-sm flex-1 min-w-[200px]"
 						/>
 					</div>
 
-					<div className="flex items-center gap-2">
+					<div className="flex flex-wrap items-center gap-2">
 						<Button
 							type="button"
 							variant="outline"
 							size="sm"
 							onClick={handlePrintCompanyClaimSlip}
 							disabled={visibleIds.length === 0}
-							className="h-9 text-xs gap-1.5 font-semibold cursor-pointer"
+							className="h-9 text-sm gap-1.5 font-semibold cursor-pointer"
 						>
 							<Printer className="size-3.5" />
 							{viewMode === "summary" ? "Print Summary Slip" : "Print Claim Slip"} (
@@ -541,7 +496,7 @@ export function ClaimManagementPanel({ onPendingCountChange }: ClaimManagementPa
 								size="sm"
 								onClick={handleMarkSentToCompany}
 								disabled={isUpdating || visibleIds.length === 0}
-								className="h-9 text-xs gap-1.5 font-bold cursor-pointer bg-purple-600 hover:bg-purple-700 text-white"
+								className="h-9 text-sm gap-1.5 font-bold cursor-pointer bg-purple-600 hover:bg-purple-700 text-white"
 							>
 								{isUpdating ? (
 									<Loader2 className="size-3.5 animate-spin" />
@@ -553,11 +508,12 @@ export function ClaimManagementPanel({ onPendingCountChange }: ClaimManagementPa
 						)}
 					</div>
 				</div>
-			</div>
-
-			<ReportPager label="Claims" info={info} onChange={page=>setPosition({key,page})}/>
-			<p className="text-xs text-muted-foreground">Printing and marking claims applies to the current page or selected entries. Use All Entries for individual claims.</p>
-			<div className="rounded-2xl border bg-card shadow-xs overflow-hidden">
+			</Card>
+			<Card className="min-w-0 gap-3 py-0">
+				<div className="space-y-2 border-b p-4">
+					<ReportPager label="Claims" info={info} onChange={page=>setPosition({key,page})}/>
+					<p className="text-sm text-muted-foreground">Print or mark selected entries, or the current page if none are selected.</p>
+				</div>
 				{isLoading ? (
 					<div className="py-12 text-center text-xs text-muted-foreground">
 						<Loader2 className="size-5 animate-spin mx-auto mb-2 text-primary" />
@@ -569,7 +525,7 @@ export function ClaimManagementPanel({ onPendingCountChange }: ClaimManagementPa
 					</div>
 				) : viewMode === "summary" ? (
 					<div className="overflow-x-auto">
-						<table className="w-full text-xs text-left">
+						<table className="w-full text-sm text-left">
 							<thead className="bg-muted/40 text-muted-foreground font-semibold border-b">
 								<tr>
 									<th className="py-2.5 px-3 w-8">
@@ -618,12 +574,12 @@ export function ClaimManagementPanel({ onPendingCountChange }: ClaimManagementPa
 												<div className="font-semibold text-foreground">
 													{group.productName}
 												</div>
-												<div className="text-[10px] font-mono text-muted-foreground">
+												<div className="text-xs tabular-nums text-muted-foreground">
 													{group.sku} • {group.bikeModel}
 												</div>
 											</td>
 											<td className="py-2.5 px-3 text-center">
-												<span className="inline-flex items-center rounded-md bg-muted px-2 py-0.5 font-mono text-[11px] font-semibold">
+												<span className="inline-flex items-center rounded-md bg-muted px-2 py-0.5 tabular-nums text-[11px] font-semibold">
 													{group.entryCount}{" "}
 													{group.entryCount === 1 ? "claim" : "claims"}
 												</span>
@@ -638,7 +594,7 @@ export function ClaimManagementPanel({ onPendingCountChange }: ClaimManagementPa
 														? "customer"
 														: "customers"}
 												</div>
-												<div className="text-[10px] text-muted-foreground max-w-[160px] truncate">
+												<div className="text-xs text-muted-foreground max-w-[160px] truncate">
 													{group.customerNames.join(", ")}
 												</div>
 											</td>
@@ -646,34 +602,34 @@ export function ClaimManagementPanel({ onPendingCountChange }: ClaimManagementPa
 												{dateRange}
 											</td>
 											<td className="py-2.5 px-3 text-center">
-												<span className="inline-flex items-center rounded-lg bg-amber-500/15 text-amber-700 px-2.5 py-0.5 font-mono text-xs font-black">
+												<span className="inline-flex items-center rounded-lg bg-amber-500/15 text-amber-700 px-2.5 py-0.5 tabular-nums text-xs font-black">
 													{group.totalQty} pcs
 												</span>
 												{selectedInGroup > 0 && selectedInGroup < group.allIds.length && (
-													<div className="text-[10px] text-primary mt-0.5">
+													<div className="text-xs text-primary mt-0.5">
 														{selectedInGroup}/{group.allIds.length} selected
 													</div>
 												)}
 											</td>
-											<td className="py-2.5 px-3 text-right font-mono font-bold">
+											<td className="py-2.5 px-3 text-right tabular-nums font-bold">
 												Rs. {group.totalValue.toLocaleString()}
 											</td>
 											<td className="py-2.5 px-3">
 												{group.pendingQty > 0 && group.sentQty > 0 ? (
 													<div className="flex flex-col gap-1">
-														<Badge className="bg-amber-500/15 text-amber-700 border-amber-500/30 text-[10px] w-fit">
+														<Badge className="bg-amber-500/15 text-amber-700 border-amber-500/30 text-xs w-fit">
 															{group.pendingQty} Pending
 														</Badge>
-														<Badge className="bg-emerald-500/15 text-emerald-700 border-emerald-500/30 text-[10px] w-fit">
+														<Badge className="bg-emerald-500/15 text-emerald-700 border-emerald-500/30 text-xs w-fit">
 															{group.sentQty} Sent
 														</Badge>
 													</div>
 												) : group.sentQty > 0 ? (
-													<Badge className="bg-emerald-500/15 text-emerald-700 border-emerald-500/30 text-[10px]">
+													<Badge className="bg-emerald-500/15 text-emerald-700 border-emerald-500/30 text-xs">
 														Sent to Company
 													</Badge>
 												) : (
-													<Badge className="bg-amber-500/15 text-amber-700 border-amber-500/30 text-[10px]">
+													<Badge className="bg-amber-500/15 text-amber-700 border-amber-500/30 text-xs">
 														Pending
 													</Badge>
 												)}
@@ -700,7 +656,7 @@ export function ClaimManagementPanel({ onPendingCountChange }: ClaimManagementPa
 					</div>
 				) : (
 					<div className="overflow-x-auto">
-						<table className="w-full text-xs text-left">
+						<table className="w-full text-sm text-left">
 							<thead className="bg-muted/40 text-muted-foreground font-semibold border-b">
 								<tr>
 									<th className="py-2.5 px-3 w-8">
@@ -732,7 +688,7 @@ export function ClaimManagementPanel({ onPendingCountChange }: ClaimManagementPa
 												className="cursor-pointer"
 											/>
 										</td>
-										<td className="py-2.5 px-3 font-mono font-bold text-primary">
+										<td className="py-2.5 px-3 tabular-nums font-bold text-primary">
 											{item.returnNumber}
 										</td>
 										<td className="py-2.5 px-3 text-muted-foreground">
@@ -744,18 +700,18 @@ export function ClaimManagementPanel({ onPendingCountChange }: ClaimManagementPa
 										</td>
 										<td className="py-2.5 px-3">
 											<div className="font-semibold text-foreground">{item.customerName}</div>
-											<div className="text-[10px] text-muted-foreground">{item.branchName}</div>
+											<div className="text-xs text-muted-foreground">{item.branchName}</div>
 										</td>
 										<td className="py-2.5 px-3">
 											<div className="font-semibold text-foreground">{item.productName}</div>
-											<div className="text-[10px] font-mono text-muted-foreground">
+											<div className="text-xs tabular-nums text-muted-foreground">
 												{item.sku} • {item.bikeModel}
 											</div>
 										</td>
-										<td className="py-2.5 px-3 text-center font-mono font-bold">
+										<td className="py-2.5 px-3 text-center tabular-nums font-bold">
 											{item.quantity}
 										</td>
-										<td className="py-2.5 px-3 text-right font-mono font-bold">
+										<td className="py-2.5 px-3 text-right tabular-nums font-bold">
 											Rs. {item.lineTotal.toLocaleString()}
 										</td>
 										<td className="py-2.5 px-3 text-muted-foreground max-w-[180px] truncate">
@@ -763,11 +719,11 @@ export function ClaimManagementPanel({ onPendingCountChange }: ClaimManagementPa
 										</td>
 										<td className="py-2.5 px-3">
 											{item.status === "Sent to Company" ? (
-												<Badge className="bg-emerald-500/15 text-emerald-700 border-emerald-500/30 text-[10px]">
+												<Badge className="bg-emerald-500/15 text-emerald-700 border-emerald-500/30 text-xs">
 													Sent to Company
 												</Badge>
 											) : (
-												<Badge className="bg-amber-500/15 text-amber-700 border-amber-500/30 text-[10px]">
+												<Badge className="bg-amber-500/15 text-amber-700 border-amber-500/30 text-xs">
 													Pending
 												</Badge>
 											)}
@@ -778,7 +734,7 @@ export function ClaimManagementPanel({ onPendingCountChange }: ClaimManagementPa
 						</table>
 					</div>
 				)}
-			</div>
+			</Card>
 		</div>
 	);
 }

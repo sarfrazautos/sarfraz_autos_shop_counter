@@ -6,7 +6,7 @@ import { queryKeys } from "@/lib/query-keys";
 import { fetchRiders, addRider, deleteRider, type RiderItem } from "@/lib/api/riders/riders-api";
 import {
     Bike,
-    Phone,
+    Store, MapPinned, Search, LocateFixed, Ellipsis, Link2Off,
     Copy,
     Check,
     Plus,
@@ -14,16 +14,13 @@ import {
     RefreshCw,
     Send,
     Navigation,
-    Clock,
-    UserCheck,
-    Radio,
     Trash2,
     AlertTriangle,
     Loader2,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card } from "@/components/ui/card";
 import {
     Dialog,
     DialogContent,
@@ -47,6 +44,13 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { toast } from "@/components/ui/toast";
 
+import RiderMap from "./Map";
+import type { MapViewProps } from "@/components/ui/map";
+import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator } from "@/components/ui/dropdown-menu";
+
+const statusLabels = { idle: "Available", en_route_delivery: "En route", offline: "Offline" };
+const dots = { idle: "bg-emerald-600", en_route_delivery: "bg-amber-500", offline: "bg-slate-400" };
+
 export function RiderDispatchPanel() {
     const queryClient = useQueryClient();
     const [copiedRiderId, setCopiedRiderId] = useState<string | null>(null);
@@ -60,6 +64,7 @@ export function RiderDispatchPanel() {
     const {
         data: ridersData,
         isLoading,
+        isError,
         isRefetching,
         refetch,
     } = useQuery({
@@ -84,7 +89,7 @@ export function RiderDispatchPanel() {
                 type: "success",
             });
         },
-        onError: (err: any) => {
+        onError: (err) => {
             toast.add({
                 title: "Failed to Add Rider",
                 description: err.message || "An error occurred",
@@ -106,7 +111,7 @@ export function RiderDispatchPanel() {
                 type: "success",
             });
         },
-        onError: (err: any) => {
+        onError: (err) => {
             toast.add({
                 title: "Failed to Delete Rider",
                 description: err.message || "An error occurred",
@@ -181,41 +186,28 @@ export function RiderDispatchPanel() {
         });
     };
 
+    const [search, setSearch] = useState("");
+    const [map, setMap] = useState<Parameters<NonNullable<MapViewProps["onReady"]>>[0] | null>(null);
+    const term = search.trim().toLowerCase();
+    const visible = riders.filter(r => [r.name, r.phone, r.vehicle].join(" ").toLowerCase().includes(term));
+
     return (
-        <Card className="flex flex-col border shadow-sm">
-            <CardHeader className="p-4 pb-3 border-b flex flex-row items-center justify-between space-y-0">
-                <div className="flex items-center gap-2">
-                    <div className="p-2 bg-primary/10 rounded-lg text-primary">
-                        <Bike className="size-5" />
+        <div className="@container flex min-w-0 w-full flex-col gap-5 pb-6">
+            <header className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-3">
+                    <div className="grid size-11 place-items-center rounded-xl bg-primary/10 text-primary">
+                        <MapPinned className="size-6" />
                     </div>
-                    <div>
-                        <CardTitle className="text-base font-bold flex items-center gap-2">
-                            Fleet Dispatch
-                            {isRefetching && (
-                                <RefreshCw className="size-3 animate-spin text-muted-foreground" />
-                            )}
-                        </CardTitle>
-                        <p className="text-xs text-muted-foreground">
-                            {riders.length} Registered Rider{riders.length !== 1 ? "s" : ""}
-                        </p>
-                    </div>
+                    <h1 className="text-2xl font-semibold tracking-tight">Map tracking</h1>
                 </div>
-
-                <div className="flex items-center gap-1.5">
-                    <Button
-                        variant="ghost"
-                        size="icon"
-                        className="size-8"
-                        onClick={() => refetch()}
-                        title="Refresh fleet positions"
-                    >
-                        <RefreshCw className="size-4" />
+                <div className="flex items-center gap-2">
+                    <Button variant="outline" disabled={isLoading || isRefetching} onClick={() => refetch()}>
+                        <RefreshCw className={isRefetching ? "animate-spin" : ""} /> Refresh
                     </Button>
-
                     <Dialog open={isAddOpen} onOpenChange={setIsAddOpen}>
                         <DialogTrigger
                             render={
-                                <Button size="sm" className="h-8 gap-1.5 text-xs">
+                                <Button>
                                     <Plus className="size-3.5" />
                                     Add Rider
                                 </Button>
@@ -224,9 +216,9 @@ export function RiderDispatchPanel() {
                         <DialogContent className="sm:max-w-[425px]">
                             <form onSubmit={handleCreateRider}>
                                 <DialogHeader>
-                                    <DialogTitle>Register Delivery Rider</DialogTitle>
+                                    <DialogTitle>Add rider</DialogTitle>
                                     <DialogDescription>
-                                        Add a new motorcycle delivery rider to dispatch orders and track live coordinates.
+                                        Enter contact and vehicle details.
                                     </DialogDescription>
                                 </DialogHeader>
                                 <div className="grid gap-3.5 py-4">
@@ -277,69 +269,64 @@ export function RiderDispatchPanel() {
                         </DialogContent>
                     </Dialog>
                 </div>
-            </CardHeader>
-
-            <CardContent className="p-3 divide-y overflow-y-auto max-h-[500px]">
-                {isLoading ? (
-                    <div className="py-8 text-center text-xs text-muted-foreground flex items-center justify-center gap-2">
-                        <RefreshCw className="size-4 animate-spin" /> Loading riders...
+            </header>
+            {isError && <p role="alert" className="text-sm text-destructive">
+                Could not refresh riders. {ridersData && "Showing the last available data."} Try refreshing again.
+            </p>}
+            <div className="grid grid-cols-1 gap-4 @5xl:grid-cols-[minmax(0,1fr)_360px] @5xl:h-[clamp(510px,calc(100dvh-12rem),900px)]">
+                <Card className="h-[55dvh] min-h-96 gap-0 overflow-hidden py-0 @5xl:h-full">
+                    <div className="flex flex-wrap items-center gap-x-4 gap-y-2 border-b px-4 py-3 text-xs font-medium">
+                        <span className="flex items-center gap-2"><Store className="size-4 text-primary" /> Shop</span>
+                        {Object.entries(statusLabels).map(([key, label]) => (
+                            <span key={key} className="flex items-center gap-2">
+                                <span className={"size-2 rounded-full " + dots[key as RiderItem["status"]]} />
+                                {label} <strong className="tabular-nums">{ridersData ? riders.filter(r => r.status === key).length : "-"}</strong>
+                            </span>
+                        ))}
                     </div>
-                ) : riders.length === 0 ? (
-                    <div className="py-8 text-center text-xs text-muted-foreground">
-                        No delivery riders registered yet. Click &quot;Add Rider&quot; above.
+                    <div id="rider-map" className="flex min-h-0 flex-1 flex-col">
+                        <RiderMap riders={riders} onReady={setMap} />
                     </div>
-                ) : (
-                    riders.map((r) => {
-                        const isEnRoute = r.status === "en_route_delivery";
-                        const isIdle = r.status === "idle";
-
-                        return (
-                            <div key={r.id} className="py-3 first:pt-0 last:pb-0 space-y-2">
+                </Card>
+                <Card className="min-h-0 gap-0 overflow-hidden py-0">
+                    <div className="space-y-3 border-b p-4">
+                        <div className="flex items-center gap-2">
+                            <Bike className="size-5 text-muted-foreground" />
+                            <h2 className="font-semibold">Riders</h2>
+                            {ridersData && <Badge variant="secondary">{visible.length}</Badge>}
+                            <span className="ml-auto text-xs text-muted-foreground">Refreshes every 20s</span>
+                        </div>
+                        <div className="relative">
+                            <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" />
+                            <Input type="search" aria-label="Search riders" className="pl-9" placeholder="Name, phone or vehicle" value={search} onChange={e => setSearch(e.target.value)} />
+                        </div>
+                    </div>
+                    <div className="min-h-0 divide-y @5xl:overflow-y-auto">
+                        {isLoading ? (
+                            <div role="status" className="flex justify-center gap-2 p-8 text-sm"><Loader2 className="size-4 animate-spin" /> Loading riders</div>
+                        ) : !visible.length && ridersData ? (
+                            <p className="p-8 text-center text-sm text-muted-foreground">{term ? "No matching riders" : "No riders added yet"}</p>
+                        ) : visible.map(r => (
+                            <article key={r.id} className="space-y-3 p-4 text-sm [overflow-wrap:anywhere]">
                                 <div className="flex items-start justify-between gap-2">
-                                    <div>
-                                        <div className="flex items-center gap-2">
-                                            <span className="font-semibold text-sm text-foreground">
-                                                {r.name}
-                                            </span>
-                                            <Badge
-                                                variant="outline"
-                                                className={`text-[10px] px-1.5 py-0 ${
-                                                    isEnRoute
-                                                        ? "bg-amber-500/15 text-amber-700 border-amber-500/30 font-bold"
-                                                        : isIdle
-                                                        ? "bg-emerald-500/15 text-emerald-700 border-emerald-500/30"
-                                                        : "bg-muted text-muted-foreground"
-                                                }`}
-                                            >
-                                                {isEnRoute ? (
-                                                    <span className="flex items-center gap-1">
-                                                        <span className="size-1.5 rounded-full bg-amber-500 animate-ping" />
-                                                        En Route
-                                                    </span>
-                                                ) : isIdle ? (
-                                                    "Available"
-                                                ) : (
-                                                    "Offline"
-                                                )}
-                                            </Badge>
-                                        </div>
-                                        <div className="flex items-center gap-3 text-xs text-muted-foreground mt-1">
-                                            <span className="flex items-center gap-1">
-                                                <Phone className="size-3 text-primary" /> {r.phone}
-                                            </span>
-                                            <span className="font-mono text-[11px] bg-muted px-1.5 py-0.5 rounded">
-                                                {r.vehicle}
-                                            </span>
-                                        </div>
+                                    <div className="space-y-1">
+                                        <h3 className="font-semibold">{r.name}</h3>
+                                        <p className="text-xs text-muted-foreground">{r.phone} &middot; {r.vehicle}</p>
                                     </div>
-
-                                    <div className="text-right text-[11px] text-muted-foreground flex items-center gap-1">
-                                        <Clock className="size-3" />
-                                        <span>Ping: {r.lastPing}</span>
-                                    </div>
+                                    <Badge variant="outline" className="gap-1.5">
+                                        <span className={"size-2 rounded-full " + dots[r.status]} />
+                                        {statusLabels[r.status]}
+                                    </Badge>
                                 </div>
-
-                                {/* Active delivery if any */}
+                                <div className="flex items-center justify-between gap-1">
+                                    <span className="text-xs text-muted-foreground">Last update {r.lastPing}</span>
+                                    <Button size="sm" variant="ghost" disabled={!map} onClick={() => {
+                                        map?.jumpTo({ center: [r.lng, r.lat], zoom: 15 });
+                                        document.getElementById("rider-map")?.scrollIntoView({ block: "nearest" });
+                                    }}>
+                                        <LocateFixed /> Show on map
+                                    </Button>
+                                </div>
                                 {r.destinationName && (
                                     <div className="bg-primary/5 border border-primary/15 rounded-md p-2 text-xs flex items-center justify-between">
                                         <div className="flex items-center gap-1.5">
@@ -355,69 +342,32 @@ export function RiderDispatchPanel() {
                                         </div>
                                     </div>
                                 )}
-
-                                {/* Action Buttons: Copy Link, WhatsApp, Test Portal */}
-                                <div className="grid grid-cols-3 gap-1.5 pt-1">
-                                    <Button
-                                        variant="outline"
-                                        size="sm"
-                                        className="h-7 text-[11px] gap-1 px-2 cursor-pointer"
-                                        onClick={() => handleCopyLink(r)}
-                                        title="Copy Rider GPS tracking link"
-                                    >
-                                        {copiedRiderId === r.id ? (
-                                            <>
-                                                <Check className="size-3 text-emerald-600" />
-                                                <span>Copied!</span>
-                                            </>
-                                        ) : (
-                                            <>
-                                                <Copy className="size-3" />
-                                                <span>Copy Link</span>
-                                            </>
-                                        )}
+                                <div className="flex flex-wrap gap-2">
+                                    <Button className="flex-1" size="sm" variant="outline" onClick={() => handleCopyLink(r)}>
+                                        {copiedRiderId === r.id ? <><Check /> Copied</> : <><Copy /> Copy link</>}
                                     </Button>
-
-                                    <Button
-                                        variant="outline"
-                                        size="sm"
-                                        className="h-7 text-[11px] gap-1 px-2 text-emerald-700 border-emerald-500/30 hover:bg-emerald-500/10 cursor-pointer"
-                                        onClick={() => handleWhatsAppLink(r)}
-                                        title="Send tracking link via WhatsApp"
-                                    >
-                                        <Send className="size-3 text-emerald-600" />
-                                        <span>WhatsApp</span>
+                                    <Button className="flex-1" size="sm" variant="outline" onClick={() => handleWhatsAppLink(r)}>
+                                        <Send /> WhatsApp
                                     </Button>
-
-                                    <a
-                                        href={`/rider/${r.id}`}
-                                        target="_blank"
-                                        rel="noreferrer"
-                                        className="inline-flex items-center justify-center h-7 text-[11px] gap-1 px-2 rounded-md border border-input bg-background hover:bg-accent text-foreground hover:text-accent-foreground font-medium transition-colors"
-                                        title="Open rider phone view in new tab to test GPS"
-                                    >
-                                        <ExternalLink className="size-3" />
-                                        <span>Open App</span>
-                                    </a>
+                                    <DropdownMenu>
+                                        <DropdownMenuTrigger render={<Button size="icon-sm" variant="outline" aria-label={"Actions for " + r.name} />}>
+                                            <Ellipsis />
+                                        </DropdownMenuTrigger>
+                                        <DropdownMenuContent align="end">
+                                            <DropdownMenuItem render={<a href={"/rider/" + r.id} target="_blank" rel="noreferrer" />}>
+                                                <ExternalLink /> Open rider app
+                                            </DropdownMenuItem>
+                                            <DropdownMenuItem onClick={() => changeLink(r, "revoke")}><Link2Off /> Stop tracking links</DropdownMenuItem>
+                                            <DropdownMenuSeparator />
+                                            <DropdownMenuItem variant="destructive" onClick={() => setRiderToDelete(r)}><Trash2 /> Delete rider</DropdownMenuItem>
+                                        </DropdownMenuContent>
+                                    </DropdownMenu>
                                 </div>
-
-                                <Button variant="outline" size="sm" onClick={() => changeLink(r, "revoke")}>Stop tracking links</Button>
-                                <Button
-                                    variant="destructive"
-                                    size="sm"
-                                    className="w-full h-7 text-[11px] gap-1.5 cursor-pointer font-normal"
-                                    onClick={() => setRiderToDelete(r)}
-                                >
-                                    <Trash2 className="size-3" />
-                                    <span>Delete Rider</span>
-                                </Button>
-                            </div>
-                        );
-                    })
-                )}
-            </CardContent>
-
-            {/* Delete Rider Confirmation Dialog */}
+                            </article>
+                        ))}
+                    </div>
+                </Card>
+            </div>
             <AlertDialog
                 open={!!riderToDelete}
                 onOpenChange={(open) => !open && setRiderToDelete(null)}
@@ -456,6 +406,6 @@ export function RiderDispatchPanel() {
                     </AlertDialogFooter>
                 </AlertDialogContent>
             </AlertDialog>
-        </Card>
+        </div>
     );
 }

@@ -1,83 +1,17 @@
-"use client";
-
-import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
-import { Users, Store, Building2, MapPin } from "lucide-react";
-import type { BranchId, TeamMember } from "./types";
+import { Store } from "lucide-react";
+import { BRANCH_DISPLAY_NAME } from "@/lib/branch-config";
 
-interface TeamStatsProps {
-	members: TeamMember[];
-	selectedBranch: BranchId;
-	onSelectBranch: (branch: BranchId) => void;
-}
-
-export function TeamStats({
-	members,
-	selectedBranch,
-	onSelectBranch,
-}: TeamStatsProps) {
-	const total = members.length;
-
-	const statCards = [
-		{
-			id: "all" as BranchId,
-			title: "Total Team Force",
-			subtitle: "This shop",
-			count: total,
-			icon: <Users className="size-5 text-primary" />,
-			badgeText: "Staff",
-			accent: "hover:border-primary/50",
-		},
-	];
-
+export function TeamStats({ total, shown }: { total?: number; shown: number }) {
 	return (
-		<div className="grid gap-3.5">
-			{statCards.map((card) => {
-				const isSelected = selectedBranch === card.id;
-				return (
-					<Card
-						key={card.id}
-						onClick={() => onSelectBranch(card.id)}
-						className={`relative cursor-pointer transition-all duration-150 border ${
-							card.accent
-						} ${
-							isSelected
-								? "ring-2 ring-primary border-primary bg-primary/[0.03] shadow-sm"
-								: "hover:bg-muted/40"
-						}`}
-					>
-						<CardContent className="p-4 sm:p-5 flex flex-col justify-between gap-3">
-							<div className="flex items-center justify-between gap-2">
-								<div className="flex size-9 items-center justify-center rounded-lg bg-muted">
-									{card.icon}
-								</div>
-								<Badge
-									variant={isSelected ? "default" : "secondary"}
-									className="text-[11px] font-normal"
-								>
-									{card.badgeText}
-								</Badge>
-							</div>
-
-							<div>
-								<div className="font-heading text-3xl font-semibold tracking-tight text-foreground">
-									{card.count}
-									<span className="text-xs font-normal text-muted-foreground ml-1.5">
-										members
-									</span>
-								</div>
-								<h3 className="text-sm font-medium text-foreground mt-0.5">
-									{card.title}
-								</h3>
-								<p className="text-xs text-muted-foreground truncate">
-									{card.subtitle}
-								</p>
-							</div>
-						</CardContent>
-					</Card>
-				);
-			})}
+		<div className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
+			<Store className="size-4" />
+			{BRANCH_DISPLAY_NAME}
+			{total !== undefined && (
+				<Badge variant="secondary" aria-live="polite">
+					{shown !== total && <>{shown} of </>}{total} {total === 1 ? "member" : "members"}
+				</Badge>
+			)}
 		</div>
 	);
 }
-
