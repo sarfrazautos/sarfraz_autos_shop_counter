@@ -1,4 +1,5 @@
 "use client";
+import { GroupSelect, useGroups } from "./product-groups";
 
 import Link from "next/link";
 import React, { useMemo, useRef, useState } from "react";
@@ -231,6 +232,10 @@ export function ExcelProductUploadView() {
 	const [targetField, setTargetField] = useState<TargetField>("wholesale");
 	const [syncRetail, setSyncRetail] = useState(false);
 	const [syncSchemes, setSyncSchemes] = useState(true);
+	const groups = useGroups();
+	const [groupCode,setGroupCode]=useState("keep");
+	const [updateExisting,setUpdateExisting]=useState(false);
+	const preserveExisting = groupCode !== "keep" && !updateExisting;
 
 	const [isParsing, setIsParsing] = useState(false);
 	const [isComparing, setIsComparing] = useState(false);
@@ -485,11 +490,11 @@ export function ExcelProductUploadView() {
 	const itemsToApply = useMemo(() => comparedRows.filter(row => selectedSkus.has(row.sku)), [comparedRows, selectedSkus]);
 	const summary = useMemo(() => ({
 		"New products": itemsToApply.filter(row => row.status === "new").length,
-		"Price changes": itemsToApply.filter(row => row.status === "price_changed").length,
+		"Price changes": preserveExisting ? 0 : itemsToApply.filter(row => row.status === "price_changed").length,
 		"Scheme changes": syncSchemes ? itemsToApply.filter(row =>
-			row.schemeStatus === "new_scheme" || row.schemeStatus === "scheme_changed"
+			(!preserveExisting || row.status==="new") && (row.schemeStatus === "new_scheme" || row.schemeStatus === "scheme_changed")
 		).length : 0,
-	}), [itemsToApply, syncSchemes]);
+	}), [itemsToApply, syncSchemes, preserveExisting]);
 
 	const handleApplySelected = async () => {
 		if (!reviewOpen || isBusy || itemsToApply.length === 0) return;
@@ -504,9 +509,11 @@ export function ExcelProductUploadView() {
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify({
 					targetField,
+					groupCode, updateExisting,
 					syncRetailWithWholesale: targetField === "wholesale" && syncRetail,
 					syncSchemes,
 					items: itemsToApply.map((it) => ({
+						existingProductId: it.existingProductId,
 						sku: it.sku,
 						name: it.name,
 						bikeModel: it.bikeModel,
@@ -550,6 +557,8 @@ export function ExcelProductUploadView() {
 	const handleReset = () => {
 		if (isBusy) return;
 		setFileName("");
+		setGroupCode("keep");
+		setUpdateExisting(false);
 		setSkippedRows([]);
 		setParsedRows([]);
 		setComparedRows([]);
@@ -649,6 +658,14 @@ export function ExcelProductUploadView() {
 				</Card>
 				<Card className="min-w-0 gap-4 p-5">
 					<h2 className="flex items-center gap-2 font-semibold"><SlidersHorizontal className="size-4 text-primary" />Import settings</h2>
+					<div className="space-y-2">
+						<p className="text-sm font-medium">Product group</p>
+						<GroupSelect keep value={groupCode} disabled={isBusy} onChange={v=>{setGroupCode(v);setUpdateExisting(false)}}/>
+						{groupCode!=="keep" && <>
+							<label className="flex gap-2 text-sm"><Checkbox disabled={isBusy} checked={updateExisting} onCheckedChange={v=>setUpdateExisting(!!v)}/>Also update existing prices and offers</label>
+							{preserveExisting && <p className="text-sm text-muted-foreground">Existing products change group only. Selected new products use the file prices and settings below.</p>}
+						</>}
+					</div>
 					<div className="space-y-2">
 						<label htmlFor="target-price-field" className="block text-sm font-medium">Price to update</label>
 						<Select value={targetField} onValueChange={handleTargetFieldChange} disabled={isBusy}>
@@ -785,7 +802,8 @@ export function ExcelProductUploadView() {
 										</div>
 									))}
 								</dl>
-								{targetField === "wholesale" && syncRetail && (
+								{groupCode!=="keep" && <p className="text-sm">Set all selected products to <strong>{groupCode==="none"?"Unassigned":groupCode+" · "+(groups.data?.find(g=>g.code===groupCode)?.name ?? "")}</strong>. This replaces previous assignments. {preserveExisting && "Existing prices and offers stay unchanged."}</p>}
+								{targetField === "wholesale" && syncRetail && !preserveExisting && (
 									<p className="text-sm text-muted-foreground">Retail prices will also match the wholesale prices.</p>
 								)}
 								<AlertDialogFooter>
@@ -851,6 +869,11 @@ export function ExcelProductUploadView() {
 
 							<div className="flex flex-wrap items-center gap-2">
 								<span className="text-sm text-muted-foreground">Select</span>
+								{groupCode !== "keep" && <Button type="button" size="sm" variant="outline"
+									disabled={isBusy || comparedRows.length === counts.new}
+									onClick={() => setSelectedSkus(new Set(comparedRows.filter(row => row.existingProductId).map(row => row.sku)))}>
+									All existing ({comparedRows.length - counts.new})
+								</Button>}
 								<Button
 									type="button"
 									variant="outline"

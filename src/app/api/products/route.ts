@@ -1,4 +1,6 @@
+import { catalogGroups, groupsReady } from "@/lib/orders/group-storage";
 import crypto from 'node:crypto';
+import { assignGroup, currentGroup } from '@/lib/product-groups';
 import { requireAdmin, requirePermission } from '@/lib/session';
 import { NextRequest, NextResponse } from 'next/server';
 import { db, getTxDb } from '@/db';
@@ -24,6 +26,9 @@ export async function GET(req: NextRequest) {
     const status = searchParams.get('status');
 
     const conditions = [];
+    const group = isAdmin ? searchParams.get("group") : null;
+    const groupCode = currentGroup(sql`${products.id}`);
+    if (group && group !== "all") conditions.push(group === "none" ? sql`${groupCode} is null` : sql`${groupCode} = ${group}`);
 
     if (isAdmin && searchParams.has('facets')) {
       const [categories, models] = await Promise.all([
@@ -136,7 +141,11 @@ export async function GET(req: NextRequest) {
       },
     });
 
+    const codes = new Map(group && productRows.length ? (await db.execute<{id:string;code:string|null}>(sql`
+      select id,${groupCode} as code from products where ${inArray(products.id,productRows.map(p=>p.id))}`)).rows.map(p=>[p.id,p.code]) : []);
     // Format for frontend
+    const counter = searchParams.has("counterGroups") && productRows.length && await groupsReady(db)
+      ? await catalogGroups(db, productRows.map(p => p.id)) : null;
     const formatted = productRows.map((p) => {
 
       const activeScheme = p.tradeSchemes?.[0]
@@ -156,6 +165,8 @@ export async function GET(req: NextRequest) {
       return {
         id: p.id,
         sku: p.sku,
+        ...(counter ? {offerGroup: counter.get(p.id) ?? null} : {}),
+        ...(group ? {groupCode:codes.get(p.id) ?? "none"} : {}),
         name: p.name,
         brand: p.brand,
         category: p.category,
@@ -249,6 +260,7 @@ export async function POST(req: NextRequest) {
         status: count === 0 ? 'Out of Stock' : count <= Number(lowStockThreshold) ? 'Low Stock' : 'In Stock',
         isFixedRate: Boolean(isFixedRate),
       });
+      await assignGroup(db,[productId],body.groupCode);
     });
 
     return NextResponse.json({

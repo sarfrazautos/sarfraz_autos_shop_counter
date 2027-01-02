@@ -3,6 +3,7 @@ export type OrderType = "Wholesale" | "Retail" | "Both";
 export type OrderStatus = "Completed" | "Pending" | "In-Progress" | "Cancelled";
 
 export interface OrderItem {
+	groupLine?: import("@/lib/orders/group-discounts").GroupLine;
 	name: string;
 	subLabel?: string; // e.g. "STANDARD" or "70CC"
 	quantity: number;

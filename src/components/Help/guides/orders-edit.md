@@ -3,6 +3,8 @@
 
 Open Orders & Sales and choose Edit on the original invoice.
 
+On bills saved with Group discounts, items and discounts are locked. Use Sale Returns for returned goods. The item editing instructions below apply to ordinary bills.
+
 ## Steps and controls
 
 1. Verify the invoice number and customer. Compare the saved items with the actual sale.

@@ -1,4 +1,5 @@
 import type { OrderRecord } from "@/components/Orders/types";
+import { groupLabel, summarizeGroups } from "@/lib/orders/group-discounts";
 import type { PurchaseRecord } from "@/components/Purchases/types";
 import {
 	BRAND_NAME_WITH_BRANCH,
@@ -210,6 +211,7 @@ export async function downloadSaleInvoicePdf(
 			Boolean(it.subLabel && /Fixed\s*Rate/i.test(it.subLabel));
 		const cleanSub = (it.subLabel || "").replace(/\s*•?\s*Fixed\s*Rate/gi, "").trim();
 		const tags = [
+			it.groupLine?.code === "none" ? "" : it.groupLine?.code,
 			cleanSub,
 			it.isNetScheme ? "Net Scheme" : "",
 			isFixed ? "Fixed" : "",
@@ -222,7 +224,9 @@ export async function downloadSaleInvoicePdf(
 		if (freeUnits > 0 && it.quantity > 0) {
 			effectiveRate = Number(((finalRate * it.quantity) / (it.quantity + freeUnits)).toFixed(2));
 		}
-		if (discountRatio > 0 && !isFixed) {
+		if (it.groupLine) {
+			effectiveRate = Number(((it.groupLine.gross - it.groupLine.discount) / (it.quantity + freeUnits)).toFixed(2));
+		} else if (discountRatio > 0 && !isFixed) {
 			effectiveRate = Number((effectiveRate * (1 - discountRatio)).toFixed(2));
 		}
 		const rateText =
@@ -258,7 +262,6 @@ export async function downloadSaleInvoicePdf(
 		headStyles: { fillColor: [24, 24, 27], textColor: 255, fontStyle: "bold", fontSize: 8.5 },
 		columnStyles: {
 			0: { halign: "center", cellWidth: 10 },
-			1: { cellWidth: 96 },
 			2: { halign: "center", cellWidth: 16, fontStyle: "bold" },
 			3: { halign: "right", cellWidth: 32 },
 			4: { halign: "right", cellWidth: 28, fontStyle: "bold" },
@@ -274,6 +277,15 @@ export async function downloadSaleInvoicePdf(
 		},
 	});
 
+	const groupRows = summarizeGroups(order.items.flatMap(item => item.groupLine ? [item.groupLine] : []));
+	if (groupRows.length) autoTable(doc, {
+		startY: (doc as unknown as {lastAutoTable:{finalY:number}}).lastAutoTable.finalY + 3,
+		head: [["Group", "Gross", "Eligible", "Rate", "Discount", "Net"]],
+		body: groupRows.map(g => [pdfSafeText(groupLabel(g)),g.gross.toFixed(2),g.eligible.toFixed(2),g.percent+"%",g.discount.toFixed(2),g.net.toFixed(2)]),
+		styles: {fontSize: 8, halign:"right"},
+		columnStyles: {0:{halign:"left"}},
+		headStyles: {fillColor:[50,50,50]},
+	});
 	const afterTableY = (doc as unknown as { lastAutoTable?: { finalY: number } }).lastAutoTable?.finalY || 120;
 	let summaryY = afterTableY + 6;
 	if (summaryY > 235) {

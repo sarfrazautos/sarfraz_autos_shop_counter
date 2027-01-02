@@ -98,6 +98,7 @@ export function OrderEditDialog({
 	const [orderStatus, setOrderStatus] = useState<OrderStatus>("Completed");
 	const [paymentMethod, setPaymentMethod] = useState("Cash on Counter");
 	const [items, setItems] = useState<EditableOrderItem[]>([]);
+	const grouped = !!order?.items.some(item => item.groupLine);
 	const [discountMode, setDiscountMode] = useState<"fixed" | "percent">("fixed");
 	const [discountInput, setDiscountInput] = useState<string>("0");
 	const [shippingCharges, setShippingCharges] = useState(0);
@@ -469,7 +470,7 @@ export function OrderEditDialog({
 				changeReturned: totalReceived > netBill ? totalReceived - netBill : 0,
 				netBalanceAdded: balanceDue,
 				remarks: remarks.trim(),
-				items: items.map((it) => ({
+				items: grouped ? undefined : items.map((it) => ({
 					id: it.id,
 					productId: it.productId,
 					name: it.name,
@@ -633,7 +634,7 @@ export function OrderEditDialog({
 						<div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
 							<div className="rounded-xl border bg-card p-3.5 shadow-xs space-y-1.5">
 								<label className="text-xs font-semibold text-muted-foreground">Pricing Tier:</label>
-								<Select value={orderType} onValueChange={(val) => setOrderType(val as OrderType)}>
+								<Select disabled={grouped} value={orderType} onValueChange={(val) => setOrderType(val as OrderType)}>
 									<SelectTrigger className="h-8 text-xs font-bold w-full">
 										<SelectValue />
 									</SelectTrigger>
@@ -661,7 +662,8 @@ export function OrderEditDialog({
 						</div>
 
 						{/* 3. ORDER ITEMS & PRODUCT SEARCH */}
-						<div className="rounded-xl border bg-card p-4 sm:p-5 shadow-xs space-y-3.5">
+						{grouped && <p className="text-sm text-muted-foreground">Group prices and items are locked. Use Sale Returns for corrections.</p>}
+						<fieldset disabled={grouped} className="rounded-xl border bg-card p-4 sm:p-5 shadow-xs space-y-3.5">
 							<div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
 								<h4 className="text-xs font-bold uppercase tracking-wider text-muted-foreground flex items-center gap-2 shrink-0">
 									<Package className="size-4 text-primary" />
@@ -960,7 +962,7 @@ export function OrderEditDialog({
 									</tbody>
 								</table>
 							</div>
-						</div>
+						</fieldset>
 
 						{/* 4. FINANCIALS & PAYMENT ADJUSTMENTS */}
 						<div className="rounded-xl border bg-card p-4 sm:p-5 shadow-xs space-y-4">
@@ -968,7 +970,7 @@ export function OrderEditDialog({
 								<Banknote className="size-4 text-primary" />
 								Bill & Payment Channels
 							</h4>
-							{fixedSubtotal > 0 && (
+							{!grouped && fixedSubtotal > 0 && (
 								<div className="flex items-center justify-between text-[11px] bg-amber-500/10 border border-amber-500/30 rounded-lg px-2.5 py-1 text-amber-800 dark:text-amber-300 font-semibold">
 									<span className="flex items-center gap-1">
 										<Lock className="size-3" />
@@ -989,7 +991,7 @@ export function OrderEditDialog({
 								</div>
 
 								{/* Discount Switch */}
-								<div className="space-y-1">
+								<div inert={grouped} className="space-y-1">
 									<div className="flex items-center justify-between">
 										<label className="text-xs font-semibold text-muted-foreground">Discount:</label>
 										<div className="flex items-center bg-muted/80 p-0.5 rounded-lg border border-border/60">

@@ -1,4 +1,5 @@
 "use client";
+import { GroupSelect } from "./product-groups";
 
 import { useState, useEffect, useRef } from "react";
 import { useQueryClient } from "@tanstack/react-query";
@@ -92,6 +93,7 @@ export function AddProductForm() {
 	const queryClient = useQueryClient();
 	// Core form fields
 	const [productName, setProductName] = useState("");
+	const [groupCode,setGroupCode]=useState("none");
 	const [listingType, setListingType] = useState<ProductType>("Wholesale");
 	const [brandName, setBrandName] = useState("Crown");
 	const [category, setCategory] = useState<ProductCategory>("Engine & Transmission");
@@ -198,6 +200,7 @@ export function AddProductForm() {
 		try {
 			const { createProduct } = await import("@/lib/api/products/products-api");
 			await createProduct({
+				groupCode: groupCode==="none" ? undefined : groupCode,
 				name: productName,
 				sku,
 				brand: brandName,
@@ -268,6 +271,7 @@ export function AddProductForm() {
 					<Card className="gap-4 p-5">
 						<div className="flex flex-wrap items-center justify-between gap-2">
 							<h2 className="flex items-center gap-2 font-semibold"><Package className="size-4 text-primary" />Product details</h2>
+							<GroupSelect value={groupCode} onChange={setGroupCode}/>
 							<Badge variant="outline" className="font-mono text-muted-foreground">SKU {sku}</Badge>
 						</div>
 						<label className="space-y-2 text-sm font-medium">

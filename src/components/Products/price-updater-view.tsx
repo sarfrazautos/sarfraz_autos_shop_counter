@@ -1,4 +1,5 @@
 "use client";
+import { GroupSelect } from "./product-groups";
 
 import { useState, useMemo } from "react";
 import Link from "next/link";
@@ -114,9 +115,11 @@ export function PriceUpdaterView() {
 	const [selectedBrand, setSelectedBrand] = useState<string>("all");
 	const [selectedModel, setSelectedModel] = useState<string>("all");
 	const [selectedType, setSelectedType] = useState<string>("all");
+	const [group,setGroup] = useState("all");
 
 	// Applied Filters (only updated when user clicks the Preview button)
 	const [appliedFilters, setAppliedFilters] = useState({
+		group:"all",
 		searchQuery: "",
 		minPrice: "",
 		maxPrice: "",
@@ -162,6 +165,7 @@ export function PriceUpdaterView() {
 		enabled:isPreviewActive,
 		queryFn:({signal})=>catalogPage(new URLSearchParams({
 			pricing:"1",page:String(currentPage),search:appliedFilters.searchQuery,
+			...(appliedFilters.group !== "all" ? { group:appliedFilters.group } : {}),
 			min:appliedFilters.minPrice,max:appliedFilters.maxPrice,category:appliedFilters.selectedCategory,
 			bikeModel:appliedFilters.selectedModel,type:appliedFilters.selectedType,brand:appliedFilters.selectedBrand
 		}),signal)
@@ -212,8 +216,10 @@ export function PriceUpdaterView() {
 		setSelectedBrand("all");
 		setSelectedModel("all");
 		setSelectedType("all");
+		setGroup("all");
 		setSearchQuery("");
 		setAppliedFilters({
+			group:"all",
 			searchQuery: "",
 			minPrice: "",
 			maxPrice: "",
@@ -246,6 +252,7 @@ export function PriceUpdaterView() {
 			selectedBrand,
 			selectedModel,
 			selectedType,
+			group,
 		});
 		setCurrentPage(1);
 		setIsPreviewActive(true);
@@ -345,8 +352,9 @@ export function PriceUpdaterView() {
 			)}
 			<div className="grid gap-4 @5xl:grid-cols-[minmax(0,1.6fr)_minmax(360px,1fr)]">
 				<Card className="min-w-0 gap-4 p-5">
-					<div className="flex items-center justify-between gap-2">
+					<div className="flex flex-wrap items-center justify-between gap-2">
 						<h2 className="flex items-center gap-2 font-semibold"><Filter className="size-4 text-primary" />Product filters</h2>
+						<GroupSelect filter value={group} onChange={v=>{setGroup(v);setIsPreviewActive(false);setSelectedIds([]);saveRows([])}}/>
 						<Button variant="ghost" size="sm" onClick={handleResetFilters}><RotateCcw /> Reset</Button>
 					</div>
 					<div className="relative">

@@ -1,5 +1,7 @@
 "use client";
 
+import { groupQuote, groupLabel } from "@/lib/orders/group-discounts";
+import { Checkbox as GroupToggle } from "@/components/ui/checkbox";
 import { allocateCash } from "@/lib/orders/cash-allocation";
 import { saleIssue } from "@/lib/payment-checks";
 import { useState, useEffect, useMemo, useRef } from "react";
@@ -56,7 +58,8 @@ import { CartLine } from "./cart-line";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
-import { canOverrideScheme } from "@/lib/scheme-permission";
+import { canOverrideScheme, counterAccess, GROUP_OVERRIDE, VIEW_POINTS } from "@/lib/scheme-permission";
+import { CounterPoints } from "./counter-points";
 import { Input } from "@/components/ui/input";
 import { Calendar } from "@/components/ui/calendar";
 import {
@@ -290,6 +293,8 @@ export function CounterView() {
 	// Branch selection with localStorage persistence
 	const activeBranchId: BranchId = "main";
 	const [isStaffUser, setIsStaffUser] = useState(true);
+	const [allowGroupOverride, setAllowGroupOverride] = useState(false);
+	const [showPoints, setShowPoints] = useState(false);
 	const [allowSchemeOverride, setAllowSchemeOverride] = useState(false);
 	const [orderDate, setOrderDate] = useState<string>("");
 	const [isDatePickerOpen, setIsDatePickerOpen] = useState(false);
@@ -317,6 +322,8 @@ export function CounterView() {
 				if (res?.success && res.user) {
 					setIsStaffUser(res.user.userType !== "admin");
 					setAllowSchemeOverride(canOverrideScheme(res.user));
+					setAllowGroupOverride(counterAccess(res.user, GROUP_OVERRIDE));
+					setShowPoints(counterAccess(res.user, VIEW_POINTS));
 				}
 			})
 			.catch(() => {});
@@ -424,12 +431,14 @@ export function CounterView() {
 			{
 				search: debouncedSearchQuery,
 				branchId: activeBranchId,
+				counterGroups: true,
 				bikeModel: selectedBikeModel !== "All Models" ? selectedBikeModel : undefined,
 				category: selectedCategory !== "All" ? selectedCategory : undefined,
 			},
 		],
 		queryFn: () =>
 			fetchProducts({
+				counterGroups: true,
 				search: debouncedSearchQuery,
 				branchId: activeBranchId,
 				bikeModel: selectedBikeModel !== "All Models" ? selectedBikeModel : undefined,
@@ -445,6 +454,9 @@ export function CounterView() {
 
 	// Financials & Register
 	const [discountMode, setDiscountMode] = useState<"fixed" | "percent">("percent");
+	const [grouped, setGrouped] = useState(false);
+	const [rates, setRates] = useState<Record<string,string>>({});
+	const resetGroups = () => { setGrouped(false); setRates({}); };
 	const [discountInput, setDiscountInput] = useState<string>("0");
 	const [shippingOrFitting, setShippingOrFitting] = useState<number>(0);
 	const [cashReceived, setCashReceived] = useState<number>(0);
@@ -555,6 +567,8 @@ export function CounterView() {
 			const newItem: CounterCartItem = {
 				id: `cart-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
 				productId: product.id,
+				offerGroup: product.offerGroup,
+				catalogFixed: !!product.isFixedRate,
 				sku: product.sku,
 				name: product.name,
 				bikeModel: targetModel,
@@ -750,6 +764,7 @@ export function CounterView() {
 	};
 
 	const removeItem = (id: string) => {
+		if (cart.length === 1) resetGroups();
 		setCart((prev) => prev.filter((item) => item.id !== id));
 	};
 
@@ -758,6 +773,7 @@ export function CounterView() {
 		setSelectedCourierId(couriers[0]?.id ?? "");
 		setCourierDeductionPct(Number(couriers[0]?.defaultDeductionPercent ?? 4));
 		setCart([]);
+		resetGroups();
 		setCustomer(DEFAULT_WALKIN_CUSTOMER);
 		setSearchQuery("");
 		setDebouncedSearchQuery("");
@@ -798,6 +814,7 @@ export function CounterView() {
 		if (cart.length === 0) return;
 		if (confirm("Clear current counter cart?")) {
 			setCart([]);
+			resetGroups();
 			setDiscountMode("percent");
 			setDiscountInput("0");
 			setShippingOrFitting(0);
@@ -832,7 +849,7 @@ export function CounterView() {
 	const fixedSubtotal = subtotal - discountableSubtotal;
 
 	// Auto-calculated Counter Discount (supports Flat PKR or Percentage % — % applies ONLY to non-fixed items)
-	const discountValue = useMemo(() => {
+	const normalDiscount = useMemo(() => {
 		const raw = parseFloat(discountInput.replace(/[^0-9.]/g, "")) || 0;
 		if (discountMode === "percent") {
 			return Math.min(
@@ -842,6 +859,12 @@ export function CounterView() {
 		}
 		return Math.min(subtotal, Math.max(0, raw));
 	}, [subtotal, discountableSubtotal, discountMode, discountInput]);
+	const quote = groupQuote(cart.map(item => ({
+		gross: item.rate * item.quantity,
+		group: item.offerGroup ?? undefined,
+		excluded: !!(item.catalogFixed || item.isFixedRate || item.isSchemeActive),
+	})), !allowGroupOverride ? {} : Object.fromEntries(Object.entries(rates).map(([code,value]) => [code, Number(value)])));
+	const discountValue = grouped ? quote.discount : normalDiscount;
 
 	const handleSwitchDiscountToPercent = () => {
 		if (discountMode === "percent") return;
@@ -1232,6 +1255,7 @@ export function CounterView() {
 				}),
 				subtotalAmount: subtotal,
 				discountAmount: discountValue,
+				groupDiscounts: grouped ? quote.lines : undefined,
 				shippingCharges: shippingOrFitting,
 				totalAmount: netBill,
 				cashReceived: registerPaymentMode === "cash" || registerPaymentMode === "split" ? cashReceived : 0,
@@ -1550,7 +1574,7 @@ export function CounterView() {
 													? Number((prod.retailPrice || prod.price * 1.15).toFixed(2))
 													: prod.price;
 											const activeCatalogPct =
-												discountMode === "percent"
+												!grouped && discountMode === "percent"
 													? Math.min(100, Math.max(0, parseFloat(discountInput.replace(/[^0-9.]/g, "")) || 0))
 													: 0;
 											const discountedDisplayPrice =
@@ -1766,7 +1790,7 @@ export function CounterView() {
 												branch={currentBranch.shortName}
 												stock={product ? getBranchStock(product) : item.branchStock}
 												scheme={calculateItemScheme(item)}
-												discountRatio={discountableSubtotal > 0 && discountValue > 0
+												discountRatio={grouped ? quote.lines[index].discount / (quote.lines[index].gross || 1) : discountableSubtotal > 0 && discountValue > 0
 													? Math.min(1, discountValue / discountableSubtotal) : 0}
 												readOnlyRate={isStaffUser}
 												editableBonus={editableBonus}
@@ -1839,13 +1863,14 @@ export function CounterView() {
 						<div className="space-y-3 pt-1">
 							<div className="space-y-1">
 								<div className="flex items-center justify-between text-[11px] font-semibold text-muted-foreground">
-									<span>Select Registered Khata Customer:</span>
-									<Link
+									<span>Registered customer</span>
+									{showPoints && customer.id && customer.id !== "walkin" && <CounterPoints key={customer.id} id={customer.id} name={customer.name} />}
+									{!isStaffUser && <Link
 										href="/dashboard/ledger"
 										className="text-[10px] text-foreground underline underline-offset-2 decoration-muted-foreground/70 hover:decoration-foreground flex items-center gap-0.5 hover:gap-1.5 transition-all font-bold"
 									>
 										Open Ledgers <ArrowRight className="size-2.5" />
-									</Link>
+									</Link>}
 								</div>
 								<CustomerSearchSelect
 									selectedCustomerId={customer.id}
@@ -2057,7 +2082,7 @@ export function CounterView() {
 								</span>
 							</div>
 
-							{fixedSubtotal > 0 && (
+							{!grouped && fixedSubtotal > 0 && (
 								<div className="flex items-center justify-between py-1 px-2 rounded-lg bg-amber-500/10 border border-amber-500/30 text-[11px]">
 									<span className="text-amber-800 dark:text-amber-300 font-semibold flex items-center gap-1">
 										<Lock className="size-3" />
@@ -2069,6 +2094,45 @@ export function CounterView() {
 								</div>
 							)}
 
+							{cart.length > 0 && cart.every(item => item.offerGroup !== undefined) && (
+								<label className="flex items-center gap-2 font-medium">
+									<GroupToggle checked={grouped} onCheckedChange={value => setGrouped(value === true)} />
+									Group discounts
+								</label>
+							)}
+							{grouped ? <div className="divide-y rounded-xl border bg-muted/20 px-3">
+								{quote.groups.map(row => (
+									<div key={row.code} className="space-y-1 py-3 text-xs tabular-nums">
+										<div className="flex flex-wrap items-center justify-between gap-2">
+											<strong className="break-words text-sm">{groupLabel(row)}</strong>
+											{allowGroupOverride && row.eligible > 0 ? <div className="flex items-center gap-1">
+												<Input aria-label={row.code+" discount percent"} inputMode="decimal"
+													className="h-8 w-20 text-right" placeholder="0"
+													value={rates[row.code] ?? (row.percent || "")}
+													onFocus={e => e.target.select()}
+													onChange={e => {
+														const value = e.target.value;
+														if (/^(?:\d{1,3}(?:\.\d{0,2})?|\.\d{1,2})?$/.test(value) && Number(value) <= 100)
+															setRates(prev => ({...prev,[row.code]:value}));
+													}} /> %
+												<Button type="button" size="xs" variant="outline"
+													onClick={() => setRates(prev => ({...prev,[row.code]:""}))}>Off</Button>
+											</div> : <span>{row.eligible ? row.percent+"%" : "Excluded"}</span>}
+										</div>
+										<div className="flex justify-between gap-2 text-muted-foreground">
+											<span>Eligible Rs. {row.eligible.toLocaleString()}</span>
+											<span>− Rs. {row.discount.toLocaleString()}</span>
+										</div>
+										<div className="flex justify-between gap-2">
+											<span>Gross Rs. {row.gross.toLocaleString()}</span>
+											<strong>Net Rs. {row.net.toLocaleString()}</strong>
+										</div>
+									</div>
+								))}
+								<div className="flex justify-between py-3 font-medium">
+									Total discount <span>− Rs. {discountValue.toLocaleString()}</span>
+								</div>
+							</div> : (
 							<div className="space-y-1">
 								<div className="flex flex-wrap items-center justify-between gap-2">
 									<div className="flex items-center gap-2">
@@ -2108,6 +2172,7 @@ export function CounterView() {
 									</div>
 								)}
 							</div>
+							)}
 
 							<label className="flex items-center justify-between gap-2">
 								<span className="text-muted-foreground">Fitting / packing / delivery</span>

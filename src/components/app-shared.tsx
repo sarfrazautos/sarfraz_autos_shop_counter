@@ -78,6 +78,11 @@ export const navGroups: SidebarNavGroup[] = [
 						icon: <FileSpreadsheet className="size-4" />,
 					},
 					{
+						title: "Product Groups",
+						path: "/dashboard/product-groups",
+						icon: <Package className="size-4" />,
+					},
+					{
 						title: "Price Updater",
 						path: "/dashboard/products/price-updater",
 						icon: <BadgeDollarSign className="size-4" />,

@@ -1,4 +1,6 @@
-import { canOverrideScheme } from "@/lib/scheme-permission";
+import { captureRewards } from "@/lib/orders/rewards";
+import { invoiceGroups, verifyGroups, saveGroups } from "@/lib/orders/group-storage";
+import { canOverrideScheme, counterAccess, GROUP_OVERRIDE } from "@/lib/scheme-permission";
 import { allocateCash } from '@/lib/orders/cash-allocation';
 import { claimPayment, paymentKeys, PaymentConflict } from '@/lib/payment-claims';
 import { saleIssue, salePaymentMismatch } from "@/lib/payment-checks";
@@ -128,6 +130,7 @@ export async function GET(req: NextRequest) {
     const txByOrderId = new Map(orderLedgerTxs.map((tx) => [tx.orderId, tx]));
     const custById = new Map(orderCustomers.map((c) => [c.id, c]));
 
+    const groupLines = await invoiceGroups(db, orderIds);
     const formatted = orderRows.map((o) => {
       const itemsList = o.items.map((i) => {
         const freeQuantity = Number((i as { freeQuantity?: number }).freeQuantity) || 0;
@@ -135,6 +138,7 @@ export async function GET(req: NextRequest) {
         const standardRate = sch?.netSchemeRate ? Number(i.unitRate) : Number(i.unitRate);
         return {
           id: i.id,
+          groupLine: groupLines.get(i.id),
           productId: i.productId,
           name: i.productName,
           subLabel: `${i.sku} | ${i.bikeModel}`,
@@ -508,6 +512,11 @@ export async function POST(req: NextRequest) {
 
     // 6. Execute all writes atomically in a real ACID transaction (allows minus stock)
     return await saveOnce(req, body, authCheck.user.email, [effectiveOrderDate], async (tx) => {
+      const request = parsed.data.groupDiscounts;
+      const groupLines = request ? await verifyGroups(tx, itemRecords, request, cleanDiscount, counterAccess(authCheck.user, GROUP_OVERRIDE)) : null;
+      if (request && !groupLines) return NextResponse.json({
+        success: false, error: "Group discounts changed. Reload products and check the bill."
+      }, {status: 409});
       await claimPayment(tx, orderId, keys);
       for (const [prodId, needed] of stockNeededByProduct.entries()) {
         await tx
@@ -582,6 +591,8 @@ export async function POST(req: NextRequest) {
         ...line, saleUnitCost: sql`fifo_issue(${line.productId},${orderId},${line.id},${line.quantity + line.freeQuantity})`,
       })));
 
+      if (groupLines) await saveGroups(tx, orderId, itemRecords, groupLines);
+      if (targetCustomerId !== "walkin") await captureRewards(tx, orderId);
       if (cleanOnline > 0 && bankAccountId) {
         await recordBankTransaction(tx, {
           bankAccountId,
@@ -702,7 +713,7 @@ export async function POST(req: NextRequest) {
         data: {
           orderId,
           invoiceNumber,
-          lines: itemRecords.map(i => ({ rate: Number(i.unitRate), total: Number(i.lineTotal), freeQuantity: i.freeQuantity })),
+          lines: itemRecords.map((i,index) => ({ groupLine: groupLines?.[index], rate: Number(i.unitRate), total: Number(i.lineTotal), freeQuantity: i.freeQuantity })),
           cashReceived: cleanCash,
           onlineReceived: cleanOnline,
           subtotalAmount: computedSubtotal,

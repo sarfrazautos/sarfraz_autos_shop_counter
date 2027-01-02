@@ -63,7 +63,7 @@ export async function fetchOrderById(id: string): Promise<{ success: boolean; da
 
 export async function createOrder(payload: any): Promise<{
   success: boolean;
-  data: { orderId: string; lines: { rate: number; total: number; freeQuantity: number }[]; subtotalAmount: number; discountAmount: number; shippingCharges: number; cashReceived: number; onlineReceived: number; invoiceNumber: string; totalAmount: number; openingBalance?: number; appliedToDues?: number; changeReturned?: number; netBalanceAdded?: number };
+  data: { orderId: string; lines: { groupLine?: import("@/lib/orders/group-discounts").GroupLine; rate: number; total: number; freeQuantity: number }[]; subtotalAmount: number; discountAmount: number; shippingCharges: number; cashReceived: number; onlineReceived: number; invoiceNumber: string; totalAmount: number; openingBalance?: number; appliedToDues?: number; changeReturned?: number; netBalanceAdded?: number };
   message?: string;
 }> {
   const res = await submitOnce('/api/orders', {

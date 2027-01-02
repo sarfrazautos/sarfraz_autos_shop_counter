@@ -1,3 +1,4 @@
+import { VIEW_POINTS } from '@/lib/scheme-permission';
 import { NextResponse } from 'next/server';
 import type { NextRequest } from 'next/server';
 import { getAdminSession, getDefaultLandingPath, verifyRiderDeviceToken } from '@/lib/session';
@@ -39,6 +40,7 @@ function isStaffApiAllowed(pathname: string, method: string, allowedPages: strin
   if (pathname === '/api/products') {
     return method === 'GET' && (hasCounter || hasOrders || hasReturns || hasSchemes);
   }
+  if (pathname === '/api/counter-points') return method === 'GET' && hasCounter && allowedPages.includes(VIEW_POINTS);
   if (pathname === '/api/customers') {
     if (method === 'POST') return hasCounter;
     return method === 'GET' && (hasCounter || hasOrders || hasReturns);

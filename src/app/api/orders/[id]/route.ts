@@ -1,3 +1,5 @@
+import { captureRewards } from "@/lib/orders/rewards";
+import { invoiceGroups } from "@/lib/orders/group-storage";
 import { allocateCash } from '@/lib/orders/cash-allocation';
 import { claimPayment, paymentKeys, PaymentConflict } from '@/lib/payment-claims';
 import { saleIssue, salePaymentMismatch } from "@/lib/payment-checks";
@@ -132,6 +134,7 @@ export async function GET(
       ? Number((Number(custRec.currentBalance || 0) - Number(o.netBalanceAdded || 0)).toFixed(2))
       : 0;
 
+    const groupLines = await invoiceGroups(db,[o.id]);
     const itemsList = o.items.map((i) => {
       const freeQuantity = Number((i as any).freeQuantity) || 0;
       const sch = schemeByProdId.get(i.productId);
@@ -142,6 +145,7 @@ export async function GET(
 
       return {
         id: i.id,
+        groupLine: groupLines.get(i.id),
         productId: i.productId,
         name: i.productName,
         subLabel: `${i.sku} | ${i.bikeModel}`,
@@ -286,6 +290,23 @@ export async function PATCH(
       }
       if ((lockCheck.rows[0] as { version: string }).version !== patch.editVersion)
         throw new Error("CONFLICT:Another user changed this invoice. Reload and review it before saving.");
+      if ((patch.items || patch.discountAmount !== undefined) && (await invoiceGroups(tx,[existing.id])).size) {
+        const remaining = [...existing.items];
+        const changed = patch.items && (patch.items.length !== remaining.length || patch.items.some(item => {
+          const index = remaining.findIndex(old => old.productId === item.productId && old.quantity === item.quantity &&
+            (item.unitRate === undefined || Number(old.unitRate) === item.unitRate) &&
+            (item.freeQuantity === undefined || old.freeQuantity === item.freeQuantity) &&
+            (item.isFixedRate === undefined || old.isFixedRate === item.isFixedRate) &&
+            (item.isSchemeApplied === undefined || old.isSchemeApplied === item.isSchemeApplied) &&
+            (item.pricingTier === undefined || old.pricingTier === item.pricingTier));
+          if (index < 0) return true;
+          remaining.splice(index,1);
+          return false;
+        }));
+        if (changed || (patch.discountAmount !== undefined && patch.discountAmount !== Number(existing.discountAmount)))
+          throw new Error("BAD_INPUT:Group invoice items and discounts are locked. Use a return for corrections.");
+        patch.items = undefined;
+      }
       await claimPayment(tx, existing.id, keys);
       const latest = await tx.query.orders.findFirst({ where: eq(orders.id, existing.id), with: { items: true } });
       if (!latest || recordSnapshot(latest) !== recordSnapshot(existing))
@@ -407,6 +428,7 @@ export async function PATCH(
 
         await tx.delete(orderItems).where(eq(orderItems.orderId, existing.id));
         await tx.insert(orderItems).values(newItemRows);
+        await captureRewards(tx, existing.id, true);
         itemsCount = newItemRows.length;
       } else if (!isNowCancelled) {
         for (const oldItem of existing.items) {

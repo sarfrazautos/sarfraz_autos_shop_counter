@@ -16,6 +16,12 @@ Create a login and choose exactly which pages a staff member may use.
 2. Orders & Sales gives view and print access. Sale Returns separately allows returns and stock credits. Select only what the staff member needs.
 3. Trade Schemes allows viewing, creating and editing official offers. This is broader than changing free pieces on one bill.
 
+## Group discounts and reward points
+
+1. Select Shop Counter when creating or editing a login. Both extra permissions start off for new staff. Save and have the staff member sign in again.
+2. Change group discounts lets staff change the percentage or press Off for one group on one bill. Without it staff can still use the saved group rates. Normal bill discounts work as before.
+3. View reward points adds Points next to the registered customer at the counter. Staff see totals for their branch. They cannot redeem points, edit rates or open the customer ledger. Earning points works even when this permission is off.
+
 ## Allow Manual Scheme Override
 
 1. Select Shop Counter first. Then enable Allow Manual Scheme Override and save. For an existing account use Edit access. Refresh the counter after permission changes.

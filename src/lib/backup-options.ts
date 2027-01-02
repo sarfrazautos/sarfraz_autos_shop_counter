@@ -18,6 +18,7 @@ export const reports = {
 	customers: ["Customers", "Balances and ledger entries"],
 	vendors: ["Vendors", "Balances and ledger entries"],
 	sales: ["Sales and returns", "Invoices, items, returns and claims"],
+	groups: ["Product groups & points", "Group settings, assignments, invoice discounts and customer points"],
 	purchases: ["Purchases", "Bills and purchased items"],
 	banking: ["Bank accounts", "Balances and transactions"],
 	cash: ["Cash register", "Daily sessions, entries and closing history"],

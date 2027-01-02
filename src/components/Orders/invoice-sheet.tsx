@@ -1,5 +1,6 @@
 "use client";
 
+import { groupText, summarizeGroups } from "@/lib/orders/group-discounts";
 import { InvoiceProfit } from "@/components/Reports/profit";
 import { useEffect, useRef, useState } from "react";
 import Image from "next/image";
@@ -78,7 +79,9 @@ export function expandBillRows(
 		if (freeUnits > 0 && it.quantity > 0) {
 			effectiveRate = Number(((finalRate * it.quantity) / (it.quantity + freeUnits)).toFixed(2));
 		}
-		if (discountRatio > 0 && !isFixedRateItem) {
+		if (it.groupLine) {
+			effectiveRate = Number(((it.groupLine.gross - it.groupLine.discount) / (it.quantity + freeUnits)).toFixed(2));
+		} else if (discountRatio > 0 && !isFixedRateItem) {
 			effectiveRate = Number((effectiveRate * (1 - discountRatio)).toFixed(2));
 		}
 
@@ -92,7 +95,7 @@ export function expandBillRows(
 		// 1. Purchased item line
 		rows.push({
 			qty: it.quantity,
-			name: it.name,
+			name: it.groupLine && it.groupLine.code !== "none" ? `[${it.groupLine.code}] ${it.name}` : it.name,
 			subLabel: cleanSubLabel,
 			originalRate: finalRate,
 			discountedRate: netRateForDisplay,
@@ -193,6 +196,7 @@ export function InvoiceSheet({ order, isOpen, onClose }: InvoiceSheetProps) {
 			? Math.min(1, discountAmount / discountableGross)
 			: 0;
 	const { rows: billRows, totalDeliveredPieces } = expandBillRows(order.items, discountRatio);
+	const groupRows = summarizeGroups(order.items.flatMap(item => item.groupLine ? [item.groupLine] : []));
 	const openingBal = order.openingBalance ?? 0;
 	const shippingCharges = Number(order.shippingCharges || 0);
 	const rawPaidOnOrder = (order.cashReceived || 0) + (order.onlineReceived || 0);
@@ -605,6 +609,7 @@ ${pages
         </td>
       </tr>
 
+      ${groupRows.map(g => `<tr><td colspan="3" dir="ltr" style="font-size:10px;overflow-wrap:anywhere">${escapeHtml(groupText(g))}</td></tr>`).join("")}
       ${
 				discountAmount > 0
 					? `
@@ -613,7 +618,7 @@ ${pages
           -${discountAmount.toLocaleString()}
         </td>
         <td colspan="2" style="text-align: ${isUrdu ? "right" : "left"}; font-size: 11.5px; font-weight: 900;">
-          ${t.discLabel} ${grossSubtotal > 0 ? `(${Math.round((discountAmount / grossSubtotal) * 100)}%)` : ""}
+          ${t.discLabel} ${!groupRows.length && grossSubtotal > 0 ? `(${Math.round((discountAmount / grossSubtotal) * 100)}%)` : ""}
         </td>
       </tr>
       `
@@ -739,7 +744,7 @@ ${pages
 					? `  🎁 *[FREE BONUS]*: +${r.qty}x ${r.name} = FREE`
 					: `• *${r.name}* (${r.qty}x @ Rs.${r.rateDisplay}) = Rs.${r.totalDisplay}`
 			)
-			.join("\n");
+			 .concat(groupRows.map(groupText)).join("\n");
 
 		const message = isUrdu
 			? `*سرفراز آٹوز — سیلز انوائس*\n` +
@@ -1100,14 +1105,14 @@ ${pages
 														</td>
 													</tr>
 
-													{/* Discount if present */}
+													{groupRows.map(g => <tr key={g.code}><td colSpan={3} dir="ltr" className="border border-black p-1 text-xs break-all">{groupText(g)}</td></tr>)}
 													{discountAmount > 0 && (
 														<tr className="border-b border-black">
 															<td className="border border-black p-1 text-right font-mono font-bold text-xs">
 																-{discountAmount.toLocaleString()}
 															</td>
 															<td colSpan={2} className={`border border-black p-1 ${language === "ur" ? "text-right" : "text-left"} text-[10.5px] font-bold`}>
-																<strong>{t.discLabel}</strong> {discountableGross > 0 ? `(${Math.round((discountAmount / discountableGross) * 100)}%)` : ""}
+																<strong>{t.discLabel}</strong> {!groupRows.length && discountableGross > 0 ? `(${Math.round((discountAmount / discountableGross) * 100)}%)` : ""}
 															</td>
 														</tr>
 													)}

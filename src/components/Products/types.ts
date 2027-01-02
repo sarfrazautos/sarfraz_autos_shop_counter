@@ -7,6 +7,8 @@ export type ProductType = "Wholesale" | "Retail" | "Both";
 
 export interface ProductItem {
 	id: string; // e.g. "PRD-101"
+	groupCode?: string;
+	offerGroup?: import("@/lib/orders/group-discounts").OfferGroup | null;
 	sku: string; // e.g. "CRN-CD70-PST"
 	name: string;
 	category: ProductCategory;

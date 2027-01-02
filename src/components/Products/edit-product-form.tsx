@@ -1,4 +1,5 @@
 "use client";
+import { GroupSelect, useGroups } from "./product-groups";
 
 import { useState, useEffect, useRef } from "react";
 import Link from "next/link";
@@ -92,11 +93,14 @@ interface EditProductFormProps {
 }
 
 export function EditProductForm({ productId }: EditProductFormProps) {
+	const groups = useGroups();
+	const [groupCode,setGroupCode]=useState<string>();
 	const queryClient = useQueryClient();
 
 	const { data: remoteData, isLoading, isError } = useQuery({
-		queryKey: queryKeys.products.detail(productId),
-		queryFn: () => fetchProductById(productId),
+		queryKey: [...queryKeys.products.detail(productId),!!groups.data],
+		queryFn: () => fetchProductById(productId,!!groups.data),
+		enabled: !groups.isPending,
 		staleTime: 0,
 		refetchOnMount: "always",
 	});
@@ -228,6 +232,7 @@ export function EditProductForm({ productId }: EditProductFormProps) {
 
 		try {
 			await updateProduct(productId, {
+				groupCode: groupCode === loadedProduct?.groupCode ? undefined : groupCode,
 				name: productName,
 				brand: brandName,
 				sku,
@@ -267,7 +272,7 @@ export function EditProductForm({ productId }: EditProductFormProps) {
 	const retailMarginPercent = costPrice > 0 ? Math.round((retailProfit / costPrice) * 100) : 0;
 	const wholesaleMarginPercent = costPrice > 0 ? Math.round((wholesaleProfit / costPrice) * 100) : 0;
 
-	if (isLoading && !loadedProduct) {
+	if ((groups.isPending || isLoading) && !loadedProduct) {
 		return <Card role="status" className="items-center py-16 text-sm text-muted-foreground"><Spinner />Loading product...</Card>;
 	}
 
@@ -321,6 +326,7 @@ export function EditProductForm({ productId }: EditProductFormProps) {
 					<Card className="gap-4 p-5">
 						<div className="flex flex-wrap items-center justify-between gap-2">
 							<h2 className="flex items-center gap-2 font-semibold"><Package className="size-4 text-primary" />Product details</h2>
+							<GroupSelect value={groupCode ?? loadedProduct?.groupCode ?? "none"} onChange={setGroupCode}/>
 							<Badge variant="outline" className="font-mono text-muted-foreground">SKU {sku}</Badge>
 						</div>
 						<label className="space-y-2 text-sm font-medium">

@@ -13,6 +13,7 @@ const files = [
   "auth",
   "help",
   "products",
+  "product-groups",
   "products-add",
   "products-edit",
   "products-upload",

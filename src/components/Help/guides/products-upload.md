@@ -3,6 +3,12 @@
 
 Update a price list or create catalog items. Use Import stock from Excel for a delivery with quantities.
 
+## Assign a price list to a group
+
+1. Under Import settings choose Product group. For example, choose A for a Crown list. Keep current groups leaves existing assignments alone.
+2. Select New for new items or All existing for matching products. Leave Also update existing prices and offers off to change only the group on existing products.
+3. Check the selected count across filters and confirm. Check the group filter in All Products. Earlier saved invoices keep their original group details.
+
 ## Steps and controls
 
 1. Choose XLSX, XLS or CSV with ITEM CODE, MODEL, NAME and CP. CP is the price column. Choose which price to update.

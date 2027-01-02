@@ -20,7 +20,7 @@ import { UsersIcon, BellIcon, LifeBuoyIcon, LogOutIcon, Loader2 } from "lucide-r
 import { toast } from "@/components/ui/toast";
 import { logoutAdminAction } from "@/app/actions/auth-actions";
 
-export function NavUser() {
+export function NavUser({ showNotifications }: { showNotifications: boolean }) {
 	const [isLoggingOut, setIsLoggingOut] = useState(false);
 	const [user, setUser] = useState<{ name: string; email: string; avatar: string }>({
 		name: "Account",
@@ -102,6 +102,7 @@ export function NavUser() {
 					</DropdownMenuItem>
 				</DropdownMenuGroup>
 				<DropdownMenuSeparator />
+				{showNotifications && <>
 				<DropdownMenuGroup>
 					<DropdownMenuItem render={<Link href="/dashboard/notifications" />} nativeButton={false}>
 						<BellIcon />
@@ -109,6 +110,7 @@ export function NavUser() {
 					</DropdownMenuItem>
 				</DropdownMenuGroup>
 				<DropdownMenuSeparator />
+				</>}
 				<DropdownMenuGroup>
 					<DropdownMenuItem render={<Link href="/dashboard/help" />} nativeButton={false}>
 						<LifeBuoyIcon />

@@ -3,6 +3,11 @@
 
 Record goods coming back or a warranty claim. The purple background helps distinguish this screen from sales.
 
+## Returns and reward points
+
+1. Select the original invoice. Each product uses its saved discount. A discount on Group A does not reduce a refund for Group B.
+2. Linked refunds reduce the original sale’s net value and points. A stock replacement keeps the points. Check Customer Ledgers → Groups & points after saving.
+
 ## Steps and controls
 
 1. Find the original invoice and verify the customer. Select the returned products and quantities.

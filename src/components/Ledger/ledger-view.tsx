@@ -1,4 +1,5 @@
 "use client";
+import { GroupLedger } from "./group-ledger";
 import { amountIssue, receiptIssue } from "@/lib/payment-checks";
 import { correctionFetch } from "@/lib/api/correction";
 
@@ -941,6 +942,7 @@ export function LedgerView() {
 							setNewOpeningBal(currentAccount.openingBalance);
 							setIsOpeningBalOpen(true);
 						}}><PlusCircle />Opening balance</Button>
+						{hasSelectedAccount && currentAccount.id !== "walkin" && <GroupLedger key={currentAccount.id} customer={currentAccount.id} name={currentAccount.name} />}
 						<Button className="h-9" disabled={!hasSelectedAccount} onClick={() => setIsRecoveryOpen(true)}><Plus />Record recovery</Button>
 					</div>
 				</Card>

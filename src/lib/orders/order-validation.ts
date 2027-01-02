@@ -25,6 +25,11 @@ export const createOrderSchema = z
 			.min(1, "Order must contain at least one item")
 			.max(200, "Maximum 200 items per order"),
 		discountAmount: z.coerce.number().finite().min(0, "Discount cannot be negative").max(100_000_000).default(0),
+		groupDiscounts: z.array(z.object({
+			code: z.string().regex(/^(?:[A-Z]{1,4}|none)$/),
+			percent: z.number().min(0).max(100).refine(n => Number(n.toFixed(2)) === n),
+			discount: z.number().finite().nonnegative(),
+		})).min(1).max(200).optional(),
 		shippingCharges: z.coerce.number().finite().min(0, "Shipping charges cannot be negative").max(1_000_000).default(0),
 		cashReceived: z.coerce.number().finite().min(0, "Cash received cannot be negative").max(100_000_000).default(0),
 		onlineReceived: z.coerce.number().finite().min(0, "Online received cannot be negative").max(100_000_000).default(0),

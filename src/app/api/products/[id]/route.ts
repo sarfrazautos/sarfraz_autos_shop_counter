@@ -1,4 +1,5 @@
 import { financialChange } from '@/lib/financial-history';
+import { assignGroup, currentGroup } from '@/lib/product-groups';
 import { requireAdmin } from '@/lib/session';
 import { NextRequest, NextResponse } from 'next/server';
 import { db } from '@/db';
@@ -103,6 +104,7 @@ export async function GET(
         bikeModel: prod.bikeModel,
         price: Number(prod.wholesalePrice),
         costPrice: Number(prod.costPrice),
+        groupCode: _req.nextUrl.searchParams.has("group") ? (await db.execute(sql`select ${currentGroup(sql`${id}`)} as code`)).rows[0]?.code ?? "none" : undefined,
         batches: (await db.execute(sql`select remaining,cost,source from inventory_batches where product_id=${id} and remaining>0 order by id`)).rows,
         retailPrice: Number(prod.retailPrice),
         totalStock: prod.totalStock,
@@ -218,6 +220,7 @@ export async function PUT(
 
       await db.execute(sql`select fifo_move(${id},'adjustment',${id},${count-existing.totalStock},${costPrice ?? existing.costPrice})`);
       // Update product
+      await assignGroup(db,[id],body.groupCode);
       await db
         .update(products)
         .set({

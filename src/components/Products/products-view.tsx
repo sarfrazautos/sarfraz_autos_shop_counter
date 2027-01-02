@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { BulkGroup, GroupSelect, useGroups } from "./product-groups";
 import { BRAND_NAME_WITH_BRANCH } from "@/lib/branch-config";
 import Link from "next/link";
 import { Card } from "@/components/ui/card";
@@ -81,6 +82,9 @@ export function ProductsView() {
 
 	// Multi-select state
 	const [selectedIds, setSelectedIds] = useState<string[]>([]);
+	const [group,setGroup] = useState("all");
+	const groups = useGroups();
+	const requestedGroup = groups.data ? group : undefined;
 
 	// Dialog states
 	const [viewProduct, setViewProduct] = useState<ProductItem | null>(null);
@@ -107,6 +111,7 @@ export function ProductsView() {
 	// TanStack Query for 12-item paginated server data with caching
 	const { data, isLoading, isError, error } = useQuery({
 		queryKey: queryKeys.products.list({
+			group: requestedGroup,
 			page: currentPage,
 			search: searchQuery,
 			branchId: selectedBranch,
@@ -115,6 +120,7 @@ export function ProductsView() {
 		}),
 		queryFn: () =>
 			fetchProducts({
+				group: requestedGroup,
 				page: currentPage,
 				search: searchQuery,
 				branchId: selectedBranch,
@@ -239,14 +245,16 @@ export function ProductsView() {
 							{statusFilters.map(st => <SelectItem key={st.id} value={st.id}>{st.label}</SelectItem>)}
 						</SelectContent>
 					</Select>
-					<Button variant="ghost" disabled={!searchQuery && selectedModel === "all" && selectedStatus === "all"}
-						onClick={() => { setSearchQuery(""); setSelectedModel("all"); setSelectedStatus("all"); setCurrentPage(1); }}>
+					<GroupSelect filter value={group} onChange={v=>{setGroup(v);setCurrentPage(1)}} />
+					<Button variant="ghost" disabled={!searchQuery && selectedModel === "all" && selectedStatus === "all" && group==="all"}
+						onClick={() => { setGroup("all"); setSearchQuery(""); setSelectedModel("all"); setSelectedStatus("all"); setCurrentPage(1); }}>
 						<RotateCcw />Reset
 					</Button>
 				</div>
 				{selectedIds.length > 0 && (
 					<div className="flex flex-wrap items-center gap-2 border-b bg-muted/30 px-4 py-2">
 						<Badge variant="secondary">{selectedIds.length} selected across pages</Badge>
+						{groups.data && <BulkGroup ids={selectedIds} done={()=>{setSelectedIds([]);setCurrentPage(1)}} />}
 						<Button size="sm" variant="ghost" onClick={() => setSelectedIds([])}>Clear selection</Button>
 						<Button className="ml-auto" variant="destructive" size="sm" onClick={() => setBulkDeleteConfirmOpen(true)}>
 							<Trash2 />Delete selected ({selectedIds.length})

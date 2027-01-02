@@ -266,7 +266,7 @@ export function SaleReturnsView() {
 				setRefundMode("Cash Refund");
 			}
 			const invSubtotal = Number(ord.subtotalAmount ?? ord.totalAmount ?? 0);
-			const invDiscount = Number(ord.discountAmount ?? 0);
+			const invDiscount = ord.items?.some((i:{groupLine?:unknown}) => i.groupLine) ? 0 : Number(ord.discountAmount ?? 0);
 			const invDiscountable = Array.isArray(ord.items)
 				? ord.items.reduce(
 						(s: number, it: { isFixedRate?: boolean; total?: number; rate?: number; quantity?: number }) =>
@@ -314,6 +314,7 @@ export function SaleReturnsView() {
 								quantity?: number;
 								freeQuantity?: number;
 								isFixedRate?: boolean;
+								groupLine?: import("@/lib/orders/group-discounts").GroupLine;
 							}) => {
 								const catalogProd = invoiceProducts.get(it.productId);
 								const itemRate = Number(it.rate ?? it.unitRate ?? 0);
@@ -321,6 +322,7 @@ export function SaleReturnsView() {
 								const freeQty = Number(it.freeQuantity ?? 0);
 								if (freeQty > 0) freeBonusLinesCount += 1;
 								const effectiveRate =
+									it.groupLine ? Number(((it.groupLine.gross-it.groupLine.discount)/(paidQty+freeQty)).toFixed(2)) :
 									freeQty > 0 && paidQty > 0
 										? Number(((itemRate * paidQty) / (paidQty + freeQty)).toFixed(2))
 										: itemRate;

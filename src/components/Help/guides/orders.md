@@ -3,6 +3,12 @@
 
 Find an existing invoice, check its payment and print another copy.
 
+## Read a group invoice
+
+1. A code beside a product identifies its group. The group summary shows the percentage, the amount eligible for a discount and the group total before and after the discount.
+2. The overall discount already includes the group deductions. Count it only once. Printed copies use the saved rates, even if the product changes group later.
+3. For reward points, select the registered customer in Customer Ledgers and choose Groups & points.
+
 ## Steps and controls
 
 1. Use the refresh icon to fetch recent sales. Search for the invoice or customer and check date and status filters.

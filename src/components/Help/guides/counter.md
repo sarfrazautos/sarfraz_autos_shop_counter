@@ -57,6 +57,16 @@ Use the shop counter to create a sales invoice, receive money and print a bill. 
 2. Fixed rate excludes a line from the percentage discount. Check the Disc on amount. If Rs. 200 of a Rs. 1,000 subtotal is fixed, a 10% discount applies to Rs. 800 and saves Rs. 80.
 3. Enter fitting, packing or delivery charges once. Net payable is subtotal minus discount plus charges. With the example above, adding Rs. 50 delivery makes Rs. 970 payable.
 
+## Check points
+
+Select a registered customer and press Points beside their name to see the total and each group's points from saved sales. Staff need View reward points. The current cart earns points only after saving a qualifying sale.
+
+## Group discounts
+
+1. Add products, then tick Group discounts in the bill panel. This replaces the single bill discount. Each group shows its gross amount, eligible amount, discount and net amount.
+2. Staff use saved rates unless given Change group discounts in Staff Access. Admins and authorized staff can change a percentage for this sale or press Off for a group. Fixed prices, net schemes, inactive groups and unassigned products get no group discount.
+3. For example, Rs. 1,000 in A at 10% and Rs. 500 in B at 0% cost Rs. 1,400 before delivery. Check the breakdown before saving. Reprints and returns use the original saved amounts. Use Sale Returns for item corrections.
+
 ## Cash, change and old dues
 
 1. Choose Cash. Enter what the buyer actually handed over. Exact fills the current bill amount. Quick cash buttons let you choose a common amount. Check the preview before returning money.

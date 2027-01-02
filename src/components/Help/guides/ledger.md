@@ -3,6 +3,13 @@
 
 Khata is a running account of customer bills, payments and credits.
 
+## Groups & points
+
+1. Select a registered customer and open Groups & points. Choose a group to see its sales and points. This view covers all tracked dates, independently of the cash statement filters.
+2. Each completed invoice shows one entry per group and reward rate. Net sales exclude delivery and subtract discounts and linked refunds. Stock replacements keep the original points. Cancelled bills do not count.
+3. A 1% rate on Rs. 9,000 earns 90 points. Returning Rs. 1,000 leaves 80 points. Rates are saved at sale time. Fixed prices can earn points. Inactive groups and unassigned products earn zero.
+4. Older bills without saved rates and walk-in sales are excluded. Points are for tracking only. They do not pay off debt or split cash payments across groups.
+
 ## Steps and controls
 
 1. Choose Customers. Search by name or phone, then confirm the shop and city.

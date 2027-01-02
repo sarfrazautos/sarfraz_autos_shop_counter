@@ -1,4 +1,5 @@
 import type { getTxDb } from '@/db'
+import { invoiceGroups } from './group-storage'
 import { orders, saleReturns } from '@/schema'
 import { eq } from 'drizzle-orm'
 import { refundQuote, ReturnError } from './refund'
@@ -27,7 +28,12 @@ export async function checkReturn(tx: Tx, orderId: string, customer: string, sta
     where: eq(saleReturns.orderId, orderId), with: { items: true }
   })
   const previous = history.filter(r => r.id !== editing)
-  const quote = refundQuote(sale.items, sale.discountAmount, previous, rows)
+  const lines = await invoiceGroups(tx,[orderId])
+  const quote = lines.size ? refundQuote(sale.items.map(item => {
+    const line = lines.get(item.id)
+    if (!line) throw new ReturnError('Group discount details are incomplete. Check this invoice.')
+    return {...item,lineTotal:(line.gross-line.discount).toFixed(2)}
+  }), '0', previous, rows) : refundQuote(sale.items, sale.discountAmount, previous, rows)
   const monetary = (method: string) => method === 'Cash Refund' || method === 'Bank Refund'
   if (monetary(mode) && !(shopRefund && sale.paymentMethod === 'COD / Courier')) {
     const refunded = previous.filter(r => monetary(r.refundMode)).reduce((sum, r) => sum + Number(r.totalAmount), 0)

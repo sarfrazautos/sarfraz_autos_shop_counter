@@ -19,7 +19,7 @@ import {
 } from "lucide-react";
 import { correctionFetch } from "@/lib/api/correction";
 import { Checkbox } from "@/components/ui/checkbox";
-import { SCHEME_OVERRIDE } from "@/lib/scheme-permission";
+import { SCHEME_OVERRIDE, GROUP_OVERRIDE, VIEW_POINTS, isCounterOption } from "@/lib/scheme-permission";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
@@ -63,28 +63,32 @@ interface BranchOption {
 	shortName: string;
 }
 
-const schemeLabel = "Allow Manual Scheme Override";
+const extras = [
+	{key:SCHEME_OVERRIDE,label:"Allow Manual Scheme Override",note:"Change free pieces on a single bill. Prices and official offers stay unchanged."},
+	{key:GROUP_OVERRIDE,label:"Change group discounts",note:"Edit or turn off group percentages for one bill. Saved rates stay unchanged."},
+	{key:VIEW_POINTS,label:"View reward points",note:"See the selected customer’s points by group at the counter."},
+];
 
-function SchemePermission({ pages, onChange }: { pages: string[]; onChange: (pages: string[]) => void }) {
+function CounterPermissions({ pages, onChange }: { pages: string[]; onChange: (pages: string[]) => void }) {
 	const enabled = pages.includes("counter");
-	return (
-		<label className={`flex items-start gap-2.5 rounded-lg border p-3 ${enabled ? "cursor-pointer bg-muted/20" : "opacity-60"}`}>
+	return extras.map(({key,label,note}) => (
+		<label key={key} className={`flex items-start gap-2.5 rounded-lg border p-3 ${enabled ? "cursor-pointer bg-muted/20" : "opacity-60"}`}>
 			<Checkbox
 				className="mt-0.5"
 				disabled={!enabled}
-				checked={enabled && pages.includes(SCHEME_OVERRIDE)}
+				checked={enabled && pages.includes(key)}
 				onCheckedChange={checked => onChange(checked
-					? [...pages, SCHEME_OVERRIDE]
-					: pages.filter(key => key !== SCHEME_OVERRIDE))}
+					? [...pages, key]
+					: pages.filter(option => option !== key))}
 			/>
 			<span className="space-y-1">
-				<span className="block text-sm font-medium">{schemeLabel}</span>
+				<span className="block text-sm font-medium">{label}</span>
 				<span className="block text-xs text-muted-foreground">
-					{enabled ? "Change free pieces on a single bill. Prices and official offers stay unchanged." : "Select Shop Counter to enable this permission."}
+					{enabled ? note : "Select Shop Counter to enable this permission."}
 				</span>
 			</span>
 		</label>
-	);
+	));
 }
 
 const PAGE_OPTIONS = [
@@ -215,7 +219,7 @@ export function StaffAccessView() {
 
 	const togglePage = (key: string, current: string[], setter: (val: string[]) => void) => {
 		if (current.includes(key)) {
-			setter(current.filter(k => k !== key && !(key === "counter" && k === SCHEME_OVERRIDE)));
+			setter(current.filter(k => k !== key && !(key === "counter" && isCounterOption(k))));
 		} else {
 			setter([...current, key]);
 		}
@@ -480,7 +484,7 @@ export function StaffAccessView() {
 										<div className="flex max-w-96 min-w-36 flex-wrap gap-1.5">
 											{(acc.allowedPages || []).map(key => (
 												<Badge key={key} variant="secondary" className="whitespace-normal">
-													{key === SCHEME_OVERRIDE ? "Manual scheme override" : PAGE_OPTIONS.find(p => p.key === key)?.label || key}
+													{extras.find(p => p.key === key)?.label || PAGE_OPTIONS.find(p => p.key === key)?.label || key}
 												</Badge>
 											))}
 										</div>
@@ -571,7 +575,7 @@ export function StaffAccessView() {
 											</label>
 										))}
 									</div>
-									<SchemePermission pages={pages} onChange={setPages} />
+									<CounterPermissions pages={pages} onChange={setPages} />
 								</fieldset>
 							</div>
 							<SheetFooter className="mt-auto flex-row justify-end border-t p-5">

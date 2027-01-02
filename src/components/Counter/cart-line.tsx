@@ -122,6 +122,7 @@ export function CartLine({
 				</div>
 			</div>
 			<div className="flex flex-wrap items-center gap-2">
+				{item.offerGroup && <Badge variant="outline">{item.offerGroup.code} · {item.offerGroup.name}</Badge>}
 				{item.tradeScheme ? <>
 					<Button type="button" variant="outline" size="xs" aria-pressed={!item.isSchemeDisabled}
 						onClick={() => toggleSchemeDisabled(id)} title={item.isSchemeDisabled ? "Enable scheme" : "Disable scheme"}

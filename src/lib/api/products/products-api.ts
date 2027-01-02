@@ -29,6 +29,7 @@ export interface ProductDetailResponse {
 }
 
 export interface FetchProductsParams {
+  counterGroups?: boolean;
   page?: number;
   limit?: number;
   all?: boolean;
@@ -36,11 +37,14 @@ export interface FetchProductsParams {
   category?: string;
   bikeModel?: string;
   status?: string;
+  group?: string;
   branchId?: string;
 }
 
 export async function fetchProducts(params: FetchProductsParams = {}): Promise<ProductsResponse> {
   const query = new URLSearchParams();
+  if (params.group) query.set("group",params.group);
+  if (params.counterGroups) query.set("counterGroups","1");
   if (params.page) query.set('page', params.page.toString());
   if (params.limit) query.set('limit', params.limit.toString());
   if (params.all) query.set('all', 'true');
@@ -63,8 +67,8 @@ export async function fetchProducts(params: FetchProductsParams = {}): Promise<P
   return res.json();
 }
 
-export async function fetchProductById(id: string): Promise<ProductDetailResponse> {
-  const res = await fetch(`/api/products/${encodeURIComponent(id)}`, {
+export async function fetchProductById(id: string, group=false): Promise<ProductDetailResponse> {
+  const res = await fetch(`/api/products/${encodeURIComponent(id)}${group ? "?group=1":""}`, {
     method: 'GET',
     headers: { 'Content-Type': 'application/json' },
   });

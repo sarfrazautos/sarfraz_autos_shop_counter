@@ -1,17 +1,19 @@
 import { sql } from "drizzle-orm";
 import * as XLSX from "xlsx";
 import { getTxDb } from "@/db";
+import { exportRewards } from "./orders/rewards";
 import { BRANCH_DISPLAY_NAME } from "./branch-config";
 import { reports, type Archive, type Report, type Option } from "./backup-options";
 
 const sheets: Record<Report, string[]> = {
 	customers: ["customers", "customer_ledger_transactions"],
+	groups: ["product_groups", "product_group_assignments", "order_group_discounts", "order_product_rewards"],
 	vendors: ["vendors", "vendor_ledger_transactions"],
-	sales: ["orders", "order_items", "sale_returns", "sale_return_items", "claim_items"],
+	sales: ["orders", "order_items", "order_group_discounts", "order_product_rewards", "sale_returns", "sale_return_items", "claim_items"],
 	purchases: ["purchases", "purchase_items"],
 	banking: ["bank_accounts", "bank_transactions"],
 	cash: ["cash_register_sessions", "cash_register_entries", "cash_register_closing_history"],
-	inventory: ["products", "inventory_batches", "inventory_movements", "product_branch_stock", "product_price_history", "trade_schemes", "stock_transfers", "stock_transfer_items"],
+	inventory: ["products", "product_groups", "product_group_assignments", "inventory_batches", "inventory_movements", "product_branch_stock", "product_price_history", "trade_schemes", "stock_transfers", "stock_transfer_items"],
 	couriers: ["couriers", "courier_ledger_transactions", "courier_payment_allocations"],
 	attendance: ["team_members", "attendance_records"],
 };
@@ -36,6 +38,8 @@ const businessDates: Record<string, string> = {
 };
 const parents: Record<string, [string, string]> = {
 	order_items: ["orders", "order_id"], purchase_items: ["purchases", "purchase_id"],
+	order_group_discounts: ["orders", "order_id"],
+	order_product_rewards: ["orders", "order_id"],
 	sale_return_items: ["sale_returns", "return_id"], stock_transfer_items: ["stock_transfers", "transfer_id"],
 	cash_register_entries: ["cash_register_sessions", "session_id"],
 	courier_payment_allocations: ["courier_ledger_transactions", "settlement_id"],
@@ -50,7 +54,7 @@ const accounts: Record<string, [string, string][]> = {
 };
 
 function where(name: string, range: DateRange) {
-	if (!range) return sql.empty();
+	if (!range || name === "product_groups") return sql.empty();
 	function within(table: string) {
 		const field = businessDates[table] || "created_at";
 		const id = sql.identifier(field);
@@ -88,8 +92,21 @@ async function schema(tx: Tx) {
 
 async function readSheets(tx: Tx, kind: Report, range: DateRange, columns: Column[]) {
 	const book = XLSX.utils.book_new();
+	if (kind === "groups") {
+		const rewards = await exportRewards(tx, range);
+		const rows = rewards.rows.map(r => [r.day,r.invoice,r.customer_id,r.customer_name,r.code,r.name,
+			Number(r.gross),Number(r.discount),Number(r.refunded),Number(r.net),Number(r.rate),Number(r.points)]);
+		const sheet = XLSX.utils.aoa_to_sheet([
+			["Invoice date","Invoice","Customer ID","Customer","Group","Group name","Gross","Discount","Returns","Net sales","Reward %","Points"],
+			...rows
+		]);
+		sheet["!cols"] = [18,20,20,32,12,24,16,16,16,16,14,14].map(wch => ({wch}));
+		sheet["!autofilter"] = {ref:sheet["!ref"]!};
+		XLSX.utils.book_append_sheet(book, sheet, "Customer points");
+	}
 	for (const name of sheets[kind]) {
 		const fields = columns.filter(c => c.table_name === name);
+		if (!fields.length && kind !== "groups" && sheets.groups.includes(name)) continue;
 		if (!fields.length) throw new Error("Missing sheet");
 		const rows = await tx.execute(sql`SELECT * FROM ${tableName(name)}${where(name, range)}`);
 		const values = rows.rows.map(row => fields.map(({ column_name, data_type }) => {
@@ -166,6 +183,7 @@ export function allRecords(range: DateRange, signal: AbortSignal) {
 		}
 		for (const kind of Object.keys(reports) as Report[]) {
 			signal.throwIfAborted();
+			if (kind === "groups" && !sheets.groups.every(name => columns.some(c => c.table_name === name))) continue;
 			entries.set("reports/" + kind + ".xlsx", await readSheets(tx, kind, range, columns));
 		}
 		const manifest = {

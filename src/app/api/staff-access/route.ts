@@ -8,12 +8,12 @@ import { branches, staffAccounts, teamMembers } from "@/schema";
 import { requireMasterAdmin } from "@/lib/session";
 import { hashPasswordAsync } from "@/lib/password";
 
-import { SCHEME_OVERRIDE } from "@/lib/scheme-permission";
+import { counterOptions, isCounterOption } from "@/lib/scheme-permission";
 
-const staffAccess = z.array(z.enum(["counter", "orders", "sale-returns", "trade-schemes", SCHEME_OVERRIDE]))
+const staffAccess = z.array(z.enum(["counter", "orders", "sale-returns", "trade-schemes", ...counterOptions]))
 	.min(1, "Select at least one allowed page")
-	.refine(keys => !keys.includes(SCHEME_OVERRIDE) || keys.includes("counter"),
-		"Manual scheme overrides require Shop Counter access.");
+	.refine(keys => !keys.some(isCounterOption) || keys.includes("counter"),
+		"Counter permissions require Shop Counter access.");
 
 const createStaffSchema = z.object({
 	teamMemberId: z.string().min(1, "Employee selection is required"),

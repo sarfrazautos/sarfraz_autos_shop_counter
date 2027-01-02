@@ -172,6 +172,7 @@ export function ProductTable({
 													{product.sku}
 												</span>
 												<Badge variant="outline" className="text-xs text-muted-foreground">{product.type || "Both"}</Badge>
+												{product.groupCode && <Badge variant="secondary">{product.groupCode==="none" ? "Unassigned" : "Group "+product.groupCode}</Badge>}
 											</div>
 										</div>
 									</div>

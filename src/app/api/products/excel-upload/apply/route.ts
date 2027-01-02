@@ -3,8 +3,10 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getTxDb } from '@/db';
 import { branches, productPriceHistory, products, tradeSchemes } from '@/schema';
 import { desc, eq } from 'drizzle-orm';
+import { assignGroup, GroupError } from '@/lib/product-groups';
 
 interface ApplyItem {
+  existingProductId?: string | null;
   sku: string;
   name: string;
   bikeModel: string;
@@ -20,6 +22,8 @@ export async function POST(req: NextRequest) {
     if (authCheck.errorResponse) return authCheck.errorResponse;
 
     const body = await req.json();
+    const groupCode = body.groupCode ?? "keep";
+    const preserveExisting = groupCode !== "keep" && body.updateExisting !== true;
     const items: ApplyItem[] = Array.isArray(body.items) ? body.items : [];
     const targetField: 'wholesale' | 'retail' | 'cost' =
       body.targetField === 'retail' || body.targetField === 'cost' ? body.targetField : 'wholesale';
@@ -84,6 +88,7 @@ export async function POST(req: NextRequest) {
       const newProductsBatch: Array<typeof products.$inferInsert> = [];
       const newSchemesBatch: Array<typeof tradeSchemes.$inferInsert> = [];
 
+      const groupIds:string[] = [];
       for (let i = 0; i < items.length; i++) {
         const item = items[i];
         const skuTrimmed = String(item.sku || '').trim();
@@ -96,6 +101,8 @@ export async function POST(req: NextRequest) {
         const priceNum = Math.max(0, Number(item.price) || 0);
         const priceStr = priceNum.toFixed(2);
         const existing = bySku.get(normalizedSku);
+        if (groupCode !== "keep" && item.existingProductId !== undefined && item.existingProductId !== (existing?.id ?? null))
+          throw new GroupError("Products changed since preview. Refresh the file comparison.");
         const itemName = String(item.name || skuTrimmed).trim().slice(0, 255);
         let resolvedProductId: string;
 
@@ -113,7 +120,7 @@ export async function POST(req: NextRequest) {
             id: newProductId,
             sku: skuTrimmed,
             name: itemName,
-            brand: 'Crown',
+            brand: groupCode === "keep" ? "Crown" : "Unspecified",
             category: String(item.category || 'General').trim().slice(0, 100),
             listingType: 'Wholesale',
             bikeModel: String(item.bikeModel || 'Universal').trim().slice(0, 100),
@@ -140,6 +147,10 @@ export async function POST(req: NextRequest) {
           insertedCount++;
         } else {
           resolvedProductId = existing.id;
+          if (preserveExisting) {
+            groupIds.push(existing.id);
+            continue;
+          }
           const updatePayload: Record<string, unknown> = { updatedAt: now };
           if (targetField === 'retail') {
             updatePayload.retailPrice = priceStr;
@@ -173,6 +184,7 @@ export async function POST(req: NextRequest) {
           updatedCount++;
         }
 
+        groupIds.push(resolvedProductId);
         if (syncSchemes) {
           const buyQty = Math.max(0, Math.floor(Number(item.qtyScheme) || 0));
           const freeQty = Math.max(0, Math.floor(Number(item.focScheme) || 0));
@@ -238,6 +250,7 @@ export async function POST(req: NextRequest) {
         await db.insert(tradeSchemes).values(newSchemesBatch);
       }
 
+      const assigned = await assignGroup(db,groupIds,groupCode);
       const schemeSummary =
         syncSchemes && (schemesCreatedCount > 0 || schemesUpdatedCount > 0)
           ? ` Schemes: ${schemesCreatedCount} new, ${schemesUpdatedCount} updated.`
@@ -250,10 +263,12 @@ export async function POST(req: NextRequest) {
         skippedCount,
         schemesCreatedCount,
         schemesUpdatedCount,
-        message: `Applied ${insertedCount} new products and ${updatedCount} price updates.${schemeSummary}`,
+        message: `Applied ${insertedCount} new products and ${updatedCount} price updates.${schemeSummary}` +
+          (groupCode==="keep" ? "" : ` Group assignments changed: ${assigned}.`),
       });
     });
   } catch (error) {
+    if (error instanceof GroupError) return NextResponse.json({success:false,error:error.message},{status:409});
     console.error('POST /api/products/excel-upload/apply error:', error);
     return NextResponse.json(
       { success: false, error: 'Failed to apply Excel product changes' },

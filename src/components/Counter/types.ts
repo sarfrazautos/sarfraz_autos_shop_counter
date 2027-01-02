@@ -49,6 +49,8 @@ export interface CounterCartItem {
 	wholesaleRate: number;
 	schemeRate?: number;
 	isSchemeActive?: boolean;
+	offerGroup?: import("@/lib/orders/group-discounts").OfferGroup | null;
+	catalogFixed?: boolean;
 	isSchemeDisabled?: boolean;
 	isFixedRate?: boolean;
 	freeQuantityOverride?: number | null;

@@ -13,12 +13,13 @@ import { navLinks } from "@/components/app-shared";
 import { NavUser } from "@/components/nav-user";
 import { BellIcon, Share2, Check } from "lucide-react";
 
-export function AppHeader({ pathname }: { pathname?: string }) {
+export function AppHeader({ pathname, showNotifications }: { pathname?: string; showNotifications: boolean }) {
 	const activeItem = navLinks.find((item) => item.path === pathname);
 	const [copied, setCopied] = useState(false);
 
 	const { data: unreadData } = useQuery({
 		queryKey: queryKeys.notifications.unread(),
+		enabled: showNotifications,
 		queryFn: async () => {
 			const res = await fetch("/api/notifications?page=1");
 			if (!res.ok) return { unreadCount: 0 };
@@ -72,8 +73,7 @@ export function AppHeader({ pathname }: { pathname?: string }) {
 					<span className="sr-only">Share link</span>
 				</Button>
 
-				{/* Notifications with badge */}
-				<Button
+				{showNotifications && <Button
 					aria-label="Notifications"
 					size="icon-sm"
 					variant="outline"
@@ -88,12 +88,12 @@ export function AppHeader({ pathname }: { pathname?: string }) {
 							<span className="relative inline-flex size-2 rounded-full bg-rose-500" />
 						</span>
 					)}
-				</Button>
+				</Button>}
 				<Separator
 					className="h-4 data-[orientation=vertical]:self-center"
 					orientation="vertical"
 				/>
-				<NavUser />
+				<NavUser showNotifications={showNotifications} />
 			</div>
 		</header>
 	);

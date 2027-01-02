@@ -21,6 +21,27 @@ import {
 // --------------------------------------------------------------------------
 export * from './auth-schema';
 
+export const productGroups = pgTable("product_groups", {
+  code: text("code").primaryKey(),
+  name: text("name").notNull(),
+  active: boolean("active").default(true).notNull(),
+  discount: numeric("discount",{precision:5,scale:2}).default("0").notNull(),
+  reward: numeric("reward",{precision:5,scale:2}).default("0").notNull(),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+}, t=>[
+  check("product_groups_code_check",sql`${t.code} ~ '^[A-Z]{1,4}$'`),
+  check("product_groups_name_check",sql`length(trim(${t.name})) between 1 and 60`),
+  check("product_groups_discount_check",sql`${t.discount} between 0 and 100`),
+  check("product_groups_reward_check",sql`${t.reward} between 0 and 100`),
+]);
+
+export const productGroupAssignments = pgTable("product_group_assignments", {
+  id: bigserial("id",{mode:"bigint"}).primaryKey(),
+  productId: text("product_id").notNull(),
+  groupCode: text("group_code").references(()=>productGroups.code),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+}, t=>[index("group_product_latest").on(t.productId,t.id.desc())]);
+
 export const inventoryBatches = pgTable('inventory_batches', {
   id: bigserial('id', { mode: 'bigint' }).primaryKey(),
   productId: text('product_id').notNull(),
@@ -103,6 +124,22 @@ export const products = pgTable(
     index('products_status_idx').on(table.status),
   ]
 );
+
+export const orderGroupDiscounts = pgTable('order_group_discounts', {
+  lineId: text('line_id').primaryKey(),
+  orderId: varchar('order_id',{length:50}).notNull().references(() => orders.id,{onDelete:'cascade'}),
+  code: text('code').notNull(),
+  name: text('name').notNull(),
+  percent: numeric('percent',{precision:5,scale:2}).notNull(),
+  eligible: boolean('eligible').notNull(),
+  gross: numeric('gross',{precision:16,scale:2}).notNull(),
+  discount: numeric('discount',{precision:16,scale:2}).notNull(),
+}, t => [
+  index('order_group_invoice').on(t.orderId),
+  check('group_percent',sql`${t.percent} between 0 and 100`),
+  check('group_amount',sql`${t.gross} >= 0 and ${t.discount} between 0 and ${t.gross}`),
+  check('group_eligible',sql`${t.eligible} or ${t.discount} = 0`),
+]);
 
 export const productBranchStock = pgTable(
   'product_branch_stock',
@@ -240,6 +277,17 @@ export const orders = pgTable(
     index('orders_created_at_idx').on(table.createdAt),
   ]
 );
+
+export const orderProductRewards = pgTable("order_product_rewards", {
+  orderId: varchar("order_id",{length:50}).notNull().references(() => orders.id,{onDelete:"cascade"}),
+  productId: varchar("product_id",{length:50}).notNull(),
+  code: text("code").notNull(),
+  name: text("name").notNull(),
+  rate: numeric("rate",{precision:5,scale:2}).notNull(),
+}, t => [
+  primaryKey({columns:[t.orderId,t.productId]}),
+  check("reward_rate",sql`${t.rate} between 0 and 100`),
+]);
 
 export const orderItems = pgTable(
   'order_items',
