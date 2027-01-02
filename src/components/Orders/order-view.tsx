@@ -3,7 +3,7 @@
 import { useState } from "react";
 import Link from "next/link";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { Badge } from "@/components/ui/badge";
+import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
@@ -34,12 +34,10 @@ import {
 } from "@/components/ui/select";
 import {
 	Search,
-	Download,
-	Package,
+	ReceiptText,
 	Loader2,
 	AlertTriangle,
 	X,
-	Store,
 	TrendingUp,
 } from "lucide-react";
 import { queryKeys } from "@/lib/query-keys";
@@ -49,7 +47,7 @@ import {
 	cancelOrder,
 } from "@/lib/api/orders/orders-api";
 import { KineticTextLoader } from "@/components/Loaders/Loading";
-import { INITIAL_ORDERS, type OrderRecord, type OrderStatus } from "./types";
+import { type OrderRecord, type OrderStatus } from "./types";
 import { OrderStatsCards } from "./order-stats";
 import { OrderTable } from "./order-table";
 import { InvoiceSheet } from "./invoice-sheet";
@@ -100,7 +98,7 @@ export function OrderView() {
 	const effectiveBranch = isStaff && sessionUser?.branchId ? sessionUser.branchId : selectedBranch;
 
 	const typeTabs = [
-		{ id: "all", label: "All Orders" },
+		{ id: "all", label: "All orders" },
 		{ id: "Wholesale", label: "Wholesale" },
 		{ id: "Retail", label: "Retail" },
 	];
@@ -190,201 +188,142 @@ export function OrderView() {
 	};
 
 	return (
-		<div className="flex flex-col gap-6 w-full max-w-full min-w-0">
-			{/* Top Header */}
-			<div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-				<div>
-					<div className="flex items-center gap-2">
-						<h1 className="font-heading text-2xl font-bold tracking-tight text-foreground">
-							Customer Orders & Invoices
-						</h1>
-						<Badge variant="outline" className="text-xs font-normal">
-							Wholesale & Retail
-						</Badge>
+		<div className="@container flex w-full min-w-0 flex-col gap-5 pb-8">
+			<header className="flex flex-wrap items-center justify-between gap-3">
+				<div className="flex items-center gap-3">
+					<div className="grid size-11 place-items-center rounded-xl bg-primary/10 text-primary"><ReceiptText className="size-6" /></div>
+					<h1 className="text-2xl font-semibold tracking-tight">Orders &amp; sales</h1>
+				</div>
+				<Button variant="outline" render={<Link href="/dashboard/reports/top-selling" />} nativeButton={false}>
+					<TrendingUp />Top selling report
+				</Button>
+			</header>
+			<OrderStatsCards loading={!data} totalOrders={totalCount} totalRevenue={data?.pagination.revenue ?? 0} pendingCount={data?.pagination.pending ?? 0} />
+			<Card className="min-w-0 gap-0 py-0">
+				<div className="flex flex-wrap items-center justify-between gap-3 border-b p-4">
+					<form onSubmit={handleSearchSubmit} className="flex min-w-0 flex-1 basis-80 items-center gap-2">
+						<div className="relative min-w-0 flex-1">
+							<Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" />
+							<Input aria-label="Search by invoice, customer or phone" placeholder="Invoice, customer or phone"
+								value={searchInput} onChange={e => setSearchInput(e.target.value)} className="h-9 px-9" />
+							{(searchInput || activeSearch) && (
+								<Button type="button" size="icon" variant="ghost" aria-label="Clear search"
+									className="absolute top-1/2 right-1 size-7 -translate-y-1/2 text-muted-foreground"
+									onClick={() => { setSearchInput(""); setActiveSearch(""); setCurrentPage(1); }}>
+									<X />
+								</Button>
+							)}
+						</div>
+						<Button type="submit" className="h-9">Search</Button>
+					</form>
+					<Select value={selectedStatus} onValueChange={v => { if (v) { setSelectedStatus(v); setCurrentPage(1); } }}>
+						<SelectTrigger aria-label="Order status" className="h-9! w-full @sm:w-40">
+							<SelectValue>{selectedStatus === "all" ? "All statuses" : selectedStatus}</SelectValue>
+						</SelectTrigger>
+						<SelectContent>
+							<SelectItem value="all">All statuses</SelectItem>
+							{["Completed", "Pending", "In-Progress", "Cancelled"].map(status =>
+								<SelectItem key={status} value={status}>{status}</SelectItem>
+							)}
+						</SelectContent>
+					</Select>
+					<div role="group" aria-label="Order type" className="flex flex-wrap gap-1 rounded-xl bg-muted p-1">
+						{typeTabs.map(tab => (
+							<Button key={tab.id} variant="ghost" size="sm" aria-pressed={selectedType === tab.id}
+								className="flex-1 text-muted-foreground aria-pressed:bg-background aria-pressed:text-foreground aria-pressed:shadow-sm"
+								onClick={() => { setSelectedType(tab.id); setCurrentPage(1); }}>
+								{tab.label}
+							</Button>
+						))}
 					</div>
-					<p className="text-xs text-muted-foreground mt-1">
-						Manage spare parts dispatch, billing receipts, and printable thermal invoices for Sarfraz Autos.
-					</p>
 				</div>
+				{isLoading ? (
+					<div className="flex flex-col items-center justify-center py-20 bg-card rounded-xl border">
+						<KineticTextLoader text="Loading" />
+					</div>
+				) : isError ? (
+					<div className="flex flex-col items-center justify-center py-20 bg-card rounded-xl border border-destructive/20 text-destructive">
+						<AlertTriangle className="size-8 mb-2" />
+						<p className="text-sm font-semibold">Failed to load orders</p>
+						<p className="text-xs text-muted-foreground mt-1">{(error as Error)?.message}</p>
+					</div>
+				) : (
+					<OrderTable
+						orders={ordersList}
+						onViewInvoice={handleOpenInvoice}
+						onEditOrder={isStaff ? undefined : handleOpenEdit}
+						onStatusChange={isStaff ? undefined : handleStatusChange}
+						onDeleteOrder={isStaff ? undefined : handleDeleteOrder}
+						isStaff={isStaff}
+						canProcessReturn={canProcessReturn}
+					/>
+				)}
 
-				<div className="flex items-center gap-2 flex-wrap">
-					<Link href="/dashboard/reports/top-selling">
-						<Button
-							variant="outline"
-							size="sm"
-							className="gap-2 cursor-pointer border-primary/30 text-primary hover:bg-primary/5 text-xs font-semibold"
-						>
-							<TrendingUp className="size-3.5 text-primary" />
-							Top Selling Report
-						</Button>
-					</Link>
-					<Button variant="outline" size="sm" className="gap-2 cursor-pointer text-xs">
-						<Download className="size-3.5" />
-						Export Invoices
-					</Button>
-				</div>
-			</div>
+				{/* 12-Item Server Pagination */}
+				{totalPages > 1 && (
+					<div className="flex flex-col @4xl:flex-row items-center justify-between gap-3 border-t p-4">
+						<p className="text-xs text-muted-foreground font-medium">
+							Showing{" "}
+							<strong className="text-foreground">
+								{(currentPage - 1) * ORDERS_PAGE_SIZE + 1}
+							</strong>{" "}
+							to <strong className="text-foreground">{Math.min(currentPage * ORDERS_PAGE_SIZE, totalCount)}</strong>{" "}
+							of <strong className="text-foreground">{totalCount}</strong> orders
+						</p>
 
-			{/* 3 Metric Cards */}
-			<OrderStatsCards totalOrders={totalCount} totalRevenue={data?.pagination.revenue ?? 0} pendingCount={data?.pagination.pending ?? 0} />
+						<Pagination className="justify-center sm:justify-end w-auto mx-0">
+							<PaginationContent className="flex-wrap justify-center gap-1">
+								<PaginationItem>
+									<PaginationPrevious
+										href="#"
+										onClick={(e) => {
+											e.preventDefault();
+											if (currentPage > 1) setCurrentPage((p) => p - 1);
+										}}
+										className={currentPage === 1 ? "pointer-events-none opacity-50" : "cursor-pointer"}
+									/>
+								</PaginationItem>
 
-			{/* Filter Controls Bar */}
-			<div className="flex flex-col md:flex-row md:items-center justify-between gap-3 pt-1">
-				{/* Search Form with Search Button */}
-				<form onSubmit={handleSearchSubmit} className="flex items-center gap-2 flex-1 max-w-md">
-					<div className="relative flex-1">
-						<Search className="absolute left-3 top-1/2 -translate-y-1/2 size-4 text-muted-foreground pointer-events-none" />
-						<Input
-							placeholder="Search Order ID (#SA-...), dealer, city, product..."
-							value={searchInput}
-							onChange={(e) => setSearchInput(e.target.value)}
-							className="pl-9 pr-8 h-9 text-xs sm:text-sm bg-background"
-						/>
-						{searchInput && (
-							<button
-								type="button"
-								onClick={() => {
-									setSearchInput("");
-									if (activeSearch) {
-										setActiveSearch("");
-										setCurrentPage(1);
+								{getPaginationItems(currentPage, totalPages).map((item, idx) => {
+									if (item === "ellipsis") {
+										return (
+											<PaginationItem key={`ellipsis-${idx}`}>
+												<PaginationEllipsis />
+											</PaginationItem>
+										);
 									}
-								}}
-								className="absolute right-2.5 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground cursor-pointer"
-								title="Clear search"
-							>
-								<X className="size-3.5" />
-							</button>
-						)}
-					</div>
-					<Button
-						type="submit"
-						size="sm"
-						className="h-9 px-3.5 gap-1.5 cursor-pointer text-xs font-normal shrink-0"
-					>
-						<Search className="size-3.5" />
-						<span>Search</span>
-					</Button>
-				</form>
-
-				{/* Filter Controls: Order Type Tabs */}
-				<div className="flex flex-wrap items-center gap-3">
-					{/* Order Type Tabs */}
-					<div className="flex flex-wrap items-center gap-1.5">
-						<span className="text-xs text-muted-foreground mr-1 hidden sm:inline-flex items-center gap-1">
-							<Package className="size-3" /> Type:
-						</span>
-						{typeTabs.map((tab) => {
-							const active = selectedType === tab.id;
-							return (
-								<button
-									key={tab.id}
-									type="button"
-									onClick={() => {
-										setSelectedType(tab.id);
-										setCurrentPage(1);
-									}}
-									className={`rounded-full px-3 py-1 text-xs font-medium transition-all duration-150 cursor-pointer ${
-										active
-											? "bg-primary text-primary-foreground shadow-2xs"
-											: "bg-muted text-muted-foreground hover:bg-muted/80 hover:text-foreground"
-									}`}
-								>
-									{tab.label}
-								</button>
-							);
-						})}
-					</div>
-				</div>
-			</div>
-
-			{/* Main Order Table with Loading and Error states */}
-			{isLoading ? (
-				<div className="flex flex-col items-center justify-center py-20 bg-card rounded-xl border">
-					<KineticTextLoader text="Loading" />
-				</div>
-			) : isError ? (
-				<div className="flex flex-col items-center justify-center py-20 bg-card rounded-xl border border-destructive/20 text-destructive">
-					<AlertTriangle className="size-8 mb-2" />
-					<p className="text-sm font-semibold">Failed to load orders</p>
-					<p className="text-xs text-muted-foreground mt-1">{(error as Error)?.message}</p>
-				</div>
-			) : (
-				<OrderTable
-					orders={ordersList}
-					onViewInvoice={handleOpenInvoice}
-					onEditOrder={isStaff ? undefined : handleOpenEdit}
-					onStatusChange={isStaff ? undefined : handleStatusChange}
-					onDeleteOrder={isStaff ? undefined : handleDeleteOrder}
-					isStaff={isStaff}
-					canProcessReturn={canProcessReturn}
-				/>
-			)}
-
-			{/* 12-Item Server Pagination */}
-			{totalPages > 1 && (
-				<div className="flex flex-col sm:flex-row items-center justify-between gap-3 pt-2">
-					<p className="text-xs text-muted-foreground font-medium">
-						Showing{" "}
-						<strong className="text-foreground">
-							{(currentPage - 1) * ORDERS_PAGE_SIZE + 1}
-						</strong>{" "}
-						to <strong className="text-foreground">{Math.min(currentPage * ORDERS_PAGE_SIZE, totalCount)}</strong>{" "}
-						of <strong className="text-foreground">{totalCount}</strong> orders
-					</p>
-
-					<Pagination className="justify-center sm:justify-end w-auto mx-0">
-						<PaginationContent className="gap-1">
-							<PaginationItem>
-								<PaginationPrevious
-									href="#"
-									onClick={(e) => {
-										e.preventDefault();
-										if (currentPage > 1) setCurrentPage((p) => p - 1);
-									}}
-									className={currentPage === 1 ? "pointer-events-none opacity-50" : "cursor-pointer"}
-								/>
-							</PaginationItem>
-
-							{getPaginationItems(currentPage, totalPages).map((item, idx) => {
-								if (item === "ellipsis") {
 									return (
-										<PaginationItem key={`ellipsis-${idx}`}>
-											<PaginationEllipsis />
+										<PaginationItem key={item}>
+											<PaginationLink
+												href="#"
+												isActive={item === currentPage}
+												onClick={(e) => {
+													e.preventDefault();
+													setCurrentPage(item);
+												}}
+												className="cursor-pointer size-8 text-xs font-semibold"
+											>
+												{item}
+											</PaginationLink>
 										</PaginationItem>
 									);
-								}
-								return (
-									<PaginationItem key={item}>
-										<PaginationLink
-											href="#"
-											isActive={item === currentPage}
-											onClick={(e) => {
-												e.preventDefault();
-												setCurrentPage(item);
-											}}
-											className="cursor-pointer size-8 text-xs font-semibold"
-										>
-											{item}
-										</PaginationLink>
-									</PaginationItem>
-								);
-							})}
+								})}
 
-							<PaginationItem>
-								<PaginationNext
-									href="#"
-									onClick={(e) => {
-										e.preventDefault();
-										if (currentPage < totalPages) setCurrentPage((p) => p + 1);
-									}}
-									className={currentPage === totalPages ? "pointer-events-none opacity-50" : "cursor-pointer"}
-								/>
-							</PaginationItem>
-						</PaginationContent>
-					</Pagination>
-				</div>
-			)}
+								<PaginationItem>
+									<PaginationNext
+										href="#"
+										onClick={(e) => {
+											e.preventDefault();
+											if (currentPage < totalPages) setCurrentPage((p) => p + 1);
+										}}
+										className={currentPage === totalPages ? "pointer-events-none opacity-50" : "cursor-pointer"}
+									/>
+								</PaginationItem>
+							</PaginationContent>
+						</Pagination>
+					</div>
+				)}
+			</Card>
 
 			{/* Left-Side Sheet Invoice Drawer with Print Button */}
 			<InvoiceSheet

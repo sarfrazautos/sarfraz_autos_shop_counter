@@ -14,22 +14,21 @@ import {
 	TableRow,
 } from "@/components/ui/table";
 import {
-	Tooltip,
-	TooltipContent,
-	TooltipProvider,
-	TooltipTrigger,
-} from "@/components/ui/tooltip";
+	DropdownMenu,
+	DropdownMenuTrigger,
+	DropdownMenuContent,
+	DropdownMenuItem,
+	DropdownMenuSeparator,
+} from "@/components/ui/dropdown-menu";
 import {
 	Printer,
-	Truck,
+	Ellipsis,
 	RotateCw,
 	Clock,
 	Ban,
 	RotateCcw,
 	Trash2,
-	Eye,
 	CheckCircle2,
-	Package,
 	MessageCircle,
 	Paperclip,
 	ExternalLink,
@@ -58,7 +57,6 @@ export function OrderTable({
 	orders,
 	onViewInvoice,
 	onEditOrder,
-	onStatusChange,
 	onDeleteOrder,
 	isStaff = false,
 	canProcessReturn = true,
@@ -101,59 +99,9 @@ export function OrderTable({
 		const Icon = meta.Icon;
 
 		return (
-			<TooltipProvider>
-				<Tooltip>
-					<TooltipTrigger
-						render={
-							<Badge
-								variant="outline"
-								className={cn(
-									"size-6 p-0 rounded-full border-0 cursor-default",
-									meta.className
-								)}
-								aria-label={meta.label}
-							/>
-						}
-					>
-						<Icon />
-					</TooltipTrigger>
-					<TooltipContent className="text-xs font-semibold">{meta.label}</TooltipContent>
-				</Tooltip>
-			</TooltipProvider>
-		);
-	};
-
-	const getTypeBadge = (type: OrderRecord["type"]) => {
-		const label =
-			type === "Wholesale" ? "Wholesale" : type === "Retail" ? "Retail" : "Both";
-		const short = label.slice(0, 4).toUpperCase();
-		const tone =
-			type === "Wholesale"
-				? "bg-blue-50 text-blue-600 border-blue-200 dark:bg-blue-950/40 dark:text-blue-400 dark:border-blue-900"
-				: type === "Retail"
-				? "bg-purple-50 text-purple-600 border-purple-200 dark:bg-purple-950/40 dark:text-purple-400 dark:border-purple-900"
-				: "border-border text-foreground";
-
-		return (
-			<TooltipProvider>
-				<Tooltip>
-					<TooltipTrigger
-						render={
-							<Badge
-								variant="outline"
-								className={cn(
-									"font-semibold text-[10px] tracking-widest rounded-full px-2 py-0 cursor-default",
-									tone
-								)}
-								aria-label={label}
-							/>
-						}
-					>
-						{short}
-					</TooltipTrigger>
-					<TooltipContent className="text-xs font-semibold">{label}</TooltipContent>
-				</Tooltip>
-			</TooltipProvider>
+			<Badge variant="outline" className={cn("gap-1 border-0", meta.className)}>
+				<Icon />{meta.label}
+			</Badge>
 		);
 	};
 
@@ -188,38 +136,18 @@ export function OrderTable({
 	};
 
 	return (
-		<div className="w-full min-w-0 max-w-full rounded-xl border bg-card shadow-2xs overflow-hidden">
-			<div className="overflow-x-auto">
-				<Table className="w-full text-xs">
+		<div className="min-w-0">
+			<div className="min-w-0">
+				<Table className="min-w-[940px]">
 					<TableHeader>
-						<TableRow className="border-b bg-muted/40 hover:bg-muted/40">
-							<TableHead className="h-10 px-3 text-[11px] uppercase font-semibold text-foreground w-[100px]">
-								Order ID
-							</TableHead>
-							<TableHead className="h-10 px-3 text-[11px] uppercase font-semibold text-foreground min-w-[130px]">
-								Customer / Dealer
-							</TableHead>
-							<TableHead className="h-10 px-3 text-[11px] uppercase font-semibold text-foreground min-w-[180px]">
-								Spare Parts Summary
-							</TableHead>
-							<TableHead className="h-10 px-2.5 text-center text-[11px] uppercase font-semibold text-foreground w-[60px]">
-								Qty
-							</TableHead>
-							<TableHead className="h-10 px-2.5 text-center text-[11px] uppercase font-semibold text-foreground w-[90px]">
-								Type
-							</TableHead>
-							<TableHead className="h-10 px-3 text-right text-[11px] uppercase font-semibold text-foreground w-[110px]">
-								Net Amount
-							</TableHead>
-							<TableHead className="h-10 px-2.5 text-center text-[11px] uppercase font-semibold text-foreground w-[110px]">
-								Status
-							</TableHead>
-							<TableHead className="h-10 px-3 text-[11px] uppercase font-semibold text-foreground w-[95px]">
-								Date
-							</TableHead>
-							<TableHead className="h-10 px-3 text-right text-[11px] uppercase font-semibold text-foreground w-[140px]">
-								Actions
-							</TableHead>
+						<TableRow className="bg-muted/40 hover:bg-muted/40 [&>th]:h-11 [&>th]:px-3 [&>th]:text-muted-foreground">
+							<TableHead className="pl-5!">Order / Date</TableHead>
+							<TableHead className="min-w-40">Customer</TableHead>
+							<TableHead className="min-w-48">Products</TableHead>
+							<TableHead className="text-right">Qty</TableHead>
+							<TableHead className="text-right">Net amount</TableHead>
+							<TableHead className="text-center">Status</TableHead>
+							<TableHead className="pr-5! text-right">Actions</TableHead>
 						</TableRow>
 					</TableHeader>
 					<TableBody>
@@ -230,33 +158,27 @@ export function OrderTable({
 
 								return (
 									<TableRow key={order.id} className="hover:bg-muted/30 transition-colors">
-										{/* Order ID */}
-										<TableCell className="py-2.5 px-3 font-bold text-xs text-foreground font-mono">
-											{order.id}
+										<TableCell className="py-3 pr-3 pl-5">
+											<div className="font-semibold">{order.id}</div>
+											<div className="mt-1 text-xs text-muted-foreground">{order.date}</div>
 										</TableCell>
-
-										{/* Dealer / Customer */}
-										<TableCell className="py-2.5 px-3">
-											<div className="flex flex-col">
-												<span className="font-semibold text-xs text-foreground truncate max-w-[130px]">
-													{order.customerName}
-												</span>
-												<span className="text-[10px] text-muted-foreground truncate max-w-[130px]">
-													{order.customerCity}
-												</span>
+										<TableCell className="px-3 py-3">
+											<div className="max-w-56 font-medium whitespace-normal wrap-anywhere">{order.customerName}</div>
+											<div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+												<Badge variant="outline" className="text-muted-foreground">{order.type || "Both"}</Badge>
+												<span className="max-w-36 whitespace-normal wrap-anywhere">{order.customerCity}</span>
 											</div>
 										</TableCell>
-
 										{/* Products with individual quantities badges */}
 										<TableCell className="py-2.5 px-3">
 											<div className="flex items-center gap-1.5 flex-wrap">
 												{primaryItem && (
-													<span className="text-xs text-foreground font-medium truncate max-w-[180px]" title={primaryItem.name}>
+													<span className="w-full max-w-72 whitespace-normal wrap-anywhere" title={primaryItem.name}>
 														{primaryItem.name}
 													</span>
 												)}
 												{moreItemsCount > 0 && (
-													<Badge variant="outline" className="text-[9px] py-0 px-1 font-mono text-muted-foreground">
+													<Badge variant="outline" className="text-xs text-muted-foreground">
 														+{moreItemsCount} more
 													</Badge>
 												)}
@@ -266,7 +188,7 @@ export function OrderTable({
 												) && (
 													<Badge
 														variant="outline"
-														className="text-[9px] py-0 px-1.5 font-bold border-amber-500/50 text-amber-700 dark:text-amber-300 bg-amber-500/10 flex items-center gap-0.5"
+														className="text-xs py-0 px-1.5 font-medium border-amber-500/50 text-amber-700 dark:text-amber-300 bg-amber-500/10 flex items-center gap-0.5"
 														title="Billed under Net Scheme (Cash Discount, 0 Free Items)"
 													>
 														<Zap className="size-2.5 fill-amber-500 text-amber-500" />
@@ -278,207 +200,71 @@ export function OrderTable({
 												) && (
 													<Badge
 														variant="outline"
-														className="text-[9px] py-0 px-1.5 font-bold border-emerald-500/50 text-emerald-700 dark:text-emerald-300 bg-emerald-500/10 flex items-center gap-0.5"
-														title="Includes Free Bonus Units (Normal 10+1 Scheme)"
+														className="text-xs py-0 px-1.5 font-medium border-emerald-500/50 text-emerald-700 dark:text-emerald-300 bg-emerald-500/10 flex items-center gap-0.5"
+														title="Includes free units"
 													>
 														<Gift className="size-2.5 text-emerald-600" />
-														10+1 Free
+														Free units
 													</Badge>
 												)}
 											</div>
 										</TableCell>
 
-										{/* Total Quantity */}
-										<TableCell className="py-2.5 px-2.5 text-center">
-											<span className="inline-flex items-center justify-center px-1.5 py-0.5 rounded bg-muted/70 text-foreground font-mono font-semibold text-xs">
-												{order.totalQuantity}
-											</span>
-										</TableCell>
-
-										{/* Type */}
-										<TableCell className="py-2.5 px-2.5 text-center">
-											{getTypeBadge(order.type)}
-										</TableCell>
-
-										{/* Amount */}
-										<TableCell className="py-2.5 px-3 text-right">
-											<div className="flex flex-col items-end">
-												<span className="font-bold font-mono text-xs text-foreground">
-													Rs. {(order.netBill ?? order.totalAmount).toLocaleString()}
-												</span>
+										<TableCell className="px-3 text-right tabular-nums">{order.totalQuantity}</TableCell>
+										<TableCell className="px-3 py-3 text-right tabular-nums">
+											<div className="flex flex-col items-end gap-1">
+												<span className="font-semibold">Rs. {(order.netBill ?? order.totalAmount).toLocaleString()}</span>
 												{order.status === "Completed" && <ProfitValue query={profits} invoice={order.invoiceNumber} />}
 												{order.bankAccountName && (
-													<span
-														className="inline-flex items-center gap-1 text-[9.5px] font-semibold text-sky-700 dark:text-sky-300 bg-sky-50 dark:bg-sky-950/40 px-1.5 py-0.5 rounded border border-sky-200 dark:border-sky-800 mt-0.5 max-w-[140px] truncate"
-														title={`Received in Bank: ${order.bankAccountName}`}
-													>
-														<Landmark className="size-2.5 shrink-0 text-sky-600" />
-														<span className="truncate">{order.bankAccountName}</span>
+													<span className="flex items-center gap-1 text-xs text-muted-foreground" title={order.bankAccountName}>
+														<Landmark className="size-3" /><span className="max-w-36 truncate">{order.bankAccountName}</span>
 													</span>
 												)}
 												{order.paymentProofUrl && (
-													<button
-														type="button"
-														onClick={() => setSelectedProofOrder(order)}
-														className="inline-flex items-center gap-1 text-[10px] text-sky-600 hover:text-sky-700 font-semibold bg-sky-50 dark:bg-sky-950/40 px-1.5 py-0.5 rounded border border-sky-300 dark:border-sky-800 cursor-pointer hover:bg-sky-100 transition-colors mt-0.5"
-														title="View WhatsApp Payment Slip"
-													>
-														<Paperclip className="size-2.5" />
-														<span>Slip</span>
-													</button>
+													<Button variant="link" className="h-auto gap-1 p-0 text-xs" onClick={() => setSelectedProofOrder(order)}>
+														<Paperclip className="size-3" />Payment slip
+													</Button>
 												)}
 											</div>
 										</TableCell>
-
 										{/* Status */}
 										<TableCell className="py-2.5 px-2.5 text-center">
 											{getStatusBadge(order.status)}
 										</TableCell>
 
-										{/* Date */}
-										<TableCell className="py-2.5 px-3 text-[11px] font-mono text-muted-foreground whitespace-nowrap">
-											{order.date}
-										</TableCell>
-
-										{/* Actions: Invoice button + WhatsApp + Delete */}
-										<TableCell className="py-2.5 px-3">
-											<div className="flex items-center justify-end gap-1.5">
-												{/* WhatsApp Share Button */}
-												<TooltipProvider>
-													<Tooltip>
-														<TooltipTrigger
-															render={
-																<Button
-																	aria-label="WhatsApp Bill"
-																	size="icon"
-																	variant="outline"
-																	onClick={() => handleDirectWhatsApp(order)}
-																	className="size-7 rounded-md text-emerald-600 hover:bg-emerald-50 dark:hover:bg-emerald-950/40 border-emerald-300 dark:border-emerald-800 cursor-pointer"
-																/>
-															}
-														>
-															<MessageCircle className="size-3.5" />
-														</TooltipTrigger>
-														<TooltipContent className="text-xs">Send on WhatsApp</TooltipContent>
-													</Tooltip>
-												</TooltipProvider>
-
-												{/* WhatsApp Slip Proof Button */}
-												{order.paymentProofUrl && (
-													<TooltipProvider>
-														<Tooltip>
-															<TooltipTrigger
-																render={
-																	<Button
-																		aria-label="View WhatsApp Slip"
-																		size="icon"
-																		variant="outline"
-																		onClick={() => setSelectedProofOrder(order)}
-																		className="size-7 rounded-md text-sky-600 bg-sky-500/10 hover:bg-sky-500/20 border-sky-400/50 cursor-pointer"
-																	/>
-																}
-															>
-																<Paperclip className="size-3.5 text-sky-600" />
-															</TooltipTrigger>
-															<TooltipContent className="text-xs">View WhatsApp Slip Proof</TooltipContent>
-														</Tooltip>
-													</TooltipProvider>
-												)}
-
-												{/* Printable Invoice Button */}
-												<Button
-													size="xs"
-													variant="outline"
-													onClick={() => onViewInvoice(order)}
-													className="h-7 px-2 gap-1 rounded-md border-neutral-300 hover:border-primary text-[11px] font-medium text-foreground hover:text-primary cursor-pointer shadow-2xs"
-												>
-													<Printer className="size-3 text-primary" />
-													<span>Bill</span>
+										<TableCell className="py-3 pr-5 pl-3">
+											<div className="flex items-center justify-end gap-1">
+												<Button variant="outline" size="sm" onClick={() => onViewInvoice(order)}>
+													<Printer />Bill
 												</Button>
-
-												{/* Download PDF Invoice Button */}
-												<TooltipProvider>
-													<Tooltip>
-														<TooltipTrigger
-															render={
-																<Button
-																	aria-label="Download PDF Invoice"
-																	size="icon"
-																	variant="outline"
-																	className="size-7 rounded-md text-rose-600 hover:text-rose-700 hover:bg-rose-50 dark:hover:bg-rose-950/40 border-rose-300 dark:border-rose-800 cursor-pointer shadow-2xs"
-																	onClick={() => downloadSaleInvoicePdf(order)}
-																/>
-															}
-														>
-															<FileDown className="size-3.5" />
-														</TooltipTrigger>
-														<TooltipContent className="text-xs">Download PDF Bill</TooltipContent>
-													</Tooltip>
-												</TooltipProvider>
-
-												{/* Edit Order Button (Admin Only) */}
-												{!isStaff && (
-													<TooltipProvider>
-														<Tooltip>
-															<TooltipTrigger
-																render={
-																	<Button
-																		aria-label="Edit Order"
-																		size="icon"
-																		variant="outline"
-																		className="size-7 rounded-md text-amber-600 hover:text-amber-700 hover:bg-amber-50 dark:hover:bg-amber-950/40 border-amber-300 dark:border-amber-800 cursor-pointer shadow-2xs"
-																		onClick={() => onEditOrder?.(order)}
-																	/>
-																}
-															>
-																<Pencil className="size-3.5" />
-															</TooltipTrigger>
-															<TooltipContent className="text-xs">Edit Order</TooltipContent>
-														</Tooltip>
-													</TooltipProvider>
-												)}
-
-												{/* Sale Return Button */}
-												{canProcessReturn && (
-													<TooltipProvider>
-														<Tooltip>
-															<TooltipTrigger
-																render={
-																	<Link
-																		href={`/dashboard/sale-returns?orderId=${encodeURIComponent(order.invoiceNumber)}`}
-																		aria-label="Sale Return"
-																		className="size-7 rounded-md border border-sky-300 dark:border-sky-800 text-sky-600 hover:text-sky-700 hover:bg-sky-50 dark:hover:bg-sky-950/40 flex items-center justify-center shadow-2xs"
-																	/>
-																}
-															>
-																<RotateCcw className="size-3.5" />
-															</TooltipTrigger>
-															<TooltipContent className="text-xs">Process Sale Return</TooltipContent>
-														</Tooltip>
-													</TooltipProvider>
-												)}
-
-												{/* Delete Order Button (Admin Only) */}
-												{!isStaff && (
-													<TooltipProvider>
-														<Tooltip>
-															<TooltipTrigger
-																render={
-																	<Button
-																		aria-label="Delete Order"
-																		size="icon"
-																		variant="ghost"
-																		className="size-7 rounded-md text-muted-foreground hover:text-destructive hover:bg-destructive/10 cursor-pointer"
-																		onClick={() => onDeleteOrder?.(order)}
-																	/>
-																}
-															>
-																<Trash2 className="size-3.5" />
-															</TooltipTrigger>
-															<TooltipContent className="text-xs">Delete Record</TooltipContent>
-														</Tooltip>
-													</TooltipProvider>
-												)}
+												<Button variant="ghost" size="icon" aria-label={"Share " + order.id + " on WhatsApp"}
+													title="Share on WhatsApp" onClick={() => handleDirectWhatsApp(order)}>
+													<MessageCircle className="text-emerald-600 dark:text-emerald-400" />
+												</Button>
+												<DropdownMenu>
+													<DropdownMenuTrigger render={<Button variant="ghost" size="icon" aria-label={"Actions for " + order.id} />}>
+														<Ellipsis />
+													</DropdownMenuTrigger>
+													<DropdownMenuContent align="end" className="w-48">
+														<DropdownMenuItem onClick={() => downloadSaleInvoicePdf(order)}>
+															<FileDown />Download PDF
+														</DropdownMenuItem>
+														{!isStaff && (
+															<DropdownMenuItem onClick={() => onEditOrder?.(order)}><Pencil />Edit order</DropdownMenuItem>
+														)}
+														{canProcessReturn && (
+															<DropdownMenuItem render={<Link href={"/dashboard/sale-returns?orderId=" + encodeURIComponent(order.invoiceNumber)} />}>
+																<RotateCcw />Sale return
+															</DropdownMenuItem>
+														)}
+														{!isStaff && <>
+															<DropdownMenuSeparator />
+															<DropdownMenuItem variant="destructive" onClick={() => onDeleteOrder?.(order)}>
+																<Trash2 />Delete order
+															</DropdownMenuItem>
+														</>}
+													</DropdownMenuContent>
+												</DropdownMenu>
 											</div>
 										</TableCell>
 									</TableRow>
@@ -486,7 +272,7 @@ export function OrderTable({
 							})
 						) : (
 							<TableRow>
-								<TableCell colSpan={9} className="h-28 text-center text-muted-foreground text-xs">
+								<TableCell colSpan={7} className="h-28 text-center text-muted-foreground text-xs">
 									No orders match your current filters.
 								</TableCell>
 							</TableRow>
