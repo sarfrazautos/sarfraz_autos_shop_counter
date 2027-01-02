@@ -21,6 +21,7 @@
     "@tanstack/react-query": "^5.107.1",
     "@tanstack/react-query-devtools": "^5.107.1",
     "@vercel/blob": "^2.9.0",
+    "@zip.js/zip.js": "^2.39.0",
     "better-auth": "^1.7.25",
     "class-variance-authority": "^0.7.1",
     "cn": "^0.5.2",

@@ -1,6 +1,6 @@
 import Image from "next/image";
 import Link from "next/link";
-import { SidebarPageSearch } from "@/components/sidebar-page-search";
+import { SidebarPageSearch, SidebarSearchTrigger } from "@/components/sidebar-page-search";
 import {
 	Sidebar,
 	SidebarContent,
@@ -31,7 +31,7 @@ export function AppSidebar({
 	const visibleNavGroups = isLoaded ? filterNavGroupsForSession(sessionUser) : [];
 	const homeHref = sessionUser ? getDefaultLandingPath(sessionUser) : "/dashboard";
 
-	return (
+	const sidebar = (
 		<Sidebar collapsible="icon" variant="inset" className="[&_a[aria-current=page]]:bg-primary/10! [&_a[aria-current=page]]:font-semibold! [&_a[aria-current=page]]:text-primary! [&_a[aria-current=page]_svg]:text-primary! dark:[&_a[aria-current=page]]:bg-primary/20!">
 			<SidebarHeader className="h-14 justify-center">
 				<SidebarMenuButton size="lg" render={<Link href={homeHref} />}>
@@ -66,7 +66,7 @@ export function AppSidebar({
 								<PlusIcon />
 								<span>New Sale</span>
 							</SidebarMenuButton>
-							{isMasterAdmin && <SidebarPageSearch />}
+							{isMasterAdmin && <SidebarSearchTrigger />}
 						</SidebarMenuItem>
 					</SidebarGroup>
 				)}
@@ -92,4 +92,6 @@ export function AppSidebar({
 			)}
 		</Sidebar>
 	);
+
+	return isMasterAdmin ? <SidebarPageSearch>{sidebar}</SidebarPageSearch> : sidebar;
 }

@@ -14,6 +14,7 @@ import {
 	CalendarCheck,
 	History,
 	Activity,
+	HardDriveDownload,
 	HelpCircle,
 	Bell,
 	BookOpen,
@@ -225,6 +226,11 @@ export const navGroups: SidebarNavGroup[] = [
 		label: "Maintenance",
 		items: [
 			{
+				title: "Backup & Export",
+				path: "/dashboard/backup",
+				icon: <HardDriveDownload className="size-4" />,
+			},
+			{
 				title: "System Health",
 				path: "/dashboard/system-health",
 				icon: <Activity className="size-4" />,
@@ -267,7 +273,7 @@ export function filterNavGroupsForSession(session?: AdminSessionUser | null): Si
 		.map((group) => {
 			const filteredItems = group.items
 				.map((item) => {
-					if (item.path === "/dashboard/reports/profit" || item.path === "/dashboard/history") return null;
+					if (item.path === "/dashboard/reports/profit" || item.path === "/dashboard/history" || item.path === "/dashboard/backup") return null;
 					if (item.path && allowedPaths.has(item.path)) {
 						return item;
 					}

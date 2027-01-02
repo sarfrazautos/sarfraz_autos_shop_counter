@@ -4,6 +4,28 @@ Read this file and [AGENTS.md](../AGENTS.md) before resuming. Update this file a
 
 ## Current status
 
+### Admin Backup & Export (current)
+
+- Updated `src/components/backup-view.tsx`, `src/app/api/backup/route.ts`, `src/lib/branch-backup.ts`, `src/lib/backup-files.ts`, `src/lib/backup-options.ts` and this file. Admin checks, branch isolation and read-only transactions remain in place.
+- All dates is the default. From and To apply to all nine Excel downloads, three linked file archives and Export all. Both dates are inclusive in Pakistan time. Item rows follow their parent transaction. Existing accounts with selected activity are included. Balances and stock are current.
+- Export all now produces an ordinary ZIP of business table JSON, a manifest, nine Excel reports and supported linked files. No password or key is needed for new exports. Authentication credentials, sessions and internal token tables are excluded. This is a business export, not a complete server recovery image. Keep old recovery keys for earlier encrypted archives.
+- Verified in Chrome without downloading live data. TypeScript and targeted lint passed. Isolated synthetic PGlite and mock storage checks passed for date boundaries, invalid dates, vendor activity, linked items, file selection, all nine Excel workbooks, all three file archives, ordinary ZIP entries, interrupted file reads and denied access.
+- Pending deployment check is a production-sized trial using synthetic data and storage, including large ZIP transfer limits. No production records or schema were changed.
+
+### Admin Backup & Export (previous encrypted version, superseded)
+
+- Added Maintenance > Backup & Export at `/dashboard/backup` with page and API admin checks. Each download uses the current deployment's database in a repeatable-read, read-only transaction. There is no branch picker, restore action, background schedule or schema migration.
+- The database ZIP uses AES-256 with a new browser-generated key per download. Keep the key separately. It contains PostgreSQL public table rows as JSON, metadata and recovery notes. A matching schema is required. The nine Excel workbooks and three ZIPs for linked product images, payment slips and bills are separate, unencrypted downloads. Storage reads use only this shop's supported file references. External links are excluded.
+- Changed `package.json`, `package-lock.json`, `src/components/app-shared.tsx`, `src/components/backup-view.tsx`, `src/app/(pages)/dashboard/backup/page.tsx`, `src/app/api/backup/route.ts`, `src/lib/branch-backup.ts`, `src/lib/backup-options.ts`, `src/lib/backup-files.ts` and this document.
+- Verified the page in Chrome. TypeScript and targeted ESLint passed. An isolated PGlite run used synthetic data, simulated authorization and mocked object storage. All 44 fixture tables round-tripped through PostgreSQL record conversion. Tested a wrong key, protected archive entries, nine readable workbooks, three file archives, interrupted file reads, rejected cross-site requests and denied access. No live backup or database writes.
+- Next operational check is a recovery drill in a separate matching database with production-sized test data and deployment limits. No production restore has been attempted.
+
+### Admin search shortcut
+
+- Added Ctrl+K and a Shadcn keyboard hint in `src/components/sidebar-page-search.tsx`. Mounted search around the admin sidebar in `src/components/app-sidebar.tsx` so it stays available when collapsed. Updated this file.
+- Verified Ctrl+K with collapsed navigation, Escape, the visible hint and mouse activation on Vendors in Chrome. TypeScript and targeted lint passed. No database changes.
+- Optional next check is a narrow screen with a physical keyboard.
+
 ### Sidebar page search
 
 - Replaced the admin product shortcut beside New Sale with a Shadcn page search dialog. Uses existing navigation destinations and local filtering, with no new dependencies or database changes.
