@@ -1,8 +1,9 @@
 "use client";
 
 import { useState } from "react";
-import Link from "next/link";
 import { BRAND_NAME_WITH_BRANCH } from "@/lib/branch-config";
+import Link from "next/link";
+import { Card } from "@/components/ui/card";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -38,9 +39,9 @@ import {
 	Trash2,
 	Plus,
 	SlidersHorizontal,
-	Building2,
+	Package,
 	AlertTriangle,
-	Filter,
+	RotateCcw,
 	Loader2,
 } from "lucide-react";
 
@@ -97,7 +98,7 @@ export function ProductsView() {
 	];
 
 	const statusFilters = [
-		{ id: "all", label: "All Stock Status" },
+		{ id: "all", label: "All stock levels" },
 		{ id: "In Stock", label: "In Stock" },
 		{ id: "Low Stock", label: "Low Stock" },
 		{ id: "Out of Stock", label: "Out of Stock" },
@@ -152,11 +153,16 @@ export function ProductsView() {
 
 	// Handlers
 	const handleToggleSelectAll = () => {
-		if (selectedIds.length === products.length) {
-			setSelectedIds([]);
-		} else {
-			setSelectedIds(products.map((p) => p.id));
-		}
+		setSelectedIds(previous => {
+			const pageIds = products.map(p => p.id);
+			const selected = new Set(previous);
+			const remove = pageIds.every(id => selected.has(id));
+			for (const id of pageIds) {
+				if (remove) selected.delete(id);
+				else selected.add(id);
+			}
+			return [...selected];
+		});
 	};
 
 	const handleToggleSelectOne = (id: string) => {
@@ -194,144 +200,63 @@ export function ProductsView() {
 	};
 
 	return (
-		<div className="flex flex-col gap-6 w-full max-w-full min-w-0">
-			{/* Top Header */}
-			<div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-				<div>
-					<div className="flex items-center gap-2">
-						<h1 className="font-heading text-2xl font-bold tracking-tight text-foreground">
-							Inventory & All Products
-						</h1>
-						<Badge variant="outline" className="text-xs font-normal">
-							Master Parts Catalog
-						</Badge>
-					</div>
-					<p className="text-xs text-muted-foreground mt-1">
-						Browse, restock, monitor low-threshold alerts, and manage stock for {BRAND_NAME_WITH_BRANCH}.
-					</p>
+		<div className="@container flex w-full min-w-0 flex-col gap-5 pb-8">
+			<header className="flex flex-wrap items-center justify-between gap-3">
+				<div className="flex items-center gap-3">
+					<div className="grid size-11 place-items-center rounded-xl bg-primary/10 text-primary"><Package className="size-6" /></div>
+					<h1 className="text-2xl font-semibold tracking-tight">All products</h1>
 				</div>
-
-				<div className="flex items-center gap-2">
-					<Button
-						variant="outline"
-						size="sm"
-						className="text-xs gap-1.5"
-						render={<Link href="/dashboard/products/price-updater" />}
-						nativeButton={false}
-					>
-						<SlidersHorizontal className="size-3.5" />
-						Price Updater
+				<div className="flex flex-wrap items-center gap-2">
+					<Button variant="outline" render={<Link href="/dashboard/products/price-updater" />} nativeButton={false}>
+						<SlidersHorizontal />Price updater
 					</Button>
-					<Button
-						variant="outline"
-						size="sm"
-						className="text-xs gap-1.5"
-						render={<Link href="/dashboard/trade-schemes" />}
-						nativeButton={false}
-					>
-						Trade Schemes
-					</Button>
-					<Button
-						size="sm"
-						className="text-xs gap-1.5"
-						render={<Link href="/dashboard/products/add" />}
-						nativeButton={false}
-					>
-						<Plus className="size-3.5" />
-						Add New Product
-					</Button>
+					<Button variant="outline" render={<Link href="/dashboard/trade-schemes" />} nativeButton={false}>Trade schemes</Button>
+					<Button render={<Link href="/dashboard/products/add" />} nativeButton={false}><Plus />Add product</Button>
 				</div>
-			</div>
-
-			{/* Top Stats Cards (catalog-wide totals, respecting active filters) */}
+			</header>
 			<ProductStatsCards stats={data?.stats} />
-
-			{/* Search, Filter & Bulk Action Toolbar */}
-			<div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3">
-				<div className="flex flex-1 items-center gap-2 max-w-lg">
-					<div className="relative flex-1">
-						<Search className="absolute left-2.5 top-1/2 -translate-y-1/2 size-4 text-muted-foreground" />
-						<Input
-							placeholder="Search by part name, SKU, category, or motorcycle..."
-							value={searchQuery}
-							onChange={(e) => {
-								setSearchQuery(e.target.value);
-								setCurrentPage(1);
-							}}
-							className="pl-9 h-9 text-xs"
-						/>
+			<Card className="min-w-0 gap-0 py-0">
+				<div className="flex flex-wrap items-center gap-3 border-b p-4">
+					<div className="relative min-w-0 flex-[2_1_18rem]">
+						<Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+						<Input type="search" aria-label="Search products" placeholder="Search by name, SKU, category or bike"
+							value={searchQuery} onChange={e => { setSearchQuery(e.target.value); setCurrentPage(1); }}
+							className="h-9 pl-9" />
 					</div>
-
-					{/* Bike Model Filter */}
-					<Select
-						value={selectedModel}
-						onValueChange={(val) => {
-							if (val) {
-								setSelectedModel(val);
-								setCurrentPage(1);
-							}
-						}}
-					>
-						<SelectTrigger className="h-9 text-xs w-[140px] shrink-0">
-							<SelectValue placeholder="All Models" />
+					<Select value={selectedModel} onValueChange={v => { if (v) { setSelectedModel(v); setCurrentPage(1); } }}>
+						<SelectTrigger aria-label="Bike model" className="h-9! flex-1 basis-44">
+							<SelectValue>{selectedModel === "all" ? "All bike models" : selectedModel}</SelectValue>
 						</SelectTrigger>
 						<SelectContent>
-							{bikeModelFilters.map((model) => (
-								<SelectItem key={model} value={model} className="text-xs">
-									{model === "all" ? "All Models" : model}
-								</SelectItem>
-							))}
+							{bikeModelFilters.map(model => <SelectItem key={model} value={model}>{model === "all" ? "All bike models" : model}</SelectItem>)}
 						</SelectContent>
 					</Select>
-
-					{/* Stock Status Filter */}
-					<Select
-						value={selectedStatus}
-						onValueChange={(val) => {
-							if (val) {
-								setSelectedStatus(val);
-								setCurrentPage(1);
-							}
-						}}
-					>
-						<SelectTrigger className="h-9 text-xs w-[130px] shrink-0">
-							<SelectValue placeholder="All Status" />
+					<Select value={selectedStatus} onValueChange={v => { if (v) { setSelectedStatus(v); setCurrentPage(1); } }}>
+						<SelectTrigger aria-label="Stock level" className="h-9! flex-1 basis-40">
+							<SelectValue>{statusFilters.find(st => st.id === selectedStatus)?.label}</SelectValue>
 						</SelectTrigger>
 						<SelectContent>
-							{statusFilters.map((st) => (
-								<SelectItem key={st.id} value={st.id} className="text-xs">
-									{st.label}
-								</SelectItem>
-							))}
+							{statusFilters.map(st => <SelectItem key={st.id} value={st.id}>{st.label}</SelectItem>)}
 						</SelectContent>
 					</Select>
+					<Button variant="ghost" disabled={!searchQuery && selectedModel === "all" && selectedStatus === "all"}
+						onClick={() => { setSearchQuery(""); setSelectedModel("all"); setSelectedStatus("all"); setCurrentPage(1); }}>
+						<RotateCcw />Reset
+					</Button>
 				</div>
-
-				{/* Right Side: Bulk Actions & Results Count */}
-				<div className="flex items-center gap-2 justify-end">
-					{selectedIds.length > 0 && (
-						<Button
-							variant="destructive"
-							size="sm"
-							onClick={() => setBulkDeleteConfirmOpen(true)}
-							className="text-xs gap-1.5 h-9 animate-in fade-in cursor-pointer"
-						>
-							<Trash2 className="size-3.5" />
-							Delete Selected ({selectedIds.length})
+				{selectedIds.length > 0 && (
+					<div className="flex flex-wrap items-center gap-2 border-b bg-muted/30 px-4 py-2">
+						<Badge variant="secondary">{selectedIds.length} selected across pages</Badge>
+						<Button size="sm" variant="ghost" onClick={() => setSelectedIds([])}>Clear selection</Button>
+						<Button className="ml-auto" variant="destructive" size="sm" onClick={() => setBulkDeleteConfirmOpen(true)}>
+							<Trash2 />Delete selected ({selectedIds.length})
 						</Button>
-					)}
-					<span className="text-xs text-muted-foreground whitespace-nowrap">
-						Showing <strong>{products.length}</strong> of <strong>{totalCount}</strong> parts (12/page)
-					</span>
-				</div>
-			</div>
-
-			{/* Products Table with 12 items server pagination */}
-			<div className="space-y-4">
+					</div>
+				)}
 				{isLoading ? (
 					<div className="flex flex-col items-center justify-center py-20 bg-card rounded-xl border">
 						<Loader2 className="size-8 animate-spin text-primary mb-2" />
-						<p className="text-xs text-muted-foreground">Loading catalog from database...</p>
+						<p className="text-xs text-muted-foreground">Loading products...</p>
 					</div>
 				) : isError ? (
 					<div className="flex flex-col items-center justify-center py-20 bg-card rounded-xl border border-destructive/20 text-destructive">
@@ -353,7 +278,7 @@ export function ProductsView() {
 
 				{/* 12-Item Server Smart Pagination */}
 				{totalPages > 1 && (
-					<div className="flex flex-col sm:flex-row items-center justify-between gap-3 pt-2">
+					<div className="flex flex-col @4xl:flex-row items-center justify-between gap-3 border-t p-4">
 						<p className="text-xs text-muted-foreground font-medium">
 							Showing{" "}
 							<strong className="text-foreground">{(currentPage - 1) * 12 + 1}</strong> to{" "}
@@ -362,7 +287,7 @@ export function ProductsView() {
 						</p>
 
 						<Pagination className="justify-center sm:justify-end w-auto mx-0">
-							<PaginationContent className="gap-1">
+							<PaginationContent className="flex-wrap justify-center gap-1">
 								<PaginationItem>
 									<PaginationPrevious
 										href="#"
@@ -413,9 +338,8 @@ export function ProductsView() {
 						</Pagination>
 					</div>
 				)}
-			</div>
+			</Card>
 
-			{/* Product Detail Dialog */}
 			<ProductDetailDialog
 				product={viewProduct}
 				isOpen={!!viewProduct}

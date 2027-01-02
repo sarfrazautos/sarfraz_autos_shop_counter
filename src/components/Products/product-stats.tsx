@@ -1,5 +1,5 @@
-import { Card, CardContent } from "@/components/ui/card";
-import { Package, AlertTriangle, Layers, DollarSign } from "lucide-react";
+import { Card } from "@/components/ui/card";
+import { Package, AlertTriangle, Layers, Banknote } from "lucide-react";
 
 export interface ProductStats {
 	totalCount: number;
@@ -13,84 +13,28 @@ interface ProductStatsProps {
 }
 
 export function ProductStatsCards({ stats }: ProductStatsProps) {
-	const totalCount = stats?.totalCount ?? 0;
-	const totalUnits = stats?.totalUnits ?? 0;
-	const lowStockCount = stats?.lowStockCount ?? 0;
-	const totalValue = stats?.totalValue ?? 0;
+	const metrics = [
+		{ label: "Products", value: stats?.totalCount, icon: Package },
+		{ label: "Units in stock", value: stats?.totalUnits, icon: Layers },
+		{ label: "Low or out of stock", value: stats?.lowStockCount, icon: AlertTriangle },
+		{ label: "Wholesale value", value: stats?.totalValue, icon: Banknote, currency: true },
+	];
 
 	return (
-		<div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-			{/* 1. Total Product SKUs */}
-			<Card className="rounded-xl border bg-card p-4 shadow-2xs hover:shadow-xs transition-shadow">
-				<CardContent className="p-0 flex items-center justify-between">
-					<div>
-						<p className="text-xs font-medium text-muted-foreground">Total Catalog Items</p>
-						<div className="flex items-baseline gap-2 mt-1">
-							<span className="font-heading text-2xl font-bold tracking-tight text-foreground">
-								{totalCount}
-							</span>
-							<span className="text-[11px] text-muted-foreground font-medium">Active SKUs</span>
-						</div>
+		<div className="grid gap-3 @sm:grid-cols-2 @5xl:grid-cols-4">
+			{metrics.map(({ label, value, icon: Icon, currency }) => (
+				<Card key={label} className="min-w-0 gap-2 p-4 shadow-none">
+					<div className="flex items-center justify-between gap-2 text-sm text-muted-foreground">
+						{label}<Icon className="size-4 shrink-0" />
 					</div>
-					<div className="flex size-10 items-center justify-center rounded-lg bg-primary/10 text-primary shrink-0">
-						<Package className="size-5" />
+					<div className="wrap-anywhere text-xl font-semibold tracking-tight tabular-nums">
+						{value == null ? <span>&mdash;</span> : <>
+							{currency && <span className="text-sm font-medium text-muted-foreground">Rs. </span>}
+							{value.toLocaleString(undefined, { maximumFractionDigits: 2 })}
+						</>}
 					</div>
-				</CardContent>
-			</Card>
-
-			{/* 2. Total In-Stock Quantity */}
-			<Card className="rounded-xl border bg-card p-4 shadow-2xs hover:shadow-xs transition-shadow">
-				<CardContent className="p-0 flex items-center justify-between">
-					<div>
-						<p className="text-xs font-medium text-muted-foreground">Total Units In Stock</p>
-						<div className="flex items-baseline gap-2 mt-1">
-							<span className="font-heading text-2xl font-bold tracking-tight text-foreground">
-								{totalUnits.toLocaleString()}
-							</span>
-							<span className="text-[11px] text-muted-foreground font-medium">In this shop</span>
-						</div>
-					</div>
-					<div className="flex size-10 items-center justify-center rounded-lg bg-sky-500/10 text-sky-600 shrink-0">
-						<Layers className="size-5" />
-					</div>
-				</CardContent>
-			</Card>
-
-			{/* 3. Low Stock / Out of Stock */}
-			<Card className="rounded-xl border bg-card p-4 shadow-2xs hover:shadow-xs transition-shadow">
-				<CardContent className="p-0 flex items-center justify-between">
-					<div>
-						<p className="text-xs font-medium text-muted-foreground">Low / Reorder Alert</p>
-						<div className="flex items-baseline gap-2 mt-1">
-							<span className="font-heading text-2xl font-bold tracking-tight text-amber-600 dark:text-amber-400">
-								{lowStockCount}
-							</span>
-							<span className="text-[11px] text-amber-600/80 font-medium">Needs PO</span>
-						</div>
-					</div>
-					<div className="flex size-10 items-center justify-center rounded-lg bg-amber-500/10 text-amber-600 shrink-0">
-						<AlertTriangle className="size-5" />
-					</div>
-				</CardContent>
-			</Card>
-
-			{/* 4. Estimated Stock Worth */}
-			<Card className="rounded-xl border bg-card p-4 shadow-2xs hover:shadow-xs transition-shadow">
-				<CardContent className="p-0 flex items-center justify-between">
-					<div>
-						<p className="text-xs font-medium text-muted-foreground">Estimated Inventory Worth</p>
-						<div className="flex items-baseline gap-2 mt-1">
-							<span className="font-heading text-2xl font-bold tracking-tight text-emerald-600 dark:text-emerald-400">
-								Rs. {(totalValue / 1000).toFixed(1)}k
-							</span>
-							<span className="text-[11px] text-muted-foreground font-medium">Retail val</span>
-						</div>
-					</div>
-					<div className="flex size-10 items-center justify-center rounded-lg bg-emerald-500/10 text-emerald-600 shrink-0">
-						<DollarSign className="size-5" />
-					</div>
-				</CardContent>
-			</Card>
+				</Card>
+			))}
 		</div>
 	);
 }

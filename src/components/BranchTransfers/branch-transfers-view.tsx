@@ -5,6 +5,10 @@ import { useCatalogSearch, matchingCatalog } from "@/components/Products/catalog
 import React, { useState, useMemo, useRef } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { queryKeys } from "@/lib/query-keys";
+import { Card } from "@/components/ui/card";
+import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
@@ -25,6 +29,9 @@ import {
 } from "@/components/ui/pagination";
 import {
 	ArrowLeftRight,
+	Package,
+	History,
+	Store,
 	Send,
 	Download,
 	Upload,
@@ -478,348 +485,244 @@ export function BranchTransfersView() {
 	};
 
 	return (
-		<div className="w-full space-y-6 pb-16">
-			{/* Header */}
-			<div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b pb-4">
+		<div className="@container flex w-full min-w-0 flex-col gap-5 pb-8">
+			<header className="flex flex-wrap items-center justify-between gap-3">
 				<div className="flex items-center gap-3">
-					<div className="size-10 rounded-xl bg-primary/10 text-primary flex items-center justify-center shrink-0">
-						<ArrowLeftRight className="size-5" />
-					</div>
-					<div>
-						<h1 className="font-heading font-bold text-xl text-foreground">
-							Branch-to-Branch Stock Transfers
-						</h1>
-						<p className="text-xs text-muted-foreground mt-0.5">
-							Send stock with Excel slip via WhatsApp, or import an incoming transfer Excel file to add stock automatically.
-						</p>
-					</div>
+					<div className="grid size-11 place-items-center rounded-xl bg-primary/10 text-primary"><ArrowLeftRight className="size-6" /></div>
+					<h1 className="text-2xl font-semibold tracking-tight">Branch transfers</h1>
 				</div>
-
-				<div className="flex items-center gap-2">
-					<div className="inline-flex p-1 bg-muted rounded-lg border">
-						<button
-							type="button"
-							onClick={() => setActiveTab("send")}
-							className={`px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 cursor-pointer transition-all ${activeTab === "send"
-								? "bg-background text-foreground shadow-2xs"
-								: "text-muted-foreground hover:text-foreground"
-								}`}
-						>
-							<ArrowUpRight className="size-3.5 text-amber-600" />
-							Send Stock
-						</button>
-						<button
-							type="button"
-							onClick={() => setActiveTab("receive")}
-							className={`px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 cursor-pointer transition-all ${activeTab === "receive"
-								? "bg-background text-foreground shadow-2xs"
-								: "text-muted-foreground hover:text-foreground"
-								}`}
-						>
-							<ArrowDownLeft className="size-3.5 text-emerald-600" />
-							Receive Stock (Excel)
-						</button>
-					</div>
-					<TooltipProvider>
-						<Tooltip>
-							<TooltipTrigger
-								render={
-									<Button
-										type="button"
-										variant="outline"
-										size="icon"
-										aria-label="Refresh"
-										onClick={() => {
-											void queryClient.invalidateQueries({queryKey:queryKeys.products.all});
-											if (hasLoadedHistory) fetchHistory();
-										}}
-										className="size-8 cursor-pointer"
-									/>
-								}
-							>
-								<RefreshCw className="size-3.5" />
-							</TooltipTrigger>
-							<TooltipContent className="text-xs">Refresh</TooltipContent>
-						</Tooltip>
-					</TooltipProvider>
+				<div className="flex items-center gap-3">
+					<span className="flex items-center gap-2 text-sm font-medium"><Store className="size-4 text-muted-foreground" />{currentBranch}</span>
+					<Button variant="outline" size="icon" aria-label="Refresh products and history" title="Refresh products and history" onClick={() => {
+						void queryClient.invalidateQueries({ queryKey: queryKeys.products.all });
+						if (hasLoadedHistory) fetchHistory();
+					}}><RefreshCw /></Button>
 				</div>
-			</div>
-
-			{/* TAB 1: SEND STOCK */}
-			{activeTab === "send" ? (
-				<form onSubmit={handleSendTransfer} className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
-					{/* Left: Product Search & Cart */}
-					<div className="lg:col-span-8 rounded-2xl border bg-card p-5 shadow-xs space-y-4">
-						<div className="relative">
-							<Search className="size-4 text-muted-foreground absolute left-3 top-1/2 -translate-y-1/2" />
-							<Input
-								placeholder="Search product by name, SKU, or bike model (e.g. cd70 light)..."
-								value={productSearch}
-								onChange={(e) => setProductSearch(e.target.value)}
-								className="h-10 pl-9 text-xs"
-							/>
-							{lookup.status}
-							{matchingProducts.length > 0 && (
-								<div className="absolute z-20 left-0 right-0 mt-1 rounded-xl border bg-popover shadow-lg max-h-72 overflow-y-auto divide-y">
-									{matchingProducts.map((p) => (
-										<button
-											key={p.id}
-											type="button"
-											onClick={() => addProductToCart(p)}
-											className="w-full px-3.5 py-2.5 text-left hover:bg-muted/60 flex items-center justify-between gap-3 cursor-pointer"
-										>
-											<div className="min-w-0">
-												<div className="text-xs font-bold text-foreground truncate">
-													{p.name}
-												</div>
-												<div className="text-[10.5px] font-mono text-muted-foreground">
-													{p.sku} • {p.bikeModel}
-												</div>
-											</div>
-											<div className="text-right shrink-0">
-												<div className="text-xs font-mono font-bold text-primary">
-													Stock: {p.totalStock}
-												</div>
-												<div className="text-[10px] font-mono text-muted-foreground">
-													Cost: Rs. {Number(p.costPrice || p.price || 0).toLocaleString()}
-												</div>
-											</div>
-										</button>
-									))}
-									{lookup.pager}
-								</div>
-							)}
-						</div>
-
-						<div className="rounded-xl border overflow-x-auto">
-							<table className="w-full text-xs text-left">
-								<thead className="bg-muted/40 text-muted-foreground font-semibold border-b">
-									<tr>
-										<th className="py-2.5 px-3">Product &amp; SKU</th>
-										<th className="py-2.5 px-2 text-center">Current Stock</th>
-										<th className="py-2.5 px-2 text-center w-32">Send Qty</th>
-										<th className="py-2.5 px-3 text-right">Unit Cost</th>
-										<th className="py-2.5 px-3 text-right">Line Total</th>
-										<th className="py-2.5 px-2 w-10"></th>
-									</tr>
-								</thead>
-								<tbody className="divide-y">
-									{cart.length === 0 ? (
-										<tr>
-											<td colSpan={6} className="py-10 text-center text-muted-foreground">
-												Search and add spare parts above to send to another branch.
-											</td>
-										</tr>
-									) : (
-										cart.map((it) => (
-											<tr key={it.productId} className="hover:bg-muted/20">
-												<td className="py-2.5 px-3">
-													<div className="font-semibold text-foreground">{it.productName}</div>
-													<div className="text-[10px] font-mono text-muted-foreground">
-														{it.sku} • {it.bikeModel}
-													</div>
-												</td>
-												<td className="py-2.5 px-2 text-center font-mono">
-													<span className={it.currentStock - it.quantity < 0 ? "text-rose-600 font-bold" : "text-muted-foreground"}>
-														{it.currentStock} &rarr; {it.currentStock - it.quantity}
-													</span>
-												</td>
-												<td className="py-2.5 px-2">
-													<div className="flex items-center justify-center gap-1">
-														<button
-															type="button"
-															onClick={() =>
-																setCart((prev) =>
-																	prev.map((c) =>
-																		c.productId === it.productId
-																			? { ...c, quantity: Math.max(1, c.quantity - 1) }
-																			: c
-																	)
-																)
-															}
-															className="size-7 rounded border flex items-center justify-center hover:bg-muted cursor-pointer"
-														>
-															<Minus className="size-3" />
-														</button>
-														<Input
-															type="number"
-															min={1}
-															value={it.quantity}
-															onChange={(e) => {
-																const v = Math.max(1, parseInt(e.target.value, 10) || 1);
-																setCart((prev) =>
-																	prev.map((c) =>
-																		c.productId === it.productId ? { ...c, quantity: v } : c
-																	)
-																);
-															}}
-															className="h-7 w-14 text-center font-mono font-bold text-xs px-1"
-														/>
-														<button
-															type="button"
-															onClick={() =>
-																setCart((prev) =>
-																	prev.map((c) =>
-																		c.productId === it.productId
-																			? { ...c, quantity: c.quantity + 1 }
-																			: c
-																	)
-																)
-															}
-															className="size-7 rounded border flex items-center justify-center hover:bg-muted cursor-pointer"
-														>
-															<Plus className="size-3" />
-														</button>
-													</div>
-												</td>
-												<td className="py-2.5 px-3 text-right">
-													<Input
-														type="number"
-														min={0}
-														step="any"
-														value={it.unitCost}
-														onChange={(e) => {
-															const v = Math.max(0, parseFloat(e.target.value) || 0);
-															setCart((prev) =>
-																prev.map((c) =>
-																	c.productId === it.productId ? { ...c, unitCost: v } : c
-																)
-															);
-														}}
-														className="h-7 w-24 text-right font-mono text-xs ml-auto"
-													/>
-												</td>
-												<td className="py-2.5 px-3 text-right font-mono font-bold">
-													Rs. {(it.quantity * it.unitCost).toLocaleString()}
-												</td>
-												<td className="py-2.5 px-2 text-center">
+			</header>
+			<Tabs value={activeTab} onValueChange={v => { if (v === "send" || v === "receive") setActiveTab(v) }} className="min-w-0 gap-4">
+				<TabsList className="h-10 w-full @sm:w-fit" aria-label="Transfer direction">
+					<TabsTrigger value="send"><ArrowUpRight />Send stock</TabsTrigger>
+					<TabsTrigger value="receive"><ArrowDownLeft />Receive stock</TabsTrigger>
+				</TabsList>
+				<TabsContent value="send" className="min-w-0">
+					<form onSubmit={handleSendTransfer} className="grid items-start gap-4 @5xl:grid-cols-[minmax(0,1fr)_320px]">
+						<Card className="min-w-0 gap-0 overflow-visible py-0">
+							<div className="space-y-4 p-5">
+								<h2 className="flex items-center gap-2 font-semibold"><Package className="size-4 text-primary" />Products <Badge variant="secondary">{cart.length}</Badge></h2>
+									<div className="relative">
+										<Search className="size-4 text-muted-foreground absolute left-3 top-1/2 -translate-y-1/2" />
+										<Input
+											aria-label="Search products" placeholder="Search by name, SKU or bike model"
+											value={productSearch}
+											onChange={(e) => setProductSearch(e.target.value)}
+											className="h-10 pl-9"
+										/>
+										{lookup.status}
+										{matchingProducts.length > 0 && (
+											<div className="absolute z-20 left-0 right-0 mt-1 rounded-xl border bg-popover shadow-lg max-h-72 overflow-y-auto divide-y">
+												{matchingProducts.map((p) => (
 													<button
+														key={p.id}
 														type="button"
-														onClick={() =>
-															setCart((prev) => prev.filter((c) => c.productId !== it.productId))
-														}
-														className="text-muted-foreground hover:text-rose-600 cursor-pointer p-1"
+														onClick={() => addProductToCart(p)}
+														className="w-full px-3.5 py-2.5 text-left hover:bg-muted/60 flex items-center justify-between gap-3 cursor-pointer"
 													>
-														<Trash2 className="size-3.5" />
+														<div className="min-w-0">
+															<div className="text-sm font-medium text-foreground truncate">
+																{p.name}
+															</div>
+															<div className="text-xs text-muted-foreground">
+																{p.sku} • {p.bikeModel}
+															</div>
+														</div>
+														<div className="text-right shrink-0">
+															<div className="text-xs font-mono font-bold text-primary">
+																Stock: {p.totalStock}
+															</div>
+															<div className="text-xs text-muted-foreground">
+																Cost: Rs. {Number(p.costPrice || p.price || 0).toLocaleString()}
+															</div>
+														</div>
 													</button>
-												</td>
-											</tr>
-										))
-									)}
-								</tbody>
-							</table>
-						</div>
-					</div>
-
-					{/* Right: Branch & Confirm */}
-					<div className="lg:col-span-4 rounded-2xl border bg-card p-5 shadow-xs space-y-4">
-						<div className="space-y-1.5">
-							<label className="text-xs font-semibold text-muted-foreground">From Branch (Current)</label>
-							<div className="h-9 px-3 rounded-lg border bg-muted/40 flex items-center text-xs font-bold text-foreground">
-								{currentBranch}
+												))}
+												{lookup.pager}
+											</div>
+										)}
+									</div>
 							</div>
-						</div>
-
-						<div className="space-y-1.5">
-							<label className="text-xs font-semibold text-muted-foreground">Send To Branch *</label>
-							<select
-								value={toBranch}
-								onChange={(e) => setToBranch(e.target.value)}
-								className="w-full h-9 px-2.5 rounded-lg border text-xs bg-background font-semibold"
-							>
-								{otherBranchOptions.map((b) => (
-									<option key={b} value={b}>
-										{b}
-									</option>
-								))}
-							</select>
-						</div>
-
-						<div className="space-y-1.5">
-							<label className="text-xs font-semibold text-muted-foreground">Notes (Optional)</label>
-							<Input
-								placeholder="e.g. Sent via bike rider / evening dispatch"
-								value={sendRemarks}
-								onChange={(e) => setSendRemarks(e.target.value)}
-								className="h-9 text-xs"
-							/>
-						</div>
-
-						<div className="rounded-xl border bg-muted/30 p-3 space-y-1 text-xs">
-							<div className="flex justify-between">
-								<span className="text-muted-foreground">Total Items:</span>
-								<strong className="font-mono">{cart.length}</strong>
+							<div className="overflow-hidden rounded-b-xl border-t">
+									<Table className="w-full text-sm text-left">
+										<TableHeader className="bg-muted/40 text-muted-foreground font-semibold border-b">
+											<TableRow>
+												<TableHead className="py-2.5 px-3">Product</TableHead>
+												<TableHead className="py-2.5 px-2 text-center">Stock</TableHead>
+												<TableHead className="py-2.5 px-2 text-center w-32">Quantity</TableHead>
+												<TableHead className="py-2.5 px-3 text-right">Unit cost</TableHead>
+												<TableHead className="py-2.5 px-3 text-right">Total</TableHead>
+												<TableHead className="py-2.5 px-2 w-10"></TableHead>
+											</TableRow>
+										</TableHeader>
+										<TableBody className="divide-y">
+											{cart.length === 0 ? (
+												<TableRow>
+													<TableCell colSpan={6} className="py-16 text-center text-muted-foreground">
+														<Package className="mx-auto mb-3 size-7" />
+												<p className="font-medium text-foreground">No products added</p>
+												<p className="mt-1">Search above to add products to this transfer.</p>
+													</TableCell>
+												</TableRow>
+											) : (
+												cart.map((it) => (
+													<TableRow key={it.productId} className="hover:bg-muted/20">
+														<TableCell className="py-2.5 px-3">
+															<div className="min-w-36 whitespace-normal wrap-anywhere font-medium">{it.productName}</div>
+															<div className="text-xs whitespace-normal text-muted-foreground">
+																{it.sku} • {it.bikeModel}
+															</div>
+														</TableCell>
+														<TableCell className="py-2.5 px-2 text-center tabular-nums">
+															<span className={it.currentStock - it.quantity < 0 ? "text-rose-600 font-semibold" : "text-muted-foreground"}>
+																{it.currentStock} &rarr; {it.currentStock - it.quantity}
+															</span>
+														</TableCell>
+														<TableCell className="py-2.5 px-2">
+															<div className="flex items-center justify-center gap-1">
+																<Button variant="ghost" size="icon"
+																	type="button"
+																	onClick={() =>
+																		setCart((prev) =>
+																			prev.map((c) =>
+																				c.productId === it.productId
+																					? { ...c, quantity: Math.max(1, c.quantity - 1) }
+																					: c
+																			)
+																		)
+																	}
+																	aria-label={"Decrease quantity for " + it.productName}
+																>
+																	<Minus className="size-3" />
+																</Button>
+																<Input
+																	type="number"
+																	min={1}
+																	aria-label={"Quantity for " + it.productName} value={it.quantity}
+																	onChange={(e) => {
+																		const v = Math.max(1, parseInt(e.target.value, 10) || 1);
+																		setCart((prev) =>
+																			prev.map((c) =>
+																				c.productId === it.productId ? { ...c, quantity: v } : c
+																			)
+																		);
+																	}}
+																	className="h-9 w-14 text-center tabular-nums font-semibold text-xs px-1"
+																/>
+																<Button variant="ghost" size="icon"
+																	type="button"
+																	onClick={() =>
+																		setCart((prev) =>
+																			prev.map((c) =>
+																				c.productId === it.productId
+																					? { ...c, quantity: c.quantity + 1 }
+																					: c
+																			)
+																		)
+																	}
+																	aria-label={"Increase quantity for " + it.productName}
+																>
+																	<Plus className="size-3" />
+																</Button>
+															</div>
+														</TableCell>
+														<TableCell className="py-2.5 px-3 text-right">
+															<Input
+																type="number"
+																min={0}
+																step="any"
+																aria-label={"Unit cost for " + it.productName} value={it.unitCost}
+																onChange={(e) => {
+																	const v = Math.max(0, parseFloat(e.target.value) || 0);
+																	setCart((prev) =>
+																		prev.map((c) =>
+																			c.productId === it.productId ? { ...c, unitCost: v } : c
+																		)
+																	);
+																}}
+																className="h-9 w-24 text-right tabular-nums text-xs ml-auto"
+															/>
+														</TableCell>
+														<TableCell className="py-2.5 px-3 text-right tabular-nums font-semibold whitespace-nowrap">
+															Rs. {(it.quantity * it.unitCost).toLocaleString()}
+														</TableCell>
+														<TableCell className="py-2.5 px-2 text-center">
+															<Button variant="ghost" size="icon"
+																type="button"
+																onClick={() =>
+																	setCart((prev) => prev.filter((c) => c.productId !== it.productId))
+																}
+																aria-label={"Remove " + it.productName} className="text-muted-foreground hover:text-destructive"
+															>
+																<Trash2 className="size-3.5" />
+															</Button>
+														</TableCell>
+													</TableRow>
+												))
+											)}
+										</TableBody>
+									</Table>
 							</div>
-							<div className="flex justify-between">
-								<span className="text-muted-foreground">Total Quantity:</span>
-								<strong className="font-mono">{sendTotalQty} pcs</strong>
+						</Card>
+						<Card className="min-w-0 gap-4 p-5">
+							<h2 className="flex items-center gap-2 font-semibold"><Send className="size-4 text-primary" />Transfer details</h2>
+							<div className="flex justify-between gap-2 text-sm"><span className="text-muted-foreground">From</span><strong>{currentBranch}</strong></div>
+							<div className="space-y-2">
+								<label className="block text-sm font-medium" htmlFor="destination">Send to</label>
+								<Select value={toBranch} onValueChange={v => { if (v) setToBranch(v) }}>
+									<SelectTrigger id="destination" className="h-9! w-full"><SelectValue /></SelectTrigger>
+									<SelectContent>
+										{otherBranchOptions.map(b => <SelectItem key={b} value={b}>{b}</SelectItem>)}
+									</SelectContent>
+								</Select>
 							</div>
-							<div className="flex justify-between pt-1.5 border-t font-bold">
-								<span>Total Cost Value:</span>
-								<span className="font-mono">Rs. {sendTotalValue.toLocaleString()}</span>
-							</div>
-						</div>
-
-						<Button
-							type="submit"
-							disabled={isSubmitting || cart.length === 0}
-							className="w-full h-10 text-xs font-bold gap-2 cursor-pointer"
-						>
-							{isSubmitting ? <Loader2 className="size-4 animate-spin" /> : <Send className="size-4" />}
-							Send &amp; Deduct Stock
-						</Button>
-					</div>
-				</form>
-			) : (
-				/* TAB 2: RECEIVE STOCK (EXCEL IMPORT) */
-				<div className="rounded-2xl border bg-card p-5 shadow-xs space-y-4">
-					<div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-4 rounded-xl border border-dashed border-emerald-500/40 bg-emerald-500/5">
-						<div className="flex items-center gap-3">
-							<FileSpreadsheet className="size-6 text-emerald-600 shrink-0" />
-							<div>
-								<div className="text-xs font-bold text-foreground">
-									{importFileName ? `Loaded: ${importFileName}` : "Upload Branch Transfer Excel File (.xlsx / .csv)"}
-								</div>
-								<div className="text-[11px] text-muted-foreground">
-									Matches every product by SKU, checks for duplicate Transfer #, and adds quantities to {currentBranch}.
-								</div>
-							</div>
-						</div>
-
-						<div>
-							<input
-								ref={fileInputRef}
-								type="file"
-								accept=".xlsx,.xls,.csv"
-								onChange={(e) => handleParseImportFile(e.target.files?.[0])}
-								className="sr-only"
-							/>
-							<Button
-								type="button"
-								size="sm"
-								disabled={isParsingExcel || isSubmitting}
-								onClick={() => fileInputRef.current?.click()}
-								className="h-9 text-xs font-semibold gap-1.5 cursor-pointer bg-emerald-600 hover:bg-emerald-700 text-white"
-							>
-								{isParsingExcel ? <Loader2 className="size-3.5 animate-spin" /> : <Upload className="size-3.5" />}
-								Choose Excel File
+							<label className="space-y-2 text-sm font-medium">
+								<span className="block">Notes <span className="font-normal text-muted-foreground">(optional)</span></span>
+								<Input className="h-9" placeholder="Dispatch details" value={sendRemarks} onChange={e => setSendRemarks(e.target.value)} />
+							</label>
+							<dl className="grid grid-cols-[auto_1fr] gap-2 border-t pt-4 text-sm tabular-nums">
+								<dt className="text-muted-foreground">Quantity</dt><dd className="text-right">{sendTotalQty.toLocaleString()} pcs</dd>
+								<dt className="font-medium">Total cost</dt><dd className="wrap-anywhere text-right font-semibold">Rs. {sendTotalValue.toLocaleString()}</dd>
+							</dl>
+							<Button className="h-10" type="submit" disabled={isSubmitting || cart.length === 0}>
+								{isSubmitting ? <Loader2 className="animate-spin" /> : <Send />}Send and deduct stock
+							</Button>
+						</Card>
+					</form>
+				</TabsContent>
+				<TabsContent value="receive" className="min-w-0 space-y-4">
+					<Card className="gap-4 p-5">
+						<h2 className="flex items-center gap-2 font-semibold"><ArrowDownLeft className="size-4 text-primary" />Receive at {currentBranch}</h2>
+						<div className="flex flex-col items-center gap-3 rounded-xl border border-dashed bg-muted/20 p-6 text-center">
+							<FileSpreadsheet className="size-7 text-muted-foreground" />
+							<p className="max-w-full wrap-anywhere text-sm font-medium">{importFileName || "Choose the sending branch's transfer file"}</p>
+							<p className="text-xs text-muted-foreground">XLSX, XLS or CSV</p>
+							<input hidden ref={fileInputRef} type="file" accept=".xlsx,.xls,.csv" onChange={e => handleParseImportFile(e.target.files?.[0])} />
+							<Button type="button" disabled={isParsingExcel || isSubmitting} onClick={() => fileInputRef.current?.click()}>
+								{isParsingExcel ? <Loader2 className="animate-spin" /> : <Upload />}{importFileName ? "Replace file" : "Choose file"}
 							</Button>
 						</div>
-					</div>
-
+					</Card>
 					{importItems.length > 0 && (
-						<div className="space-y-4">
+						<Card className="min-w-0 gap-4 p-5">
 							<div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
 								<div className="space-y-1">
-									<label className="text-[11px] font-semibold text-muted-foreground">Transfer #</label>
+									<label className="text-sm font-medium">Transfer #</label>
 									<Input
 										value={importTransferNumber}
 										readOnly
-										className="h-9 text-xs font-mono font-bold"
+										className="h-9 text-xs tabular-nums font-semibold"
 									/>
 								</div>
 								<div className="space-y-1">
-									<label className="text-[11px] font-semibold text-muted-foreground">From Branch</label>
+									<label className="text-sm font-medium">From Branch</label>
 									<Input
 										value={importFromBranch}
 										readOnly
@@ -827,7 +730,7 @@ export function BranchTransfersView() {
 									/>
 								</div>
 								<div className="space-y-1">
-									<label className="text-[11px] font-semibold text-muted-foreground">Notes</label>
+									<label className="text-sm font-medium">Notes</label>
 									<Input
 										value={importRemarks}
 										onChange={(e) => setImportRemarks(e.target.value)}
@@ -840,57 +743,57 @@ export function BranchTransfersView() {
 								<div className="p-3 rounded-xl border border-rose-500/30 bg-rose-500/10 text-xs text-rose-700 dark:text-rose-300 flex items-center gap-2">
 									<AlertTriangle className="size-4 shrink-0" />
 									<span>
-										{unmatchedImportCount} SKU(s) are missing from this branch&apos;s catalog. Add them first before importing.
+										{unmatchedImportCount} missing product codes. Add these products before importing.
 									</span>
 								</div>
 							) : (
 								<div className="p-3 rounded-xl border border-emerald-500/30 bg-emerald-500/10 text-xs text-emerald-700 dark:text-emerald-300 flex items-center gap-2">
 									<CheckCircle2 className="size-4 shrink-0" />
 									<span>
-										All {importItems.length} product(s) ({importTotalQty} pcs) matched! Ready to add stock to <strong>{currentBranch}</strong>.
+										{importItems.length} matched products ({importTotalQty} pcs) for <strong>{currentBranch}</strong>.
 									</span>
 								</div>
 							)}
 
 							<div className="rounded-xl border overflow-x-auto">
-								<table className="w-full text-xs text-left">
-									<thead className="bg-muted/40 text-muted-foreground font-semibold border-b">
-										<tr>
-											<th className="py-2 px-3">SKU</th>
-											<th className="py-2 px-3">Product Name</th>
-											<th className="py-2 px-3 text-center">Stock Before &rarr; After</th>
-											<th className="py-2 px-3 text-center">Incoming Qty</th>
-											<th className="py-2 px-3 text-center">Match</th>
-										</tr>
-									</thead>
-									<tbody className="divide-y">
+								<Table className="w-full text-sm text-left">
+									<TableHeader className="bg-muted/40 text-muted-foreground font-semibold border-b">
+										<TableRow>
+											<TableHead className="py-2 px-3">SKU</TableHead>
+											<TableHead className="py-2 px-3">Product Name</TableHead>
+											<TableHead className="py-2 px-3 text-center">Stock Before &rarr; After</TableHead>
+											<TableHead className="py-2 px-3 text-center">Incoming Qty</TableHead>
+											<TableHead className="py-2 px-3 text-center">Match</TableHead>
+										</TableRow>
+									</TableHeader>
+									<TableBody className="divide-y">
 										{importItems.map((it, idx) => (
-											<tr key={idx} className={!it.matchedProductId ? "bg-rose-500/5" : ""}>
-												<td className="py-2 px-3 font-mono font-bold text-primary">{it.sku}</td>
-												<td className="py-2 px-3 font-medium">{it.productName}</td>
-												<td className="py-2 px-3 text-center font-mono">
+											<TableRow key={idx} className={!it.matchedProductId ? "bg-rose-500/5" : ""}>
+												<TableCell className="py-2 px-3 tabular-nums font-semibold text-primary">{it.sku}</TableCell>
+												<TableCell className="py-2 px-3 font-medium">{it.productName}</TableCell>
+												<TableCell className="py-2 px-3 text-center tabular-nums">
 													{it.currentStock !== null
 														? `${it.currentStock} → ${it.currentStock + it.quantity}`
 														: "—"}
-												</td>
-												<td className="py-2 px-3 text-center font-mono font-bold text-emerald-600">
+												</TableCell>
+												<TableCell className="py-2 px-3 text-center tabular-nums font-semibold text-emerald-600">
 													+{it.quantity}
-												</td>
-												<td className="py-2 px-3 text-center">
+												</TableCell>
+												<TableCell className="py-2 px-3 text-center">
 													{it.matchedProductId ? (
-														<Badge className="text-[10px] bg-emerald-500/15 text-emerald-700 border-emerald-500/30">
+														<Badge className="text-xs bg-emerald-500/15 text-emerald-700 border-emerald-500/30">
 															Matched
 														</Badge>
 													) : (
-														<Badge variant="destructive" className="text-[10px]">
+														<Badge variant="destructive" className="text-xs">
 															Missing SKU
 														</Badge>
 													)}
-												</td>
-											</tr>
+												</TableCell>
+											</TableRow>
 										))}
-									</tbody>
-								</table>
+									</TableBody>
+								</Table>
 							</div>
 
 							<div className="flex justify-end">
@@ -898,26 +801,25 @@ export function BranchTransfersView() {
 									type="button"
 									disabled={isSubmitting || unmatchedImportCount > 0}
 									onClick={handleConfirmReceive}
-									className="h-10 px-5 text-xs font-bold gap-2 cursor-pointer bg-emerald-600 hover:bg-emerald-700 text-white"
+									className="h-10 px-5"
 								>
 									{isSubmitting ? <Loader2 className="size-4 animate-spin" /> : <CheckCircle2 className="size-4" />}
 									Confirm &amp; Add Stock ({importTotalQty} pcs)
 								</Button>
 							</div>
-						</div>
+						</Card>
 					)}
-				</div>
-			)}
-
-			{/* TRANSFER HISTORY TABLE */}
-			<div className="rounded-2xl border bg-card shadow-xs overflow-hidden">
-				<div className="p-4 border-b flex items-center justify-between">
-					<div>
-						<h2 className="font-bold text-sm text-foreground">Transfer History</h2>
-						<p className="text-[11px] text-muted-foreground">
-							Download the Excel file to send on WhatsApp — the receiving branch imports it in Receive Stock.
-						</p>
+				</TabsContent>
+			</Tabs>
+			<Card className="min-w-0 gap-0 py-0">
+				<div className="flex flex-wrap items-center justify-between gap-3 p-5">
+					<div className="space-y-1">
+						<h2 className="flex items-center gap-2 font-semibold"><History className="size-4 text-primary" />Transfer history</h2>
+						<p className="text-sm text-muted-foreground">After sending stock, share the Excel file with the receiving shop. They import it under Receive stock.</p>
 					</div>
+					{!hasLoadedHistory && !isLoadingHistory && (
+						<Button variant="outline" onClick={() => fetchHistory(1)}>View history</Button>
+					)}
 					{hasLoadedHistory && (
 						<div className="flex items-center gap-2">
 							<Badge variant="outline" className="text-[11px] font-mono">
@@ -950,86 +852,74 @@ export function BranchTransfersView() {
 						</div>
 					)}
 				</div>
-
-				{!hasLoadedHistory && !isLoadingHistory ? (
-					<div className="py-10 px-4 flex justify-center">
-						<Button
-							type="button"
-							size="sm"
-							onClick={() => fetchHistory(1)}
-							className="h-9 px-5 text-xs font-bold cursor-pointer"
-						>
-							View Transfer History
-						</Button>
-					</div>
-				) : (
-				<div className="overflow-x-auto">
-					<table className="w-full text-xs text-left">
-						<thead className="bg-muted/40 text-muted-foreground font-semibold border-b">
-							<tr>
-								<th className="py-2.5 px-3">Transfer #</th>
-								<th className="py-2.5 px-3">Date</th>
-								<th className="py-2.5 px-3">Direction</th>
-								<th className="py-2.5 px-3">From &rarr; To</th>
-								<th className="py-2.5 px-3 text-center">Items / Qty</th>
-								<th className="py-2.5 px-3 text-right">Value</th>
-								<th className="py-2.5 px-3">Notes</th>
-								<th className="py-2.5 px-3 text-right">Export</th>
-							</tr>
-						</thead>
-						<tbody className="divide-y">
+				{(hasLoadedHistory || isLoadingHistory) && (
+				<div className="min-w-0 border-t">
+					<Table className="w-full text-sm text-left">
+						<TableHeader className="bg-muted/40 text-muted-foreground font-semibold border-b">
+							<TableRow>
+								<TableHead className="py-2.5 px-3">Transfer #</TableHead>
+								<TableHead className="py-2.5 px-3">Date</TableHead>
+								<TableHead className="py-2.5 px-3">Direction</TableHead>
+								<TableHead className="py-2.5 px-3">From &rarr; To</TableHead>
+								<TableHead className="py-2.5 px-3 text-center">Items / Qty</TableHead>
+								<TableHead className="py-2.5 px-3 text-right">Value</TableHead>
+								<TableHead className="py-2.5 px-3">Notes</TableHead>
+								<TableHead className="py-2.5 px-3 text-right">Export</TableHead>
+							</TableRow>
+						</TableHeader>
+						<TableBody className="divide-y">
 							{isLoadingHistory ? (
-								<tr>
-									<td colSpan={8} className="py-10 text-center text-muted-foreground">
+								<TableRow>
+									<TableCell colSpan={8} className="py-10 text-center text-muted-foreground">
 										<Loader2 className="size-5 animate-spin mx-auto mb-2 text-primary" />
 										Loading transfers...
-									</td>
-								</tr>
+									</TableCell>
+								</TableRow>
 							) : transfers.length === 0 ? (
-								<tr>
-									<td colSpan={8} className="py-10 text-center text-muted-foreground">
+								<TableRow>
+									<TableCell colSpan={8} className="py-10 text-center text-muted-foreground">
 										No branch transfers recorded yet.
-									</td>
-								</tr>
+									</TableCell>
+								</TableRow>
 							) : (
 								transfers.map((t) => (
-									<tr key={t.id} className="hover:bg-muted/20">
-										<td className="py-2.5 px-3 font-mono font-bold text-primary whitespace-nowrap">
+									<TableRow key={t.id} className="hover:bg-muted/20">
+										<TableCell className="py-2.5 px-3 font-medium whitespace-nowrap">
 											{t.transferNumber}
-										</td>
-										<td className="py-2.5 px-3 text-muted-foreground whitespace-nowrap">
+										</TableCell>
+										<TableCell className="py-2.5 px-3 text-muted-foreground whitespace-nowrap">
 											{new Date(t.transferDate).toLocaleDateString("en-GB", {
 												day: "2-digit",
 												month: "short",
 												year: "numeric",
 											})}
-										</td>
-										<td className="py-2.5 px-3 whitespace-nowrap">
+										</TableCell>
+										<TableCell className="py-2.5 px-3 whitespace-nowrap">
 											{t.direction === "IN" ? (
-												<Badge className="text-[10px] bg-emerald-500/15 text-emerald-700 border-emerald-500/30 gap-1">
+												<Badge className="text-xs bg-emerald-500/15 text-emerald-700 border-emerald-500/30 gap-1">
 													<ArrowDownLeft className="size-3" />
 													Received
 												</Badge>
 											) : (
-												<Badge className="text-[10px] bg-amber-500/15 text-amber-700 border-amber-500/30 gap-1">
+												<Badge className="text-xs bg-amber-500/15 text-amber-700 border-amber-500/30 gap-1">
 													<ArrowUpRight className="size-3" />
 													Sent
 												</Badge>
 											)}
-										</td>
-										<td className="py-2.5 px-3 whitespace-nowrap font-medium">
+										</TableCell>
+										<TableCell className="py-2.5 px-3 whitespace-nowrap font-medium">
 											{t.fromBranch} &rarr; {t.toBranch}
-										</td>
-										<td className="py-2.5 px-3 text-center font-mono">
+										</TableCell>
+										<TableCell className="py-2.5 px-3 text-center tabular-nums">
 											{t.totalItems} items / <strong>{t.totalQuantity} pcs</strong>
-										</td>
-										<td className="py-2.5 px-3 text-right font-mono font-bold">
+										</TableCell>
+										<TableCell className="py-2.5 px-3 text-right tabular-nums font-semibold whitespace-nowrap">
 											Rs. {t.totalValue.toLocaleString()}
-										</td>
-										<td className="py-2.5 px-3 text-muted-foreground max-w-[180px] truncate">
+										</TableCell>
+										<TableCell className="py-2.5 px-3 text-muted-foreground max-w-[180px] whitespace-normal wrap-anywhere">
 											{t.remarks || "—"}
-										</td>
-										<td className="py-2.5 px-3 text-right whitespace-nowrap">
+										</TableCell>
+										<TableCell className="py-2.5 px-3 text-right whitespace-nowrap">
 											<div className="inline-flex items-center gap-1.5">
 												<Button
 													type="button"
@@ -1048,24 +938,22 @@ export function BranchTransfersView() {
 													size="xs"
 													onClick={() => handlePrintPdfSlip(t)}
 													className="h-7 px-2 text-[11px] gap-1 cursor-pointer"
-													title="Print Transfer Slip"
+													title="Print transfer slip"
 												>
 													<Printer className="size-3" />
-													PDF
+													Print
 												</Button>
 											</div>
-										</td>
-									</tr>
+										</TableCell>
+									</TableRow>
 								))
 							)}
-						</tbody>
-					</table>
+						</TableBody>
+					</Table>
 				</div>
 				)}
-			</div>
-
 			{hasLoadedHistory && historyTotalPages > 1 && (
-				<div className="flex flex-col sm:flex-row items-center justify-between gap-3 pt-1">
+				<div className="flex flex-col @4xl:flex-row items-center justify-between gap-3 border-t p-4">
 					<p className="text-xs text-muted-foreground font-medium">
 						Showing{" "}
 						<strong className="text-foreground">
@@ -1079,7 +967,7 @@ export function BranchTransfersView() {
 					</p>
 
 					<Pagination className="justify-center sm:justify-end w-auto mx-0">
-						<PaginationContent className="gap-1">
+						<PaginationContent className="flex-wrap justify-center gap-1">
 							<PaginationItem>
 								<PaginationPrevious
 									href="#"
@@ -1144,6 +1032,7 @@ export function BranchTransfersView() {
 					</Pagination>
 				</div>
 			)}
+			</Card>
 		</div>
 	);
 }

@@ -6,31 +6,23 @@ import Image from "next/image";
 import { toast } from "@/components/ui/toast";
 import {
 	Package,
+	PencilLine,
 	Check,
 	ArrowLeft,
 	Bike,
-	Tag,
-	Store,
-	Building2,
-	MapPin,
 	DollarSign,
 	Palette,
-	RefreshCw,
 	Eye,
 	CheckCircle2,
-	HelpCircle,
 	Boxes,
-	ChevronRight,
-	X,
-	Barcode,
-	PencilLine,
 	ShieldCheck,
-	TrendingUp,
 	ImageIcon,
 	UploadCloud,
 	Loader2,
 	Lock,
 } from "lucide-react";
+import { Card } from "@/components/ui/card";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
@@ -42,10 +34,10 @@ import {
 	SelectTrigger,
 	SelectValue,
 } from "@/components/ui/select";
-import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { queryKeys } from "@/lib/query-keys";
 import { fetchProductById, updateProduct } from "@/lib/api/products/products-api";
-import { INITIAL_PRODUCTS, type ProductType, type ProductCategory, type ProductItem } from "./types";
+import { type ProductType, type ProductCategory } from "./types";
 
 const AVAILABLE_ENGINE_MODELS = [
 	{ id: "70cc", label: "70cc", category: "Engine Capacity" },
@@ -276,1061 +268,208 @@ export function EditProductForm({ productId }: EditProductFormProps) {
 	const wholesaleMarginPercent = costPrice > 0 ? Math.round((wholesaleProfit / costPrice) * 100) : 0;
 
 	if (isLoading && !loadedProduct) {
+		return <Card role="status" className="items-center py-16 text-sm text-muted-foreground"><Spinner />Loading product...</Card>;
+	}
+
+	if (isError || !loadedProduct) {
 		return (
-			<div className="flex flex-col items-center justify-center py-28 text-muted-foreground gap-3">
-				<Loader2 className="size-8 animate-spin text-primary" />
-				<p className="text-xs font-semibold">Loading product details ({productId})...</p>
-			</div>
+			<Card role="alert" className="items-center py-16">
+				<Package className="size-8 text-muted-foreground" />
+				<h1 className="font-semibold">Could not load this product</h1>
+				<Button variant="outline" render={<Link href="/dashboard/products" />} nativeButton={false}>
+					<ArrowLeft />Products
+				</Button>
+			</Card>
 		);
 	}
 
-	if ((isError || !loadedProduct) && !isLoading) {
-		return (
-			<div className="max-w-xl mx-auto py-20 text-center space-y-4">
-				<Package className="size-10 text-muted-foreground mx-auto opacity-50" />
-				<h2 className="text-base font-bold">Product Not Found</h2>
-				<p className="text-xs text-muted-foreground">
-					Could not load product <strong>{productId}</strong> from the database.
-				</p>
-				<Link href="/dashboard/products">
-					<Button variant="outline" size="sm" className="gap-1.5 cursor-pointer">
-						<ArrowLeft className="size-3.5" /> Back to All Products
-					</Button>
-				</Link>
-			</div>
-		);
+	const hasPhoto = productImage && productImage !== "/logo.png";
+	const models = [...AVAILABLE_ENGINE_MODELS];
+	for (const id of selectedModels) {
+		if (!models.some(model => model.id === id)) models.push({ id, label: id, category: "Popular Motorcycle" });
 	}
+
+	const prices = [
+		{ label: "Cost price", urdu: "خریداری ریٹ", value: costPrice, update: setCostPrice, required: true },
+		{ label: "Retail price", urdu: "گاہک ریٹ", value: retailPrice, update: setRetailPrice, required: true },
+		{ label: "Wholesale price", urdu: "ہول سیل ریٹ", value: wholesalePrice, update: setWholesalePrice, required: false },
+	];
 
 	return (
-		<div className="flex flex-col gap-6 max-w-7xl mx-auto w-full pb-16">
-			{/* Breadcrumb & Top Bar */}
-			<div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 border-b pb-4">
-				<div className="flex items-center gap-2 text-xs text-muted-foreground">
-					<Link
-						href="/dashboard/products"
-						className="hover:text-foreground transition-colors flex items-center gap-1 font-medium"
-					>
-						<ArrowLeft className="size-3.5" />
-						All Products
-					</Link>
-					<ChevronRight className="size-3 text-muted-foreground/50" />
-					<span className="text-foreground font-semibold">
-						Update Product ({sku || productId})
-					</span>
+		<div className="@container flex w-full min-w-0 flex-col gap-5 pb-8">
+			<header className="flex flex-wrap items-center justify-between gap-3">
+				<div className="flex items-center gap-3">
+					<div className="grid size-11 place-items-center rounded-xl bg-primary/10 text-primary">
+						<PencilLine className="size-6" />
+					</div>
+					<h1 className="text-2xl font-semibold tracking-tight">Edit product</h1>
 				</div>
-
-				<div className="flex items-center gap-2">
-					<Button
-						variant="outline"
-						size="sm"
-						className="text-xs text-muted-foreground hover:text-foreground"
-						render={<Link href="/dashboard/products" />}
-						nativeButton={false}
-					>
-						Cancel
-					</Button>
-				</div>
-			</div>
-
-			{/* Success Notification Banner */}
+				<Button variant="outline" render={<Link href="/dashboard/products" />} nativeButton={false}>
+					<ArrowLeft /> Products
+				</Button>
+			</header>
 			{showSuccessBanner && (
-				<div className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-4 text-emerald-800 dark:text-emerald-300 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 animate-in fade-in slide-in-from-top-2 duration-300">
-					<div className="flex items-center gap-3">
-						<div className="size-8 rounded-full bg-emerald-500/20 flex items-center justify-center shrink-0">
-							<CheckCircle2 className="size-5 text-emerald-600 dark:text-emerald-400" />
-						</div>
-						<div>
-							<h4 className="font-semibold text-sm">Product Updated Successfully!</h4>
-							<p className="text-xs text-emerald-700/80 dark:text-emerald-300/80 mt-0.5">
-								<strong>{productName}</strong> ({sku}) changes have been saved for this shop.
-							</p>
-						</div>
-					</div>
-					<div className="flex items-center gap-2 self-end sm:self-auto">
-						<Button
-							size="sm"
-							variant="outline"
-							onClick={() => setShowSuccessBanner(false)}
-							className="text-xs border-emerald-500/30 bg-background"
-						>
-							Dismiss
-						</Button>
-						<Button
-							size="sm"
-							className="text-xs bg-emerald-600 hover:bg-emerald-700 text-white shadow-xs"
-							render={<Link href="/dashboard/products" />}
-							nativeButton={false}
-						>
-							View in Inventory
-						</Button>
-					</div>
-				</div>
+				<Card role="status" className="flex-row flex-wrap items-center gap-3 p-4">
+					<CheckCircle2 className="size-5 text-emerald-600" />
+					<p className="flex-1 wrap-anywhere"><strong>{productName}</strong> ({sku}) updated.</p>
+					<Button variant="outline" size="sm" onClick={() => setShowSuccessBanner(false)}>Dismiss</Button>
+					<Button size="sm" render={<Link href="/dashboard/products" />} nativeButton={false}>View inventory</Button>
+				</Card>
 			)}
-
-			{/* Page Heading */}
-			<div>
-				<div className="flex items-center gap-2">
-					<h1 className="font-heading text-2xl font-bold tracking-tight text-foreground">
-						Update Spare Part
-					</h1>
-					<Badge variant="outline" className="font-mono text-xs">
-						{sku}
-					</Badge>
-				</div>
-				<p className="text-xs text-muted-foreground mt-1">
-					Modify pricing, compatible motorcycle models, stock distribution, or category classification for this part.
-				</p>
-			</div>
-
-			{/* Main Form Layout (2 Columns: Form Fields on Left, Sticky Live Preview on Right) */}
-			<form onSubmit={handleSubmit} className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-				{/* LEFT COLUMN: Main Form Sections (8 cols) */}
-				<div className="lg:col-span-8 flex flex-col gap-6">
-					{/* STEP 1: General Product Info */}
-					<div className="rounded-xl border bg-card p-5 shadow-xs space-y-4">
-						<div className="flex items-center justify-between border-b pb-3">
-							<div className="flex items-center gap-2">
-								<div className="size-7 rounded-lg bg-sky-500/10 flex items-center justify-center text-sky-600 dark:text-sky-400">
-									<PencilLine className="size-4" />
-								</div>
-								<div>
-									<h2 className="text-sm font-semibold text-foreground">Step 1: General Information</h2>
-									<p className="text-[11px] text-muted-foreground">Product title, listing type, brand, and category</p>
-								</div>
+			<form onSubmit={handleSubmit} className="grid items-start gap-4 @5xl:grid-cols-[minmax(0,1.65fr)_minmax(320px,1fr)]">
+				<div className="grid min-w-0 gap-4">
+					<Card className="gap-4 p-5">
+						<div className="flex flex-wrap items-center justify-between gap-2">
+							<h2 className="flex items-center gap-2 font-semibold"><Package className="size-4 text-primary" />Product details</h2>
+							<Badge variant="outline" className="font-mono text-muted-foreground">SKU {sku}</Badge>
+						</div>
+						<label className="space-y-2 text-sm font-medium">
+							<span className="flex justify-between">Product name * <span className="font-normal text-muted-foreground">{productName.length} characters</span></span>
+							<Input className="h-9" value={productName} onChange={e => setProductName(e.target.value)}
+								placeholder="e.g. Crown CD70 Cylinder Kit" required />
+						</label>
+						<div className="grid gap-4 @xl:grid-cols-2">
+							<div className="min-w-0 space-y-2">
+								<label htmlFor="brand" className="block text-sm font-medium">Brand *</label>
+								<Select value={brandName} onValueChange={v => { if (v) setBrandName(v) }}>
+									<SelectTrigger id="brand" className="h-9! w-full"><SelectValue /></SelectTrigger>
+									<SelectContent>
+										{Array.from(new Set([...POPULAR_BRANDS, brandName])).map(b => <SelectItem key={b} value={b}>{b}</SelectItem>)}
+									</SelectContent>
+								</Select>
 							</div>
-							<span className="text-[11px] font-mono text-muted-foreground bg-muted px-2 py-0.5 rounded">
-								Step 1 of 4
-							</span>
-						</div>
-
-						{/* Product Name */}
-						<div className="space-y-1.5">
-							<label className="text-xs font-medium text-foreground flex items-center justify-between">
-								<span>Product Name / Description *</span>
-								<span className="text-[11px] text-muted-foreground font-normal">
-									{productName.length}/100 chars
-								</span>
-							</label>
-							<Input
-								value={productName}
-								onChange={(e) => setProductName(e.target.value)}
-								placeholder="e.g. Crown CD70 Cylinder Kit Standard 47mm"
-								required
-								className="h-9 text-sm"
-							/>
-						</div>
-
-						{/* Listing Type Selection (Wholesale, Retail, Both) */}
-						<div className="space-y-2">
-							<label className="text-xs font-medium text-foreground flex items-center gap-1.5">
-								<Tag className="size-3.5 text-primary" />
-								<span>Listing Type *</span>
-								<span className="text-[11px] text-muted-foreground font-normal">
-									(Who can purchase this listing?)
-								</span>
-							</label>
-							<div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-								{/* Wholesale Option */}
-								<div
-									onClick={() => setListingType("Wholesale")}
-									className={`cursor-pointer rounded-lg border p-3 flex flex-col justify-between transition-all ${
-										listingType === "Wholesale"
-											? "border-blue-500 bg-blue-50/50 dark:bg-blue-950/20 ring-2 ring-blue-500/20"
-											: "border-border hover:border-muted-foreground/30 bg-card"
-									}`}
-								>
-									<div className="flex items-center justify-between mb-1.5">
-										<Badge
-											variant="outline"
-											className="bg-blue-50 text-blue-600 border-blue-200 dark:bg-blue-950/40 dark:text-blue-400 font-semibold text-[11px]"
-										>
-											Wholesale
-										</Badge>
-										{listingType === "Wholesale" && <Check className="size-4 text-blue-600" />}
-									</div>
-									<p className="text-[11px] text-muted-foreground leading-snug">
-										Discounted rates for dealers, repair shops, and mechanics.
-									</p>
-								</div>
-
-								{/* Retail Option */}
-								<div
-									onClick={() => setListingType("Retail")}
-									className={`cursor-pointer rounded-lg border p-3 flex flex-col justify-between transition-all ${
-										listingType === "Retail"
-											? "border-purple-500 bg-purple-50/50 dark:bg-purple-950/20 ring-2 ring-purple-500/20"
-											: "border-border hover:border-muted-foreground/30 bg-card"
-									}`}
-								>
-									<div className="flex items-center justify-between mb-1.5">
-										<Badge
-											variant="outline"
-											className="bg-purple-50 text-purple-600 border-purple-200 dark:bg-purple-950/40 dark:text-purple-400 font-semibold text-[11px]"
-										>
-											Retail
-										</Badge>
-										{listingType === "Retail" && <Check className="size-4 text-purple-600" />}
-									</div>
-									<p className="text-[11px] text-muted-foreground leading-snug">
-										Standard counter walk-in price for individual motorcycle owners.
-									</p>
-								</div>
-
-								{/* Both Option */}
-								<div
-									onClick={() => setListingType("Both")}
-									className={`cursor-pointer rounded-lg border p-3 flex flex-col justify-between transition-all ${
-										listingType === "Both"
-											? "border-emerald-500 bg-emerald-50/50 dark:bg-emerald-950/20 ring-2 ring-emerald-500/20"
-											: "border-border hover:border-muted-foreground/30 bg-card"
-									}`}
-								>
-									<div className="flex items-center justify-between mb-1.5">
-										<Badge
-											variant="outline"
-											className="bg-emerald-50 text-emerald-600 border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-400 font-semibold text-[11px]"
-										>
-											Both (Universal)
-										</Badge>
-										{listingType === "Both" && <Check className="size-4 text-emerald-600" />}
-									</div>
-									<p className="text-[11px] text-muted-foreground leading-snug">
-										Available on counter as retail, and eligible for bulk dealer invoices.
-									</p>
-								</div>
+							<div className="min-w-0 space-y-2">
+								<label htmlFor="category" className="block text-sm font-medium">Category *</label>
+								<Select value={category} onValueChange={v => { if (v) setCategory(v as ProductCategory) }}>
+									<SelectTrigger id="category" className="h-9! w-full"><SelectValue /></SelectTrigger>
+									<SelectContent>
+										{Array.from(new Set([...CATEGORIES, category])).map(c => <SelectItem key={c} value={c}>{c}</SelectItem>)}
+									</SelectContent>
+								</Select>
 							</div>
 						</div>
-
-						{/* Brand & Category Grid (100% full width) */}
-						<div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-1">
-							{/* Brand Selection */}
-							<div className="space-y-1.5">
-								<label className="text-xs font-medium text-foreground flex items-center justify-between">
-									<span>Brand Name *</span>
-									<span className="text-[10px] text-muted-foreground">Manufacturer</span>
+						<fieldset className="min-w-0">
+							<legend className="mb-2 text-sm font-medium">Listing type</legend>
+							<div className="flex flex-wrap gap-1 rounded-xl bg-muted p-1">
+								{(["Wholesale", "Retail", "Both"] as const).map(type => (
+									<Button type="button" key={type} variant="ghost" aria-pressed={listingType === type}
+										onClick={() => setListingType(type)}
+										className="flex-1 text-muted-foreground aria-pressed:bg-background aria-pressed:text-foreground aria-pressed:shadow-sm">
+										{listingType === type && <Check />}{type}
+									</Button>
+								))}
+							</div>
+						</fieldset>
+					</Card>
+					<Card className="gap-4 p-5">
+						<h2 className="flex items-center gap-2 font-semibold"><DollarSign className="size-4 text-primary" />Pricing</h2>
+						<div className="grid gap-3 @xl:grid-cols-3">
+							{prices.map(price => (
+								<label key={price.label} className="flex flex-col justify-between gap-2 text-sm font-medium">
+									<span className="block">{price.label}{price.required && " *"} <span lang="ur" dir="rtl" className="inline-block text-xs font-normal text-muted-foreground">{price.urdu}</span></span>
+									<span className="relative block">
+										<span className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-muted-foreground">Rs.</span>
+										<Input type="number" className="h-9 pl-10 tabular-nums" placeholder="0"
+											value={price.value || ""} required={price.required} onChange={e => price.update(Number(e.target.value))} />
+									</span>
 								</label>
-								<Select
-									value={brandName}
-									onValueChange={(val) => {
-										if (val) setBrandName(val);
-									}}
-								>
-									<SelectTrigger className="h-9 text-xs w-full">
-										<SelectValue placeholder="Select Brand..." />
-									</SelectTrigger>
-									<SelectContent>
-										{POPULAR_BRANDS.map((b) => (
-											<SelectItem key={b} value={b} className="text-xs">
-												{b}
-											</SelectItem>
-										))}
-									</SelectContent>
-								</Select>
+							))}
+						</div>
+						{costPrice > 0 && (retailPrice > 0 || wholesalePrice > 0) && (
+							<div className="flex flex-wrap gap-x-6 gap-y-2 rounded-xl bg-muted/50 p-3 text-sm tabular-nums">
+								{retailPrice > 0 && <span>Retail profit <strong>Rs. {retailProfit.toLocaleString()}</strong> ({retailMarginPercent}% of cost)</span>}
+								{wholesalePrice > 0 && <span>Wholesale profit <strong>Rs. {wholesaleProfit.toLocaleString()}</strong> ({wholesaleMarginPercent}% of cost)</span>}
 							</div>
-
-							{/* Category */}
-							<div className="space-y-1.5">
-								<label className="text-xs font-medium text-foreground">Category *</label>
-								<Select
-									value={category}
-									onValueChange={(val) => {
-										if (val) setCategory(val as ProductCategory);
-									}}
-								>
-									<SelectTrigger className="h-9 text-xs w-full">
-										<SelectValue placeholder="Select Category..." />
-									</SelectTrigger>
-									<SelectContent>
-										{CATEGORIES.map((c) => (
-											<SelectItem key={c} value={c} className="text-xs">
-												{c}
-											</SelectItem>
-										))}
-									</SelectContent>
-								</Select>
+						)}
+						<label className="flex cursor-pointer items-center gap-2 text-sm">
+							<Checkbox checked={isFixedRate} onCheckedChange={v => setIsFixedRate(Boolean(v))} />
+							<Lock className="size-4 text-muted-foreground" />Fixed rate (exclude from bill percentage discounts)
+						</label>
+						<div className="flex flex-wrap items-center gap-3 border-t pt-4">
+							<label htmlFor="stock" className="flex items-center gap-2 text-sm font-medium"><Boxes className="size-4 text-primary" />Shop stock (pcs) *</label>
+							<Input id="stock" type="number" className="h-9 w-28 grow" placeholder="0" required
+								value={totalStock} onChange={e => handleTotalStockChange(Number(e.target.value))} />
+							<div className="flex gap-1">
+								{[90, 100, 200].map(qty => <Button key={qty} type="button" variant="outline" size="sm"
+									aria-label={"Set stock to " + qty} onClick={() => handleTotalStockChange(qty)}>{qty}</Button>)}
 							</div>
 						</div>
-
-						{/* Part SKU Code (Low opacity auto-generated display text) */}
-						<div className="pt-1">
-							<div className="rounded-lg border bg-muted/40 p-3 flex items-center justify-between">
-								<div className="flex items-center gap-2.5">
-									<Barcode className="size-4 text-muted-foreground/50 shrink-0" />
-									<div>
-										<span className="text-[10px] uppercase tracking-wider text-muted-foreground/60 font-semibold block">
-											Part SKU Code
-										</span>
-										<span className="font-mono text-xs font-semibold text-muted-foreground/80 tracking-wider">
-											{sku}
-										</span>
-									</div>
-								</div>
-								<Badge
-									variant="outline"
-									className="text-[10px] font-mono text-muted-foreground/60 border-muted-foreground/20 bg-background/50"
-								>
-									Assigned SKU
-								</Badge>
+					</Card>
+					<Card className="gap-4 p-5">
+						<div className="flex flex-wrap items-center justify-between gap-2">
+							<h2 className="flex items-center gap-2 font-semibold"><Bike className="size-4 text-primary" />Bike compatibility</h2>
+							<div className="flex gap-1">
+								<Button type="button" variant="outline" size="sm" onClick={() => setSelectedModels(["70cc", "100cc", "110cc", "125cc"])}>Select common</Button>
+								<Button type="button" variant="ghost" size="sm" onClick={() => setSelectedModels([])}>Clear</Button>
 							</div>
 						</div>
-					</div>
-
-					{/* PRODUCT IMAGE & VISUAL ASSETS SECTION */}
-					<div className="rounded-xl border bg-card p-5 shadow-xs space-y-4">
-						<div className="flex items-center justify-between border-b pb-3">
-							<div className="flex items-center gap-2">
-								<div className="size-7 rounded-lg bg-sky-500/10 flex items-center justify-center text-sky-600 dark:text-sky-400">
-									<ImageIcon className="size-4" />
-								</div>
-								<div>
-									<h2 className="text-sm font-semibold text-foreground">Product Image & Visuals</h2>
-									<p className="text-[11px] text-muted-foreground">Attach product photo for counter catalog & invoice display</p>
-								</div>
-							</div>
-							<Badge variant="outline" className={`text-[10px] font-mono ${productImage.startsWith("http") ? "bg-sky-500/10 text-sky-600 border-sky-500/30 font-semibold" : ""}`}>
-								{productImage.startsWith("http") ? "Vercel Blob Hosted" : "Current Asset"}
-							</Badge>
-						</div>
-
-						<div className="grid grid-cols-1 sm:grid-cols-12 gap-4 items-center">
-							{/* Image preview box */}
-							<div className="sm:col-span-4 flex flex-col items-center justify-center p-3 rounded-xl border bg-muted/20 border-dashed">
-								<div className="size-24 rounded-lg bg-card border p-2 flex items-center justify-center shadow-xs overflow-hidden">
-									<Image
-										src={productImage || "/logo.png"}
-										alt={productName || "Product"}
-										width={80}
-										height={80}
-										className="size-full object-contain"
-									/>
-								</div>
-								<span className="text-[10px] font-mono text-muted-foreground mt-2 truncate max-w-full">
-									{productImage.startsWith("http") ? "Vercel Blob Active" : productImage}
-								</span>
-							</div>
-
-							{/* Upload controls */}
-							<div className="sm:col-span-8 space-y-2.5">
-								<div className="p-3 rounded-lg border bg-background/50 space-y-2">
-									<div className="flex items-center justify-between text-xs">
-										<span className="font-semibold text-foreground flex items-center gap-1.5">
-											<UploadCloud className="size-3.5 text-primary" />
-											Product Photo File
-										</span>
-										<Badge variant="secondary" className="text-[10px]">
-											{productImage.startsWith("http") ? "CDN Linked" : "Active"}
-										</Badge>
-									</div>
-									<p className="text-[11px] text-muted-foreground">
-										Upload updated spare parts photo to Vercel Blob storage (1.0 GB Free). PNG, JPG or WebP supported.
-									</p>
-									<div className="flex items-center gap-2 pt-1">
-										<input
-											ref={fileInputRef}
-											type="file"
-											accept="image/*"
-											className="hidden"
-											onChange={handleFileChange}
-										/>
-										<Button
-											type="button"
-											variant="outline"
-											size="sm"
-											disabled={isUploadingImage}
-											onClick={() => fileInputRef.current?.click()}
-											className="h-8 text-xs cursor-pointer gap-1.5"
-										>
-											{isUploadingImage ? (
-												<>
-													<Loader2 className="size-3 animate-spin text-primary" /> Uploading to Blob...
-												</>
-											) : (
-												<>
-													<UploadCloud className="size-3 text-primary" /> Change Photo
-												</>
-											)}
+						{(["Engine Capacity", "Popular Motorcycle"] as const).map(group => (
+							<fieldset key={group} className="min-w-0">
+								<legend className="mb-2 text-sm font-medium">{group === "Engine Capacity" ? "Engine size" : "Bike models"}</legend>
+								<div className="flex flex-wrap gap-2">
+									{models.filter(m => m.category === group).map(m => (
+										<Button key={m.id} type="button" size="sm" variant="outline" aria-pressed={selectedModels.includes(m.id)}
+											className="aria-pressed:border-primary/40 aria-pressed:bg-primary/5 aria-pressed:text-primary"
+											onClick={() => toggleBikeModel(m.id)}>
+											{selectedModels.includes(m.id) && <Check />}{m.label}
 										</Button>
-										{productImage !== "/logo.png" && (
-											<Button
-												type="button"
-												variant="ghost"
-												size="sm"
-												onClick={() => setProductImage("/logo.png")}
-												className="h-8 text-xs text-muted-foreground hover:text-foreground cursor-pointer"
-											>
-												Reset to Logo
-											</Button>
-										)}
-									</div>
+									))}
 								</div>
-							</div>
+							</fieldset>
+						))}
+						<h2 className="flex items-center gap-2 border-t pt-4 font-semibold"><Palette className="size-4 text-primary" />Colors and finishes</h2>
+						<div className="flex flex-wrap gap-2">
+							{AVAILABLE_COLORS.map(col => (
+								<Button key={col.name} type="button" variant="outline" aria-pressed={selectedColors.includes(col.name)}
+									className="aria-pressed:border-primary/40 aria-pressed:bg-primary/5" onClick={() => toggleColor(col.name)}>
+									<span className={"size-4 rounded-full border " + col.border} style={{ backgroundColor: col.hex }} />
+									{col.name}{selectedColors.includes(col.name) && <Check />}
+								</Button>
+							))}
 						</div>
-					</div>
-
-					{/* STEP 2: Bike Compatibility & Colors */}
-					<div className="rounded-xl border bg-card p-5 shadow-xs space-y-5">
-						<div className="flex items-center justify-between border-b pb-3">
-							<div className="flex items-center gap-2">
-								<div className="size-7 rounded-lg bg-amber-500/10 flex items-center justify-center text-amber-600 dark:text-amber-400">
-									<Bike className="size-4" />
-								</div>
-								<div>
-									<h2 className="text-sm font-semibold text-foreground">
-										Step 2: Compatible Bike Models & Colors
-									</h2>
-									<p className="text-[11px] text-muted-foreground">
-										Select multiple engine sizes (70cc, 100cc, 110cc...) and available finishes
-									</p>
-								</div>
-							</div>
-							<span className="text-[11px] font-mono text-muted-foreground bg-muted px-2 py-0.5 rounded">
-								Step 2 of 4
-							</span>
-						</div>
-
-						{/* Multi-Select Bike Engine Displacement / Models */}
-						<div className="space-y-3">
-							<div className="flex items-center justify-between">
-								<label className="text-xs font-medium text-foreground flex items-center gap-1.5">
-									<Bike className="size-3.5 text-primary" />
-									<span>Compatible Bike Models *</span>
-									<span className="text-[11px] text-muted-foreground font-normal">
-										(Select multiple: 70cc, 100cc, 110cc, etc.)
-									</span>
-								</label>
-								<div className="flex items-center gap-2">
-									<button
-										type="button"
-										onClick={() => setSelectedModels(["70cc", "100cc", "110cc", "125cc"])}
-										className="text-[11px] text-primary hover:underline cursor-pointer"
-									>
-										Select Common
-									</button>
-									<span className="text-muted-foreground text-xs">•</span>
-									<button
-										type="button"
-										onClick={() => setSelectedModels([])}
-										className="text-[11px] text-muted-foreground hover:text-foreground cursor-pointer"
-									>
-										Clear
-									</button>
-								</div>
-							</div>
-
-							{/* Interactive Tags for Engine Displacements */}
-							<div className="space-y-1.5">
-								<p className="text-[11px] font-medium text-muted-foreground">
-									Engine Capacities / CC Ratings:
-								</p>
-								<div className="flex flex-wrap gap-2">
-									{AVAILABLE_ENGINE_MODELS.filter((m) => m.category === "Engine Capacity").map((m) => {
-										const isSelected = selectedModels.includes(m.id);
-										return (
-											<button
-												key={m.id}
-												type="button"
-												onClick={() => toggleBikeModel(m.id)}
-												className={`cursor-pointer px-3 py-1.5 rounded-lg text-xs font-medium transition-all flex items-center gap-1.5 border ${
-													isSelected
-														? "bg-primary text-primary-foreground border-primary shadow-xs font-semibold ring-2 ring-primary/20"
-														: "bg-muted/50 hover:bg-muted text-foreground border-border hover:border-muted-foreground/30"
-												}`}
-											>
-												{isSelected && <Check className="size-3 stroke-[3]" />}
-												<span>{m.label}</span>
-											</button>
-										);
-									})}
-								</div>
-							</div>
-
-							{/* Popular Specific Motorcycles */}
-							<div className="space-y-1.5 pt-2">
-								<p className="text-[11px] font-medium text-muted-foreground">
-									Popular Bike Models in Pakistan:
-								</p>
-								<div className="flex flex-wrap gap-2">
-									{AVAILABLE_ENGINE_MODELS.filter((m) => m.category === "Popular Motorcycle").map((m) => {
-										const isSelected = selectedModels.includes(m.id);
-										return (
-											<button
-												key={m.id}
-												type="button"
-												onClick={() => toggleBikeModel(m.id)}
-												className={`cursor-pointer px-2.5 py-1 rounded-md text-xs transition-all flex items-center gap-1.5 border ${
-													isSelected
-														? "bg-sky-50 text-sky-700 border-sky-300 dark:bg-sky-950/40 dark:text-sky-300 dark:border-sky-800 font-semibold"
-														: "bg-background hover:bg-muted/50 text-muted-foreground border-border"
-												}`}
-											>
-												{isSelected && <Check className="size-3 text-sky-600 dark:text-sky-400 stroke-[3]" />}
-												<span>{m.label}</span>
-											</button>
-										);
-									})}
-								</div>
-							</div>
-
-							{/* Selected models summary pills */}
-							<div className="flex flex-wrap items-center gap-1.5 pt-1">
-								<span className="text-[11px] text-muted-foreground mr-1">Active for:</span>
-								{selectedModels.length === 0 ? (
-									<span className="text-[11px] text-amber-600 dark:text-amber-400 font-medium">
-										No bike models selected yet
-									</span>
-								) : (
-									selectedModels.map((sm) => (
-										<span
-											key={sm}
-											className="inline-flex items-center gap-1 bg-primary/10 text-primary text-[11px] font-medium px-2 py-0.5 rounded-full border border-primary/20"
-										>
-											{sm}
-											<button
-												type="button"
-												onClick={() => toggleBikeModel(sm)}
-												className="hover:text-rose-500 cursor-pointer"
-											>
-												<X className="size-2.5" />
-											</button>
-										</span>
-									))
-								)}
-							</div>
-						</div>
-
-						{/* Color Selection (Multi-select swatches) */}
-						<div className="space-y-2.5 pt-3 border-t">
-							<div className="flex items-center justify-between">
-								<label className="text-xs font-medium text-foreground flex items-center gap-1.5">
-									<Palette className="size-3.5 text-primary" />
-									<span>Available Colors / Finishes</span>
-									<span className="text-[11px] text-muted-foreground font-normal">
-										(Select colors in stock)
-									</span>
-								</label>
-								<span className="text-[11px] text-muted-foreground">
-									{selectedColors.length} selected
-								</span>
-							</div>
-
-							<div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-								{AVAILABLE_COLORS.map((col) => {
-									const isSelected = selectedColors.includes(col.name);
-									return (
-										<button
-											key={col.name}
-											type="button"
-											onClick={() => toggleColor(col.name)}
-											className={`cursor-pointer p-2.5 rounded-lg border text-left flex items-center justify-between transition-all ${
-												isSelected
-													? "border-primary bg-primary/5 ring-1 ring-primary/30"
-													: "border-border hover:border-muted-foreground/30 bg-card"
-											}`}
-										>
-											<div className="flex items-center gap-2">
-												<span
-													className={`size-4 rounded-full border shrink-0 ${col.border}`}
-													style={{ backgroundColor: col.hex }}
-												/>
-												<span className="text-xs font-medium text-foreground truncate">
-													{col.name}
-												</span>
-											</div>
-											{isSelected && <Check className="size-3.5 text-primary stroke-[3] shrink-0" />}
-										</button>
-									);
-								})}
-							</div>
-						</div>
-					</div>
-
-					{/* STEP 3: Clear Pricing & Rates */}
-					<div className="rounded-xl border bg-card p-5 shadow-xs space-y-4">
-						<div className="flex items-center justify-between border-b pb-3">
-							<div className="flex items-center gap-2">
-								<div className="size-7 rounded-lg bg-emerald-500/10 flex items-center justify-center text-emerald-600 dark:text-emerald-400">
-									<DollarSign className="size-4" />
-								</div>
-								<div>
-									<h2 className="text-sm font-semibold text-foreground">Step 3: Pricing & Rates</h2>
-									<p className="text-[11px] text-muted-foreground">
-										Cost price, walk-in counter retail price, and bulk wholesale discount
-									</p>
-								</div>
-							</div>
-							<span className="text-[11px] font-mono text-muted-foreground bg-muted px-2 py-0.5 rounded">
-								Step 3 of 4
-							</span>
-						</div>
-
-						{/* 3 Clear Pricing Cards */}
-						<div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-							{/* 1. Cost Price (خریداری ریٹ) */}
-							<div className="p-3.5 rounded-lg border bg-muted/20 space-y-2">
-								<div className="flex items-center justify-between">
-									<span className="text-xs font-semibold text-foreground">
-										1. Cost Price (خریداری ریٹ) *
-									</span>
-									<span className="text-[10px] text-muted-foreground font-mono">Shop Cost</span>
-								</div>
-								<p className="text-[10px] text-muted-foreground leading-snug">
-									The actual price Sarfraz Autos paid to purchase this part from factory / supplier.
-								</p>
-								<div className="relative pt-1">
-									<span className="absolute left-3 top-1/2 -translate-y-1/2 text-xs font-semibold text-muted-foreground">
-										Rs.
-									</span>
-									<Input
-										type="number"
-										value={costPrice || ""}
-										onChange={(e) => setCostPrice(Number(e.target.value))}
-										placeholder="1100"
-										required
-										className="pl-9 h-9 font-mono text-sm bg-background"
-									/>
-								</div>
-							</div>
-
-							{/* 2. Retail Price (گاہک ریٹ) */}
-							<div className="p-3.5 rounded-lg border border-purple-500/20 bg-purple-500/5 space-y-2">
-								<div className="flex items-center justify-between">
-									<span className="text-xs font-semibold text-purple-700 dark:text-purple-300">
-										2. Retail Price (گاہک ریٹ) *
-									</span>
-									<span className="text-[10px] text-purple-600 dark:text-purple-400 font-mono">Walk-in</span>
-								</div>
-								<p className="text-[10px] text-muted-foreground leading-snug">
-									The normal counter sale price charged to end customers visiting the shop.
-								</p>
-								<div className="relative pt-1">
-									<span className="absolute left-3 top-1/2 -translate-y-1/2 text-xs font-semibold text-muted-foreground">
-										Rs.
-									</span>
-									<Input
-										type="number"
-										value={retailPrice || ""}
-										onChange={(e) => setRetailPrice(Number(e.target.value))}
-										placeholder="1450"
-										required
-										className="pl-9 h-9 font-mono text-sm font-bold bg-background text-foreground"
-									/>
-								</div>
-							</div>
-
-							{/* 3. Wholesale Price (ہول سیل ریٹ) */}
-							<div className="p-3.5 rounded-lg border border-blue-500/20 bg-blue-500/5 space-y-2">
-								<div className="flex items-center justify-between">
-									<span className="text-xs font-semibold text-blue-700 dark:text-blue-300">
-										3. Wholesale Rate (ڈیلر ریٹ)
-									</span>
-									<span className="text-[10px] text-blue-600 dark:text-blue-400 font-mono">Mechanic / Dealer</span>
-								</div>
-								<p className="text-[10px] text-muted-foreground leading-snug">
-									Discounted rate offered to mechanics, workshops, and bulk wholesale dealers.
-								</p>
-								<div className="relative pt-1">
-									<span className="absolute left-3 top-1/2 -translate-y-1/2 text-xs font-semibold text-muted-foreground">
-										Rs.
-									</span>
-									<Input
-										type="number"
-										value={wholesalePrice || ""}
-										onChange={(e) => setWholesalePrice(Number(e.target.value))}
-										placeholder="1280"
-										className="pl-9 h-9 font-mono text-sm bg-background"
-									/>
-								</div>
-							</div>
-						</div>
-
-						{/* Simple Profit Transparency Summary */}
-						<div className="rounded-lg border bg-muted/40 p-3 flex flex-wrap items-center justify-between gap-3 text-xs">
-							<div className="flex items-center gap-3">
-								<TrendingUp className="size-4 text-emerald-600" />
-								<div>
-									<span className="text-muted-foreground text-[11px]">Walk-in Customer Profit: </span>
-									<span className="font-mono font-bold text-emerald-600 dark:text-emerald-400">
-										+Rs. {retailProfit.toLocaleString()} ({retailMarginPercent}% profit)
-									</span>
-								</div>
-							</div>
-
-							<div className="text-[11px] text-muted-foreground">
-								Wholesale / Dealer Profit:{" "}
-								<strong className="font-mono text-blue-600 dark:text-blue-400">
-									+Rs. {wholesaleProfit.toLocaleString()} ({wholesaleMarginPercent}% profit)
-								</strong>
-							</div>
-						</div>
-
-						{/* Default Fixed Rate Toggle */}
-						<div className="rounded-lg border border-amber-500/25 bg-amber-500/5 p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-							<div className="space-y-0.5">
-								<div className="flex items-center gap-1.5 text-xs font-semibold text-foreground">
-									<Lock className="size-3.5 text-amber-600 dark:text-amber-400" />
-									<span>Default Fixed Rate (No % Bill Discount)</span>
-								</div>
-								<p className="text-[11px] text-muted-foreground">
-									When enabled, this item is automatically marked <strong>Fixed</strong> in Counter POS, Sale Edit, and Purchase Entry so overall bill % discounts do not apply to it.
-								</p>
-							</div>
-							<Button
-								type="button"
-								variant={isFixedRate ? "default" : "outline"}
-								size="sm"
-								onClick={() => setIsFixedRate((v) => !v)}
-								className={`shrink-0 gap-1.5 cursor-pointer text-xs font-semibold ${
-									isFixedRate
-										? "bg-amber-600 hover:bg-amber-700 text-white border-amber-600"
-										: "border-amber-500/40 text-amber-700 dark:text-amber-300 hover:bg-amber-500/10"
-								}`}
-							>
-								<Lock className="size-3.5" />
-								{isFixedRate ? "Fixed Rate ON" : "Mark as Fixed Rate"}
-							</Button>
-						</div>
-					</div>
-
-					{/* STEP 4: Shop stock */}
-					<div className="rounded-xl border bg-card p-5 shadow-xs space-y-5">
-						<div className="flex items-center justify-between border-b pb-3">
-							<div className="flex items-center gap-2">
-								<div className="size-7 rounded-lg bg-sky-500/10 flex items-center justify-center text-sky-600 dark:text-sky-400">
-									<Boxes className="size-4" />
-								</div>
-								<div>
-									<h2 className="text-sm font-semibold text-foreground">
-										Step 4: Shop stock
-									</h2>
-									<p className="text-[11px] text-muted-foreground">
-										Enter the number of pieces in this shop.
-									</p>
-								</div>
-							</div>
-							<span className="text-[11px] font-mono text-muted-foreground bg-muted px-2 py-0.5 rounded">
-								Step 4 of 4
-							</span>
-						</div>
-
-						{/* Stock Status Pills */}
-						<div className="space-y-2">
-							<label className="text-xs font-medium text-foreground flex items-center justify-between">
-								<span>Stock Status *</span>
-								<span className="text-[11px] text-muted-foreground font-normal">
-									(Current availability state)
-								</span>
-							</label>
-							<div className="grid grid-cols-3 gap-3">
-								<button
-									type="button"
-									disabled title="Calculated from shop stock"
-									className={`cursor-pointer rounded-lg border p-2.5 text-center flex items-center justify-center gap-2 transition-all ${
-										stockStatus === "In Stock"
-											? "border-emerald-500 bg-emerald-50/50 dark:bg-emerald-950/20 text-emerald-700 dark:text-emerald-300 font-semibold ring-2 ring-emerald-500/20"
-											: "border-border hover:border-muted-foreground/30 bg-card text-muted-foreground"
-									}`}
-								>
-									<span className="size-2 rounded-full bg-emerald-500" />
-									<span className="text-xs">In Stock</span>
-									{stockStatus === "In Stock" && <Check className="size-3.5 stroke-[3]" />}
-								</button>
-
-								<button
-									type="button"
-									disabled title="Calculated from shop stock"
-									className={`cursor-pointer rounded-lg border p-2.5 text-center flex items-center justify-center gap-2 transition-all ${
-										stockStatus === "Low Stock"
-											? "border-amber-500 bg-amber-50/50 dark:bg-amber-950/20 text-amber-700 dark:text-amber-300 font-semibold ring-2 ring-amber-500/20"
-											: "border-border hover:border-muted-foreground/30 bg-card text-muted-foreground"
-									}`}
-								>
-									<span className="size-2 rounded-full bg-amber-500" />
-									<span className="text-xs">Low Stock</span>
-									{stockStatus === "Low Stock" && <Check className="size-3.5 stroke-[3]" />}
-								</button>
-
-								<button
-									type="button"
-									disabled title="Calculated from shop stock"
-									className={`cursor-pointer rounded-lg border p-2.5 text-center flex items-center justify-center gap-2 transition-all ${
-										stockStatus === "Out of Stock"
-											? "border-rose-500 bg-rose-50/50 dark:bg-rose-950/20 text-rose-700 dark:text-rose-300 font-semibold ring-2 ring-rose-500/20"
-											: "border-border hover:border-muted-foreground/30 bg-card text-muted-foreground"
-									}`}
-								>
-									<span className="size-2 rounded-full bg-rose-500" />
-									<span className="text-xs">Out of Stock</span>
-									{stockStatus === "Out of Stock" && <Check className="size-3.5 stroke-[3]" />}
-								</button>
-							</div>
-						</div>
-
-						{/* Total Available Quantity */}
-						<div className="space-y-1.5">
-							<label className="text-xs font-medium text-foreground flex items-center justify-between">
-								<span>Total Available Stock Quantity *</span>
-								<div className="flex items-center gap-1">
-									<button
-										type="button"
-										onClick={() => handleTotalStockChange(90)}
-										className="text-[10px] text-primary hover:underline cursor-pointer"
-									>
-										90
-									</button>
-									<span className="text-muted-foreground text-[10px]">•</span>
-									<button
-										type="button"
-										onClick={() => handleTotalStockChange(100)}
-										className="text-[10px] text-primary hover:underline cursor-pointer"
-									>
-										100
-									</button>
-									<span className="text-muted-foreground text-[10px]">•</span>
-									<button
-										type="button"
-										onClick={() => handleTotalStockChange(200)}
-										className="text-[10px] text-primary hover:underline cursor-pointer"
-									>
-										200
-									</button>
-								</div>
-							</label>
-							<div className="relative">
-								<Input
-									type="number"
-									value={totalStock}
-									onChange={(e) => handleTotalStockChange(Number(e.target.value))}
-									placeholder="e.g. 90, 100, 200"
-									required
-									className="h-9 font-mono text-sm font-bold"
-								/>
-								<span className="absolute right-3 top-1/2 -translate-y-1/2 text-xs text-muted-foreground font-medium pointer-events-none">
-									Pcs
-								</span>
-							</div>
-							<p className="text-[11px] text-muted-foreground">
-								Enter the number of pieces in this shop.
-							</p>
-						</div>
-
-						{/* Standard Warranty Notice */}
-						<div className="flex items-center gap-2 p-2.5 rounded-lg border bg-muted/30 text-xs text-muted-foreground">
-							<ShieldCheck className="size-4 text-emerald-600 shrink-0" />
-							<span>Standard shop policy: <strong>7-Day Checking Warranty</strong> applies to this product listing.</span>
-						</div>
-					</div>
-
-					{/* Bottom Actions Bar */}
-					<div className="flex flex-col sm:flex-row items-center justify-between gap-3 pt-2">
-						<Button
-							type="button"
-							variant="outline"
-							className="w-full sm:w-auto text-xs cursor-pointer"
-							render={<Link href="/dashboard/products" />}
-							nativeButton={false}
-						>
-							<ArrowLeft className="size-3.5 mr-1.5" /> Back to All Products
-						</Button>
-
-						<div className="flex items-center gap-2.5 w-full sm:w-auto">
-							<Button
-								type="submit"
-								disabled={isSubmitting || !productName.trim()}
-								className="w-full sm:w-auto text-xs font-semibold gap-2 cursor-pointer shadow-xs bg-primary text-primary-foreground hover:bg-primary/90"
-							>
-								{isSubmitting ? (
-									<>
-										<Spinner className="size-4 animate-spin" />
-										<span>Updating Product...</span>
-									</>
-								) : (
-									<>
-										<CheckCircle2 className="size-4" />
-										<span>Update Product</span>
-									</>
-								)}
-							</Button>
-						</div>
-					</div>
+					</Card>
 				</div>
-
-				{/* RIGHT COLUMN: Sticky Live Preview & Summary Card (4 cols) */}
-				<div className="lg:col-span-4 sticky top-6 space-y-4">
-					{/* Live Catalog Preview Card */}
-					<div className="rounded-xl border bg-card p-5 shadow-xs space-y-4">
-						<div className="flex items-center justify-between border-b pb-3">
-							<span className="text-xs font-semibold text-foreground flex items-center gap-1.5">
-								<Eye className="size-3.5 text-primary" /> Live Card Preview
-							</span>
-							<Badge variant="outline" className="text-[10px] uppercase font-mono tracking-wider">
-								POS Counter View
-							</Badge>
-						</div>
-
-						{/* Mock Card Preview */}
-						<div className="rounded-lg border bg-gradient-to-b from-card to-muted/20 p-4 space-y-3">
-							{/* Header row: SKU & Stock Status */}
-							<div className="flex items-center justify-between">
-								<span className="font-mono text-xs font-semibold text-muted-foreground/80 bg-muted px-2 py-0.5 rounded">
-									{sku}
-								</span>
-								<Badge
-									variant="outline"
-									className={`text-xs ${
-										stockStatus === "In Stock"
-											? "bg-emerald-500/10 text-emerald-600 border-emerald-500/20"
-											: stockStatus === "Low Stock"
-											? "bg-amber-500/10 text-amber-600 border-amber-500/20"
-											: "bg-rose-500/10 text-rose-600 border-rose-500/20"
-									}`}
-								>
-									{stockStatus}
-								</Badge>
-							</div>
-
-							{/* Product Image Preview in Card */}
-							<div className="w-full h-32 rounded-lg border bg-muted/30 p-2 flex items-center justify-center overflow-hidden relative">
-								<Image
-									src={productImage || "/logo.png"}
-									alt={productName || "Product"}
-									width={100}
-									height={100}
-									className="max-h-full max-w-full object-contain"
-								/>
-								<span className="absolute bottom-1.5 right-1.5 text-[9px] font-mono bg-background/80 px-1.5 py-0.5 rounded text-muted-foreground border">
-									PNG
-								</span>
-							</div>
-
-							{/* Product Title */}
-							<div>
-								<h3 className="font-heading font-bold text-sm text-foreground leading-snug line-clamp-2">
-									{productName || "Untitled Spare Part"}
-								</h3>
-								<div className="flex items-center gap-1.5 mt-1 text-[11px] text-muted-foreground">
-									<span>Brand: <strong className="text-foreground">{brandName}</strong></span>
-									<span>•</span>
-									<span>{category}</span>
-								</div>
-							</div>
-
-							{/* Listing Type & Colors */}
-							<div className="flex flex-wrap items-center gap-1.5 pt-1">
-								<Badge
-									variant="outline"
-									className={`text-[11px] rounded-full font-medium ${
-										listingType === "Wholesale"
-											? "bg-blue-50 text-blue-600 border-blue-200 dark:bg-blue-950/40 dark:text-blue-400"
-											: listingType === "Retail"
-											? "bg-purple-50 text-purple-600 border-purple-200 dark:bg-purple-950/40 dark:text-purple-400"
-											: "bg-emerald-50 text-emerald-600 border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-400"
-									}`}
-								>
-									{listingType}
-								</Badge>
-
-								{/* Color Swatch Dots */}
-								{selectedColors.map((colName) => {
-									const c = AVAILABLE_COLORS.find((x) => x.name === colName);
-									return (
-										<span
-											key={colName}
-											title={colName}
-											className="size-3.5 rounded-full border border-border shadow-2xs inline-block"
-											style={{ backgroundColor: c?.hex || "#999" }}
-										/>
-									);
-								})}
-							</div>
-
-							{/* Compatible Bike Models Tags */}
-							<div className="space-y-1 pt-1 border-t border-border/50">
-								<span className="text-[10px] text-muted-foreground uppercase tracking-wider font-semibold">
-									Compatible Models ({selectedModels.length}):
-								</span>
-								<div className="flex flex-wrap gap-1">
-									{selectedModels.length === 0 ? (
-										<span className="text-[11px] text-muted-foreground italic">None selected</span>
-									) : (
-										selectedModels.map((m) => (
-											<span
-												key={m}
-												className="bg-muted text-foreground text-[10px] px-1.5 py-0.5 rounded font-medium"
-											>
-												{m}
-											</span>
-										))
-									)}
-								</div>
-							</div>
-
-							{/* Price and Stock Counter */}
-							<div className="pt-2 border-t flex items-end justify-between">
-								<div>
-									<span className="text-[10px] text-muted-foreground block">Counter Retail</span>
-									<span className="font-heading text-lg font-bold text-foreground">
-										Rs. {retailPrice.toLocaleString()}
-									</span>
-									{wholesalePrice > 0 && (
-										<span className="text-[10px] text-blue-600 dark:text-blue-400 block font-mono">
-											Wholesale: Rs. {wholesalePrice.toLocaleString()}
-										</span>
-									)}
-								</div>
-
-								<div className="text-right">
-									<span className="text-[10px] text-muted-foreground block">Available Stock</span>
-									<span className="font-mono text-sm font-bold text-foreground">
-										{totalStock} Pcs
-									</span>
-								</div>
-							</div>
-						</div>
-
-						{/* Warranty Badge */}
-						<div className="text-[11px] text-muted-foreground flex items-center gap-1.5 pt-1">
-							<ShieldCheck className="size-3.5 text-emerald-600" />
-							<span>Warranty: <strong className="text-foreground">7 Days Check Warranty</strong></span>
-						</div>
-
-						{/* Submit button inside sidebar */}
-						<Button
-							type="submit"
-							disabled={isSubmitting || !productName.trim()}
-							className="w-full text-xs font-semibold gap-2 cursor-pointer shadow-xs bg-primary text-primary-foreground hover:bg-primary/90 mt-2"
-						>
-							{isSubmitting ? (
-								<>
-									<Spinner className="size-4 animate-spin" />
-									<span>Updating...</span>
-								</>
-							) : (
-								<>
-									<CheckCircle2 className="size-4" />
-									<span>Update Product</span>
-								</>
-							)}
-						</Button>
+				<Card className="min-w-0 gap-4 p-5 @5xl:sticky @5xl:top-4">
+					<div className="flex flex-wrap items-center justify-between gap-2">
+						<h2 className="flex items-center gap-2 font-semibold"><Eye className="size-4 text-primary" />Live preview</h2>
+						<Badge variant="secondary">{stockStatus}</Badge>
 					</div>
-
-					{/* Helpful Tips Card */}
-					<div className="rounded-xl border bg-muted/30 p-4 space-y-2 text-xs">
-						<h4 className="font-semibold text-foreground flex items-center gap-1.5">
-							<HelpCircle className="size-3.5 text-primary" />
-							Editing Tips
-						</h4>
-						<ul className="list-disc list-inside text-muted-foreground space-y-1 text-[11px] leading-relaxed">
-							<li>
-								Modifying total stock updates live inventory counts for this shop.
-							</li>
-							<li>
-								Price changes immediately reflect in the POS checkout counter and receipt generator.
-							</li>
-						</ul>
+					<div className="flex flex-col items-center gap-3 rounded-xl border border-dashed bg-muted/20 p-4">
+						{productImage ? (
+							<Image src={productImage} width={120} height={120} alt={productName || "Product"} className="size-28 object-contain" />
+						) : <ImageIcon className="my-3 size-9 text-muted-foreground" />}
+						<input hidden type="file" accept="image/*" onChange={handleFileChange} ref={fileInputRef} />
+						<div className="flex flex-wrap justify-center gap-2">
+							<Button type="button" variant="outline" disabled={isUploadingImage} onClick={() => fileInputRef.current?.click()}>
+								{isUploadingImage ? <><Loader2 className="animate-spin" />Uploading...</> : <><UploadCloud />{hasPhoto ? "Replace photo" : "Upload photo"}</>}
+							</Button>
+							{hasPhoto && <Button type="button" variant="ghost" disabled={isUploadingImage} onClick={() => setProductImage("/logo.png")}>Remove</Button>}
+						</div>
+						<p className="text-xs text-muted-foreground">PNG, JPG or WebP</p>
 					</div>
-				</div>
+					<div className="space-y-1">
+						<h3 className="wrap-anywhere text-lg font-semibold">{productName || "Untitled product"}</h3>
+						<p className="text-sm text-muted-foreground">{brandName} &middot; {category}</p>
+					</div>
+					<div className="flex flex-wrap items-center gap-2">
+						<Badge variant="outline">{listingType}</Badge>
+						{isFixedRate && <Badge variant="secondary">Fixed rate</Badge>}
+						{AVAILABLE_COLORS.filter(c => selectedColors.includes(c.name)).map(c => (
+							<span key={c.name} title={c.name} aria-label={c.name} role="img" className={"size-4 rounded-full border " + c.border} style={{ backgroundColor: c.hex }} />
+						))}
+					</div>
+					<p className="text-sm text-muted-foreground">{selectedModels.join(", ") || "Universal fit"}</p>
+					<dl className="grid grid-cols-[1fr_auto] gap-2 border-y py-4 text-sm tabular-nums">
+						<dt className="text-muted-foreground">Retail</dt><dd className="text-right font-semibold">Rs. {retailPrice.toLocaleString()}</dd>
+						<dt className="text-muted-foreground">Wholesale</dt><dd className="text-right font-semibold">Rs. {wholesalePrice.toLocaleString()}</dd>
+						<dt className="text-muted-foreground">Stock</dt><dd className="text-right font-semibold">{totalStock.toLocaleString()} pcs</dd>
+					</dl>
+					<p className="flex items-center gap-2 text-sm text-muted-foreground"><ShieldCheck className="size-4" />7-day checking warranty</p>
+					<Button type="submit" className="h-10 w-full" disabled={isSubmitting || isUploadingImage || !productName.trim()}>
+						{isSubmitting ? <><Spinner />Saving...</> : <><CheckCircle2 />Save changes</>}
+					</Button>
+				</Card>
 			</form>
 		</div>
 	);
 }
-

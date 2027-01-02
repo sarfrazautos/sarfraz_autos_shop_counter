@@ -25,10 +25,6 @@ import {
 	Eye,
 	Plus,
 	Trash2,
-	Store,
-	Building2,
-	MapPin,
-	Bike,
 	AlertCircle,
 	CheckCircle2,
 	PencilLine,
@@ -71,40 +67,9 @@ export function ProductTable({
 			// ignore
 		}
 	};
-	const allSelected = products.length > 0 && selectedIds.length === products.length;
-	const someSelected = selectedIds.length > 0 && selectedIds.length < products.length;
-
-	const getTypeBadge = (type?: ProductItem["type"]) => {
-		switch (type) {
-			case "Wholesale":
-				return (
-					<Badge
-						variant="outline"
-						className="bg-blue-50 text-blue-600 border-blue-200 dark:bg-blue-950/40 dark:text-blue-400 dark:border-blue-900 font-medium text-[11px] rounded-full px-2 py-0.2 whitespace-nowrap"
-					>
-						Wholesale
-					</Badge>
-				);
-			case "Retail":
-				return (
-					<Badge
-						variant="outline"
-						className="bg-purple-50 text-purple-600 border-purple-200 dark:bg-purple-950/40 dark:text-purple-400 dark:border-purple-900 font-medium text-[11px] rounded-full px-2 py-0.2 whitespace-nowrap"
-					>
-						Retail
-					</Badge>
-				);
-			default:
-				return (
-					<Badge
-						variant="outline"
-						className="bg-muted text-muted-foreground font-medium text-[11px] rounded-full px-2 py-0.2 whitespace-nowrap"
-					>
-						Both
-					</Badge>
-				);
-		}
-	};
+	const selectedOnPage = products.filter(product => selectedIds.includes(product.id)).length;
+	const allSelected = products.length > 0 && selectedOnPage === products.length;
+	const someSelected = selectedOnPage > 0 && !allSelected;
 
 	const getStatusBadge = (status: ProductItem["status"]) => {
 		switch (status) {
@@ -143,286 +108,206 @@ export function ProductTable({
 	};
 
 	return (
-		<div className="w-full min-w-0 max-w-full rounded-xl border bg-card shadow-2xs overflow-hidden">
-			<div className="overflow-x-auto">
-				<Table className="min-w-[980px]">
-					<TableHeader>
-						<TableRow className="border-b bg-muted/40 hover:bg-muted/40">
-							{/* Checkbox Select All */}
-							<TableHead className="h-12 w-[46px] px-4 text-center">
-								<Checkbox
-									checked={allSelected}
-									indeterminate={someSelected}
-									onCheckedChange={onToggleSelectAll}
-									aria-label="Select all products"
-									className="cursor-pointer"
-								/>
-							</TableHead>
+		<Table className="min-w-[900px]">
+			<TableHeader>
+				<TableRow className="bg-muted/40 hover:bg-muted/40 [&>th]:h-11 [&>th]:px-3 [&>th]:text-muted-foreground">
+					<TableHead className="w-12 text-center">
+						<Checkbox checked={allSelected} indeterminate={someSelected} onCheckedChange={onToggleSelectAll}
+							aria-label="Select this page" />
+					</TableHead>
+					<TableHead className="min-w-60">Product</TableHead>
+					<TableHead className="min-w-40">Bike model / Category</TableHead>
+					<TableHead className="text-right">Wholesale price</TableHead>
+					<TableHead className="text-right">Stock</TableHead>
+					<TableHead className="text-center">Status</TableHead>
+					<TableHead className="text-right">Actions</TableHead>
+				</TableRow>
+			</TableHeader>
+			<TableBody>
+				{products.length > 0 ? (
+					products.map((product) => {
+						const isSelected = selectedIds.includes(product.id);
+						const activeStock = product.totalStock;
+						const activeStatus: ProductItem["status"] = activeStock <= 0
+								? "Out of Stock"
+								: activeStock <= product.lowStockThreshold
+								? "Low Stock"
+								: "In Stock";
 
-							<TableHead className="h-12 px-4 text-xs uppercase font-semibold text-foreground min-w-[240px]">
-								Product Name & SKU
-							</TableHead>
+						return (
+							<TableRow
+								key={product.id}
+								className={`hover:bg-muted/50 transition-colors ${
+									isSelected ? "bg-primary/[0.03]" : ""
+								}`}
+							>
+								{/* Checkbox Single */}
+								<TableCell className="h-16 px-3 text-center">
+									<Checkbox
+										checked={isSelected}
+										onCheckedChange={() => onToggleSelectOne(product.id)}
+										aria-label={`Select ${product.name}`}
+										className="cursor-pointer"
+									/>
+								</TableCell>
 
-							<TableHead className="h-12 px-3 text-xs uppercase font-semibold text-foreground min-w-[130px]">
-								Category
-							</TableHead>
-
-							<TableHead className="h-12 px-3 text-center text-xs uppercase font-semibold text-foreground w-[95px]">
-								Type
-							</TableHead>
-
-							<TableHead className="h-12 px-3 text-xs uppercase font-semibold text-foreground min-w-[130px]">
-								Model / Bike
-							</TableHead>
-
-							<TableHead className="h-12 px-4 text-right text-xs uppercase font-semibold text-foreground w-[110px]">
-								Price
-							</TableHead>
-
-							<TableHead className="h-12 px-3 text-center text-xs uppercase font-semibold text-foreground w-[110px]">
-								Stock
-							</TableHead>
-
-							<TableHead className="h-12 px-3 text-center text-xs uppercase font-semibold text-foreground w-[110px]">
-								Status
-							</TableHead>
-
-							<TableHead className="h-12 px-4 text-right text-xs uppercase font-semibold text-foreground w-[160px]">
-								Actions
-							</TableHead>
-						</TableRow>
-					</TableHeader>
-
-					<TableBody>
-						{products.length > 0 ? (
-							products.map((product) => {
-								const isSelected = selectedIds.includes(product.id);
-								const activeStock = product.totalStock;
-								const activeStatus: ProductItem["status"] = activeStock <= 0
-										? "Out of Stock"
-										: activeStock <= product.lowStockThreshold
-										? "Low Stock"
-										: "In Stock";
-
-								return (
-									<TableRow
-										key={product.id}
-										className={`hover:bg-muted/50 transition-colors ${
-											isSelected ? "bg-primary/[0.03]" : ""
-										}`}
-									>
-										{/* Checkbox Single */}
-										<TableCell className="h-16 px-4 text-center">
-											<Checkbox
-												checked={isSelected}
-												onCheckedChange={() => onToggleSelectOne(product.id)}
-												aria-label={`Select ${product.name}`}
-												className="cursor-pointer"
+								{/* Product Image, Name & SKU */}
+								<TableCell className="h-16 px-4">
+									<div className="flex items-center gap-3">
+										<div className="size-11 rounded-lg border bg-muted/30 p-1 shrink-0 flex items-center justify-center overflow-hidden shadow-2xs group-hover:border-primary/40 transition-colors">
+											<Image
+												src={product.imageUrl || "/logo.png"}
+												alt={product.name}
+												width={40}
+												height={40}
+												className="size-full object-contain"
 											/>
-										</TableCell>
-
-										{/* Product Image, Name & SKU */}
-										<TableCell className="h-16 px-4">
-											<div className="flex items-center gap-3">
-												<div className="size-11 rounded-lg border bg-muted/30 p-1 shrink-0 flex items-center justify-center overflow-hidden shadow-2xs group-hover:border-primary/40 transition-colors">
-													<Image
-														src={product.imageUrl || "/logo.png"}
-														alt={product.name}
-														width={40}
-														height={40}
-														className="size-full object-contain"
-													/>
-												</div>
-												<div className="flex flex-col min-w-0">
-													<span className="font-semibold text-sm text-foreground truncate max-w-[260px]" title={product.name}>
-														{product.name}
-													</span>
-													<div className="flex items-center gap-2 mt-0.5">
-														<span className="text-[11px] font-mono text-muted-foreground">
-															{product.sku}
-														</span>
-													</div>
-												</div>
-											</div>
-										</TableCell>
-
-										{/* Category */}
-										<TableCell className="h-16 px-3">
-											<span className="text-xs text-muted-foreground font-medium block truncate max-w-[130px]">
-												{product.category}
+										</div>
+										<div className="flex flex-col min-w-0">
+											<span className="font-medium whitespace-normal wrap-anywhere max-w-[360px]" title={product.name}>
+												{product.name}
 											</span>
-										</TableCell>
-
-										{/* Product Type (Wholesale / Retail / Both) */}
-										<TableCell className="h-16 px-3 text-center">
-											{getTypeBadge(product.type)}
-										</TableCell>
-
-										{/* Bike Model */}
-										<TableCell className="h-16 px-3">
-											<div className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-muted/60 text-foreground border border-border/50 text-xs">
-												<Bike className="size-3 text-muted-foreground shrink-0" />
-												<span className="truncate max-w-[120px] font-medium">{product.bikeModel}</span>
-											</div>
-										</TableCell>
-
-										{/* Price */}
-										<TableCell className="h-16 px-4 text-right">
-											<span className="font-bold font-mono text-sm text-foreground">
-												Rs. {product.price.toLocaleString()}
-											</span>
-										</TableCell>
-
-										{/* Total / Branch Stock with Quick Add button */}
-										<TableCell className="h-16 px-3 text-center">
-											<div className="flex items-center justify-center gap-1.5">
-												<span
-													className={`inline-flex items-center justify-center px-2 py-0.5 rounded font-mono font-bold text-xs ${
-														activeStock <= 0
-															? "bg-rose-500/10 text-rose-600"
-															: activeStock <= product.lowStockThreshold
-															? "bg-amber-500/10 text-amber-600"
-															: "bg-muted text-foreground"
-													}`}
-												>
-													{activeStock}
+											<div className="flex flex-wrap items-center gap-2 mt-1">
+												<span className="text-xs text-muted-foreground">
+													{product.sku}
 												</span>
-												{onAddStock && (
-													<button
-														type="button"
-														onClick={() => onAddStock(product)}
-														className="size-5 rounded flex items-center justify-center bg-emerald-500/10 text-emerald-700 hover:bg-emerald-600 hover:text-white border border-emerald-500/30 transition-colors cursor-pointer"
-														title="Quick Add Stock / Restock"
-													>
-														<Plus className="size-3 stroke-[2.5]" />
-													</button>
-												)}
+												<Badge variant="outline" className="text-xs text-muted-foreground">{product.type || "Both"}</Badge>
 											</div>
-										</TableCell>
+										</div>
+									</div>
+								</TableCell>
 
-										{/* Status */}
-										<TableCell className="h-16 px-3 text-center">
-											{getStatusBadge(activeStatus)}
-										</TableCell>
+								<TableCell className="px-3">
+									<div className="max-w-56 whitespace-normal wrap-anywhere">{product.bikeModel}</div>
+									<div className="mt-1 text-xs whitespace-normal text-muted-foreground">{product.category}</div>
+								</TableCell>
+								<TableCell className="px-3 text-right font-semibold tabular-nums">
+									Rs. {product.price.toLocaleString()}
+								</TableCell>
+								<TableCell className="px-3 text-right tabular-nums">
+									{activeStock.toLocaleString()} <span className="text-xs text-muted-foreground">{product.unit}</span>
+								</TableCell>
+								{/* Status */}
+								<TableCell className="h-16 px-3 text-center">
+									{getStatusBadge(activeStatus)}
+								</TableCell>
 
-										{/* Actions: View Details, Edit, Delete */}
-										<TableCell className="h-16 px-4 text-right">
-											<TooltipProvider>
-												<div className="flex items-center justify-end gap-1.5">
-													{/* 1. Restock / Add Stock Icon */}
-													{onAddStock && (
-														<Tooltip>
-															<TooltipTrigger
-																render={
-																	<Button
-																		aria-label="Restock / Add Quantity"
-																		size="icon"
-																		variant="outline"
-																		className="size-8 rounded-full text-emerald-600 hover:text-emerald-700 hover:bg-emerald-50 hover:border-emerald-300 dark:hover:bg-emerald-950/40 cursor-pointer"
-																		onClick={() => onAddStock(product)}
-																	/>
-																}
-															>
-																<Plus className="size-3.5 stroke-[2.5]" />
-															</TooltipTrigger>
-															<TooltipContent className="text-xs">Add Stock / Restock</TooltipContent>
-														</Tooltip>
-													)}
+								{/* Actions: View Details, Edit, Delete */}
+								<TableCell className="h-16 px-4 text-right">
+									<TooltipProvider>
+										<div className="flex items-center justify-end gap-0.5">
+											{/* 1. Restock / Add Stock Icon */}
+											{onAddStock && (
+												<Tooltip>
+													<TooltipTrigger
+														render={
+															<Button
+																aria-label="Restock / Add Quantity"
+																size="icon"
+																variant="ghost"
+																className="size-8 text-muted-foreground hover:text-foreground"
+																onClick={() => onAddStock(product)}
+															/>
+														}
+													>
+														<Plus className="size-3.5 stroke-[2.5]" />
+													</TooltipTrigger>
+													<TooltipContent className="text-xs">Add Stock / Restock</TooltipContent>
+												</Tooltip>
+											)}
 
-													{/* Pin Priority Star Icon */}
-													<Tooltip>
-														<TooltipTrigger
-															render={
-																<Button
-																	aria-label={product.isPinned ? "Unpin Priority" : "Pin to Top of Search"}
-																	size="icon"
-																	variant="outline"
-																	className={`size-8 rounded-full cursor-pointer ${
-																		product.isPinned
-																			? "text-amber-500 border-amber-400/60 bg-amber-500/10"
-																			: "text-muted-foreground hover:text-amber-500"
-																	}`}
-																	onClick={() => handleTogglePin(product)}
-																/>
-															}
-														>
-															<Star className={`size-3.5 ${product.isPinned ? "fill-amber-500" : ""}`} />
-														</TooltipTrigger>
-														<TooltipContent className="text-xs">
-															{product.isPinned ? "Pinned to Top (Click to Unpin)" : "Pin to Top of Search"}
-														</TooltipContent>
-													</Tooltip>
+											{/* Pin Priority Star Icon */}
+											<Tooltip>
+												<TooltipTrigger
+													render={
+														<Button
+															aria-label={product.isPinned ? "Unpin Priority" : "Pin to Top of Search"}
+															size="icon"
+															variant="ghost"
+															className={`size-8 rounded-lg cursor-pointer ${
+																product.isPinned
+																	? "text-amber-500 border-amber-400/60 bg-amber-500/10"
+																	: "text-muted-foreground hover:text-amber-500"
+															}`}
+															onClick={() => handleTogglePin(product)}
+														/>
+													}
+												>
+													<Star className={`size-3.5 ${product.isPinned ? "fill-amber-500" : ""}`} />
+												</TooltipTrigger>
+												<TooltipContent className="text-xs">
+													{product.isPinned ? "Pinned to Top (Click to Unpin)" : "Pin to Top of Search"}
+												</TooltipContent>
+											</Tooltip>
 
-													{/* 2. View Icon */}
-													<Tooltip>
-														<TooltipTrigger
-															render={
-																<Button
-																	aria-label="View Product Details"
-																	size="icon"
-																	variant="outline"
-																	className="size-8 rounded-full text-muted-foreground hover:text-foreground cursor-pointer"
-																	onClick={() => onViewProduct(product)}
-																/>
-															}
-														>
-															<Eye className="size-3.5" />
-														</TooltipTrigger>
-														<TooltipContent className="text-xs">View Product Details</TooltipContent>
-													</Tooltip>
+											{/* 2. View Icon */}
+											<Tooltip>
+												<TooltipTrigger
+													render={
+														<Button
+															aria-label="View Product Details"
+															size="icon"
+															variant="ghost"
+															className="size-8 rounded-lg text-muted-foreground hover:text-foreground cursor-pointer"
+															onClick={() => onViewProduct(product)}
+														/>
+													}
+												>
+													<Eye className="size-3.5" />
+												</TooltipTrigger>
+												<TooltipContent className="text-xs">View Product Details</TooltipContent>
+											</Tooltip>
 
-													{/* 2. Update / Edit Product Icon */}
-													<Tooltip>
-														<TooltipTrigger
-															render={
-																<Button
-																	aria-label="Update Product"
-																	size="icon"
-																	variant="outline"
-																	className="size-8 rounded-full text-muted-foreground hover:text-sky-600 hover:border-sky-300 dark:hover:text-sky-400 cursor-pointer"
-																	render={<Link href={`/dashboard/products/edit/${product.id}`} />}
-																	nativeButton={false}
-																/>
-															}
-														>
-															<PencilLine className="size-3.5 text-sky-600 dark:text-sky-400" />
-														</TooltipTrigger>
-														<TooltipContent className="text-xs">Update Product</TooltipContent>
-													</Tooltip>
+											{/* 2. Update / Edit Product Icon */}
+											<Tooltip>
+												<TooltipTrigger
+													render={
+														<Button
+															aria-label="Update Product"
+															size="icon"
+															variant="ghost"
+															className="size-8 rounded-lg text-muted-foreground hover:text-foreground cursor-pointer"
+															render={<Link href={`/dashboard/products/edit/${product.id}`} />}
+															nativeButton={false}
+														/>
+													}
+												>
+													<PencilLine className="size-3.5 " />
+												</TooltipTrigger>
+												<TooltipContent className="text-xs">Update Product</TooltipContent>
+											</Tooltip>
 
-													{/* 3. Delete Icon */}
-													<Tooltip>
-														<TooltipTrigger
-															render={
-																<Button
-																	aria-label="Delete Product"
-																	size="icon"
-																	variant="outline"
-																	className="size-8 rounded-full text-muted-foreground hover:text-destructive hover:border-destructive/40 cursor-pointer"
-																	onClick={() => onDeleteProduct(product)}
-																/>
-															}
-														>
-															<Trash2 className="size-3.5" />
-														</TooltipTrigger>
-														<TooltipContent className="text-xs">Delete Product</TooltipContent>
-													</Tooltip>
-												</div>
-											</TooltipProvider>
-										</TableCell>
-									</TableRow>
-								);
-							})
-						) : (
-							<TableRow>
-								<TableCell colSpan={9} className="h-32 text-center text-muted-foreground text-sm">
-									No products match the selected criteria or search.
+											{/* 3. Delete Icon */}
+											<Tooltip>
+												<TooltipTrigger
+													render={
+														<Button
+															aria-label="Delete Product"
+															size="icon"
+															variant="ghost"
+															className="size-8 rounded-lg text-muted-foreground hover:text-destructive hover:border-destructive/40 cursor-pointer"
+															onClick={() => onDeleteProduct(product)}
+														/>
+													}
+												>
+													<Trash2 className="size-3.5" />
+												</TooltipTrigger>
+												<TooltipContent className="text-xs">Delete Product</TooltipContent>
+											</Tooltip>
+										</div>
+									</TooltipProvider>
 								</TableCell>
 							</TableRow>
-						)}
-					</TableBody>
-				</Table>
-			</div>
-		</div>
+						);
+					})
+				) : (
+					<TableRow>
+						<TableCell colSpan={7} className="h-32 text-center text-muted-foreground text-sm">
+							No products match the selected criteria or search.
+						</TableCell>
+					</TableRow>
+				)}
+			</TableBody>
+		</Table>
 	);
 }
