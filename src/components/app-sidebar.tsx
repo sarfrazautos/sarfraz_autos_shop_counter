@@ -32,7 +32,7 @@ export function AppSidebar({
 	const homeHref = sessionUser ? getDefaultLandingPath(sessionUser) : "/dashboard";
 
 	return (
-		<Sidebar collapsible="icon" variant="inset">
+		<Sidebar collapsible="icon" variant="inset" className="[&_a[aria-current=page]]:bg-primary/10! [&_a[aria-current=page]]:font-semibold! [&_a[aria-current=page]]:text-primary! [&_a[aria-current=page]_svg]:text-primary! dark:[&_a[aria-current=page]]:bg-primary/20!">
 			<SidebarHeader className="h-14 justify-center">
 				<SidebarMenuButton size="lg" render={<Link href={homeHref} />}>
 					<div className="flex aspect-square size-8 items-center justify-center rounded-lg bg-sidebar-primary/10">
@@ -54,13 +54,13 @@ export function AppSidebar({
 					</div>
 				</SidebarMenuButton>
 			</SidebarHeader>
-			<SidebarContent>
+			<SidebarContent className="gap-2">
 				{(isMasterAdmin || (isStaff && sessionUser?.allowedPages?.includes("counter"))) && (
 					<SidebarGroup>
 						<SidebarMenuItem className="flex items-center gap-2">
 							<SidebarMenuButton
 								className="min-w-8 bg-primary text-primary-foreground duration-200 ease-linear hover:bg-primary/90 hover:text-primary-foreground active:bg-primary/90 active:text-primary-foreground"
-								tooltip="Quick Sale"
+								tooltip="New Sale"
 								render={<Link href="/dashboard/counter" />}
 							>
 								<PlusIcon />
@@ -91,12 +91,12 @@ export function AppSidebar({
 				))}
 			</SidebarContent>
 			{isMasterAdmin && (
-				<SidebarFooter>
-					<LatestChange />
-					<SidebarMenu className="mt-2">
+				<SidebarFooter className="border-t">
+					<LatestChange active={pathname === "/dashboard/notifications"} />
+					<SidebarMenu>
 						{footerNavLinks.map((item) => (
 							<SidebarMenuItem key={item.title}>
-								<SidebarMenuButton className="text-muted-foreground" isActive={item.path === pathname} size="sm" render={<Link href={item.path ?? "#"} />}>{item.icon}<span>{item.title}</span></SidebarMenuButton>
+								<SidebarMenuButton tooltip={item.title} isActive={item.path === pathname} size="sm" render={<Link href={item.path ?? "#"} aria-current={item.path === pathname ? "page" : undefined} />}>{item.icon}<span>{item.title}</span></SidebarMenuButton>
 							</SidebarMenuItem>
 						))}
 					</SidebarMenu>

@@ -4,6 +4,13 @@ Read this file and [AGENTS.md](../AGENTS.md) before resuming. Update this file a
 
 ## Current status
 
+### Sidebar navigation
+
+- Highlighted the current page, clarified labels, added collapsed tooltips and reduced the alerts panel to one shortcut. Corrected the New Purchase selection. Kept session-based menu filtering.
+- Changed `src/components/app-sidebar.tsx`, `src/components/app-shared.tsx`, `src/components/nav-group.tsx`, `src/components/latest-change.tsx`, `src/app/(pages)/dashboard/purchases/new/page.tsx` and this file.
+- TypeScript passed. Verified the Orders highlight and Products submenu in desktop Chrome. Removed an unused icon flagged by lint. No database changes.
+- Next visual check when available is the mobile sidebar and dark theme.
+
 ### Orders refresh
 
 - Added a refresh icon beside Top selling report in `src/components/Orders/order-view.tsx`. Updated `docs/PROGRESS.md`.

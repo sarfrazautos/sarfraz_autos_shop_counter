@@ -3,7 +3,7 @@ import { PurchaseEntryForm } from "@/components/Purchases/purchase-entry-form";
 
 export default function NewPurchasePage() {
 	return (
-		<AppShell pathname="/dashboard/purchases">
+		<AppShell pathname="/dashboard/purchases/new">
 			<PurchaseEntryForm />
 		</AppShell>
 	);

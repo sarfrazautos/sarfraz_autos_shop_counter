@@ -8,7 +8,6 @@ import {
 	BadgeDollarSign,
 	BadgePercent,
 	ShoppingBag,
-	CreditCard,
 	Store,
 	Users,
 	MapPin,
@@ -73,7 +72,7 @@ export const navGroups: SidebarNavGroup[] = [
 						icon: <PlusCircle className="size-4" />,
 					},
 					{
-						title: "Excel Product Upload",
+						title: "Import from Excel",
 						path: "/dashboard/products/upload",
 						icon: <FileSpreadsheet className="size-4" />,
 					},
@@ -85,7 +84,7 @@ export const navGroups: SidebarNavGroup[] = [
 				],
 			},
 			{
-				title: "Trade schemes",
+				title: "Trade Schemes",
 				path: "/dashboard/trade-schemes",
 				icon: <BadgePercent className="size-4" />,
 			},
@@ -145,7 +144,7 @@ export const navGroups: SidebarNavGroup[] = [
 				icon: <Truck className="size-4" />,
 			},
 			{
-				title: "Aging Receivables",
+				title: "Aging Reports",
 				path: "/dashboard/reports/aging",
 				icon: <Clock className="size-4" />,
 			},
@@ -160,7 +159,7 @@ export const navGroups: SidebarNavGroup[] = [
 				icon: <Clock className="size-4" />,
 			},
 			{
-				title: "Business Balance Sheet",
+				title: "Balance Sheet",
 				path: "/dashboard/reports/balance-sheet",
 				icon: <Scale className="size-4" />,
 			},
@@ -170,17 +169,17 @@ export const navGroups: SidebarNavGroup[] = [
 		label: "Purchases & Vendors",
 		items: [
 			{
-				title: "Inward Purchases",
+				title: "Purchase Bills",
 				path: "/dashboard/purchases",
 				icon: <ShoppingCart className="size-4" />,
 			},
 			{
-				title: "Excel Bill / New Purchase",
+				title: "New Purchase",
 				path: "/dashboard/purchases/new",
 				icon: <FileSpreadsheet className="size-4" />,
 			},
 			{
-				title: "Suppliers & Vendors",
+				title: "Vendors",
 				path: "/dashboard/vendors",
 				icon: <Building2 className="size-4" />,
 			},
@@ -200,7 +199,7 @@ export const navGroups: SidebarNavGroup[] = [
 				icon: <ShieldCheck className="size-4" />,
 			},
 			{
-				title: "Map tracking",
+				title: "Map Tracking",
 				path: "/dashboard/map",
 				icon: <MapPin className="size-4" />,
 			},
@@ -226,7 +225,7 @@ export const navGroups: SidebarNavGroup[] = [
 		label: "Maintenance",
 		items: [
 			{
-				title: "System health",
+				title: "System Health",
 				path: "/dashboard/system-health",
 				icon: <Activity className="size-4" />,
 			},
