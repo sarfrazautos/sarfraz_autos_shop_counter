@@ -18,6 +18,8 @@ import { useSession } from "@/lib/auth-client";
 import { escapeHtml } from "@/lib/security/html-escape";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Card } from "@/components/ui/card";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Badge } from "@/components/ui/badge";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
@@ -118,7 +120,6 @@ export function CashReceivingView() {
 	const [activeSearch, setActiveSearch] = useState("");
 	const [fromDate, setFromDate] = useState("");
 	const [toDate, setToDate] = useState("");
-	const [todayLabel, setTodayLabel] = useState("");
 	const [isLoadingReceipts, setIsLoadingReceipts] = useState(true);
 	const [isSubmitting, setIsSubmitting] = useState(false);
 	const [notice, setNotice] = useState<{ type: "success" | "error"; text: string } | null>(null);
@@ -194,7 +195,6 @@ export function CashReceivingView() {
 	};
 
 	useEffect(() => {
-		setTodayLabel(new Date().toLocaleDateString("en-GB"));
 		const todayPkt = new Date(Date.now() + 5 * 60 * 60 * 1000).toISOString().split("T")[0];
 		setReceivingDate(todayPkt);
 		void loadReceipts({ search: "", startDate: "", endDate: "" });
@@ -494,6 +494,7 @@ const COLLECTOR_STORAGE_KEY = "sarfraz_cash_collected_by";
 		direction === "OUT" && payoutPartyType === "Vendor"
 			? Number(selectedVendor?.currentBalance || 0)
 			: Number(selectedCustomer?.currentBalance || 0);
+	const previewBank = bankAccounts.find(b => b.id === selectedBankId);
 	const amtPreview = parseFloat(amount) || 0;
 	const remainingPreview =
 		direction === "OUT" && payoutPartyType === "Customer"
@@ -501,32 +502,16 @@ const COLLECTOR_STORAGE_KEY = "sarfraz_cash_collected_by";
 			: currentBal - amtPreview;
 
 	return (
-		<div className="space-y-6 pb-16">
-			{/* Page Heading — using font-bold text-foreground (no black font) */}
-			<div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b pb-4">
-				<div>
-					<div className="flex items-center gap-2">
-						<Receipt className="size-6 text-primary" />
-						<h1 className="font-heading font-bold text-xl text-foreground">
-							Cash, Online &amp; Cheque Management
-						</h1>
-					</div>
-					<p className="text-xs text-muted-foreground mt-0.5">
-						Receive customer payments or issue Cash, Online Bank, and Cheque payouts to Vendors &amp; Customers
-					</p>
+		<div className="@container w-full min-w-0 space-y-5 pb-8">
+			<header className="flex flex-wrap items-center justify-between gap-3">
+				<div className="flex items-center gap-3">
+					<div className="grid size-11 place-items-center rounded-xl bg-primary/10 text-primary"><Receipt className="size-6" /></div>
+					<h1 className="text-2xl font-semibold tracking-tight">Cash receive &amp; pay</h1>
 				</div>
-
-				<Button
-					type="button"
-					variant="outline"
-					size="sm"
-					onClick={() => void loadReceipts()}
-					className="h-8 text-xs gap-1.5 cursor-pointer self-start sm:self-auto"
-				>
-					<RefreshCw className="size-3.5" />
-					Refresh Receipts
+				<Button variant="outline" disabled={isLoadingReceipts} onClick={() => void loadReceipts()}>
+					<RefreshCw className={isLoadingReceipts ? "animate-spin" : ""} />Refresh
 				</Button>
-			</div>
+			</header>
 
 			{notice && (
 				<div
@@ -545,244 +530,128 @@ const COLLECTOR_STORAGE_KEY = "sarfraz_cash_collected_by";
 				</div>
 			)}
 
-			<Tabs defaultValue="new-receipt" className="w-full space-y-4">
-				<TabsList>
-					<TabsTrigger value="new-receipt" className="cursor-pointer">
-						New Payment Receipt
-					</TabsTrigger>
-					<TabsTrigger value="recent-receipts" className="cursor-pointer">
-						Recent Cash &amp; Online Receipts ({info?.totalCount ?? 0})
-					</TabsTrigger>
+			<Tabs defaultValue="new-receipt" className="w-full min-w-0 gap-4">
+				<TabsList aria-label="Payments">
+					<TabsTrigger value="new-receipt">New payment</TabsTrigger>
+					<TabsTrigger value="recent-receipts">History {info && <Badge variant="secondary">{info.totalCount}</Badge>}</TabsTrigger>
 				</TabsList>
-
 				<TabsContent value="new-receipt">
-					{/* New Cash / Online Receipt Form */}
-					<form
-						onSubmit={handleSubmit}
-						className="w-full rounded-2xl border bg-card p-5 shadow-xs space-y-4"
-					>
-					<div className="flex items-center justify-between border-b pb-2.5">
-						<h2 className="font-heading font-semibold text-sm text-foreground">
-							{direction === "IN" ? "New Payment Receipt (Inflow)" : "New Payout Entry (Outflow)"}
-						</h2>
-						<div className="grid grid-cols-2 gap-1 p-0.5 bg-muted rounded-lg border">
-							<button
-								type="button"
-								onClick={() => setDirection("IN")}
-								className={`px-2.5 py-1 rounded-md text-[11px] font-bold flex items-center gap-1 cursor-pointer transition-all ${
-									direction === "IN"
-										? "bg-emerald-600 text-white shadow-2xs"
-										: "text-muted-foreground hover:text-foreground"
-								}`}
-							>
-								<ArrowDownLeft className="size-3" />
-								Receive
-							</button>
-							<button
-								type="button"
-								onClick={() => setDirection("OUT")}
-								className={`px-2.5 py-1 rounded-md text-[11px] font-bold flex items-center gap-1 cursor-pointer transition-all ${
-									direction === "OUT"
-										? "bg-rose-600 text-white shadow-2xs"
-										: "text-muted-foreground hover:text-foreground"
-								}`}
-							>
-								<ArrowUpRight className="size-3" />
-								Pay / Out
-							</button>
-						</div>
-					</div>
-
-					{direction === "OUT" && (
-						<div className="space-y-1.5">
-							<label className="text-xs font-semibold text-foreground">Pay To *</label>
-							<div className="grid grid-cols-2 gap-2">
-								<button
-									type="button"
-									onClick={() => setPayoutPartyType("Vendor")}
-									className={`py-1.5 px-3 rounded-lg text-xs font-semibold border cursor-pointer ${
-										payoutPartyType === "Vendor"
-											? "bg-primary/10 border-primary text-primary"
-											: "bg-background text-muted-foreground"
-									}`}
-								>
-									Supplier / Vendor
-								</button>
-								<button
-									type="button"
-									onClick={() => setPayoutPartyType("Customer")}
-									className={`py-1.5 px-3 rounded-lg text-xs font-semibold border cursor-pointer ${
-										payoutPartyType === "Customer"
-											? "bg-primary/10 border-primary text-primary"
-											: "bg-background text-muted-foreground"
-									}`}
-								>
-									Customer Refund
-								</button>
+					<form onSubmit={handleSubmit} className="grid items-start gap-5 @4xl:grid-cols-[1.2fr_1fr]">
+					<Card className="min-w-0 gap-4 overflow-visible p-5">
+						<div className="flex flex-wrap items-center justify-between gap-3 border-b pb-4">
+							<h2 className="text-base font-semibold">Payment details</h2>
+							<div className="flex rounded-xl bg-muted p-1" role="group" aria-label="Payment direction">
+								<Button type="button" variant="ghost" aria-pressed={direction === "IN"} onClick={() => setDirection("IN")}
+									className="aria-pressed:bg-background aria-pressed:shadow-xs"><ArrowDownLeft />Receive</Button>
+								<Button type="button" variant="ghost" aria-pressed={direction === "OUT"} onClick={() => setDirection("OUT")}
+									className="aria-pressed:bg-background aria-pressed:shadow-xs"><ArrowUpRight />Pay</Button>
 							</div>
 						</div>
-					)}
-
-					{direction === "OUT" && payoutPartyType === "Vendor" ? (
-						<div className="space-y-1.5">
-							<label className="text-xs font-semibold text-foreground">Select Vendor *</label>
-							<Input placeholder="Search vendors" value={vendorSearch} onChange={e=>{setVendorSearch(e.target.value);setVendorPage(1);setSelectedVendorId("")}}/>
-							<ReportPager label="Vendors" info={vendorQuery.data?.pagination} onChange={p=>{setVendorPage(p);setSelectedVendorId("")}}/>
-							<select
-								value={selectedVendorId}
-								onChange={(e) => setSelectedVendorId(e.target.value)}
-								className="w-full h-9 px-2.5 rounded-lg border text-xs bg-background font-semibold"
-							>
-								<option value="">-- Choose Vendor --</option>
-								{vendorsList.map((v) => (
-									<option key={v.id} value={v.id}>
-										{v.name} {v.city ? `(${v.city})` : ""} — Bal: Rs. {v.currentBalance.toLocaleString()}
-									</option>
+						{direction === "OUT" && (
+							<div className="grid grid-cols-2 gap-2" role="group" aria-label="Pay to">
+								{(["Vendor", "Customer"] as const).map(party => (
+									<Button key={party} type="button" variant="outline" aria-pressed={payoutPartyType === party}
+										onClick={() => setPayoutPartyType(party)} className="h-9 aria-pressed:border-primary aria-pressed:bg-primary/5 aria-pressed:text-primary">
+										{party === "Vendor" ? "Vendor" : "Customer refund"}
+									</Button>
 								))}
-							</select>
-							{selectedVendor && (
-								<div className="flex items-center justify-between text-xs px-3 py-2 rounded-lg bg-muted/40 border mt-1.5">
-									<span className="text-muted-foreground">Current Vendor Payable:</span>
-									<span className="font-mono font-bold text-rose-600">
-										Rs. {currentBal.toLocaleString()}
-									</span>
-								</div>
-							)}
-						</div>
-					) : (
-						<div className="space-y-1.5">
-							<label className="text-xs font-semibold text-foreground">
-								Select Customer / Party *
-							</label>
-							<CustomerSearchSelect
-								selectedCustomerId={selectedCustomer?.id}
-								onSelectCustomer={(cust) => setSelectedCustomer(cust)}
-							/>
-							{selectedCustomer && selectedCustomer.id !== "walkin" && (
-								<div className="flex items-center justify-between text-xs px-3 py-2 rounded-lg bg-muted/40 border mt-1.5">
-									<span className="text-muted-foreground">Current Khata Balance:</span>
-									<span className="font-mono font-bold text-rose-600">
-										Rs. {currentBal.toLocaleString()}
-									</span>
-								</div>
-							)}
-						</div>
-					)}
-
-					{/* Payment Mode */}
-					<div className="space-y-1.5">
-						<label className="text-xs font-semibold text-foreground">Payment Mode *</label>
-						<div className="grid grid-cols-3 gap-2">
-							<button
-								type="button"
-								onClick={() => setPaymentMode("Cash")}
-								className={`py-2 px-2 rounded-lg text-xs font-semibold border flex items-center justify-center gap-1 cursor-pointer transition-colors ${
-									paymentMode === "Cash"
-										? "bg-emerald-500/15 border-emerald-500 text-emerald-700 dark:text-emerald-300"
-										: "bg-background text-muted-foreground hover:text-foreground"
-								}`}
-							>
-								<Banknote className="size-3.5" />
-								Cash
-							</button>
-							<button
-								type="button"
-								onClick={() => setPaymentMode("Online / Bank")}
-								className={`py-2 px-2 rounded-lg text-xs font-semibold border flex items-center justify-center gap-1 cursor-pointer transition-colors ${
-									paymentMode === "Online / Bank"
-										? "bg-blue-500/15 border-blue-500 text-blue-700 dark:text-blue-300"
-										: "bg-background text-muted-foreground hover:text-foreground"
-								}`}
-							>
-								<Landmark className="size-3.5" />
-								Online
-							</button>
-							<button
-								type="button"
-								onClick={() => setPaymentMode("Cheque")}
-								className={`py-2 px-2 rounded-lg text-xs font-semibold border flex items-center justify-center gap-1 cursor-pointer transition-colors ${
-									paymentMode === "Cheque"
-										? "bg-amber-500/15 border-amber-500 text-amber-700 dark:text-amber-300"
-										: "bg-background text-muted-foreground hover:text-foreground"
-								}`}
-							>
-								<FileCheck2 className="size-3.5" />
-								Cheque
-							</button>
-						</div>
-					</div>
-
-					{/* Bank Account selector for Online / Bank and Cheque */}
-					{(paymentMode === "Online / Bank" || paymentMode === "Cheque") && (
-						<div className="space-y-1.5">
-							<label className="text-xs font-semibold text-foreground">
-								{direction === "IN" ? "Receiving Bank Account" : "Paying From Bank Account (Deducts Balance)"}
-							</label>
-							<select
-								value={selectedBankId}
-								onChange={(e) => setSelectedBankId(e.target.value)}
-								className="w-full h-9 px-2.5 rounded-lg border text-xs bg-background font-semibold"
-							>
-								<option value="">Select bank account...</option>
-								{bankAccounts.map((b) => (
-									<option key={b.id} value={b.id}>
-										{b.bankName} — {b.accountTitle} ({b.accountNumber})
-									</option>
+							</div>
+						)}
+						{direction === "OUT" && payoutPartyType === "Vendor" ? (
+							<div className="space-y-2">
+								<label htmlFor="vendor-search" className="font-medium">Vendor</label>
+								<Input id="vendor-search" type="search" placeholder="Search vendors" value={vendorSearch} onChange={e => {
+									setVendorSearch(e.target.value); setVendorPage(1); setSelectedVendorId("");
+								}} />
+								<ReportPager label="Vendors" info={vendorQuery.data?.pagination} onChange={p => { setVendorPage(p); setSelectedVendorId("") }} />
+								<Select value={selectedVendorId || null} onValueChange={id => setSelectedVendorId(id ?? "")}>
+									<SelectTrigger aria-label="Vendor" className="h-10! w-full">
+										<SelectValue className="truncate" placeholder={vendorQuery.isLoading ? "Loading vendors..." : vendorsList.length ? "Select vendor" : "No vendors found"}>{selectedVendor?.name}</SelectValue>
+									</SelectTrigger>
+									<SelectContent>
+										{vendorsList.map(v => (
+											<SelectItem key={v.id} value={v.id}>
+												{v.name} {v.city && `(${v.city})`} &middot; Rs. {v.currentBalance.toLocaleString()}
+											</SelectItem>
+										))}
+									</SelectContent>
+								</Select>
+							</div>
+						) : (
+							<div className="space-y-2">
+								<p className="font-medium">Customer</p>
+								<CustomerSearchSelect selectedCustomerId={selectedCustomer?.id} onSelectCustomer={cust => setSelectedCustomer(cust)} />
+							</div>
+						)}
+						<div className="space-y-2">
+							<p className="font-medium">Payment method</p>
+							<div className="grid grid-cols-3 gap-2" role="group" aria-label="Payment method">
+								{(["Cash", "Online / Bank", "Cheque"] as const).map(mode => (
+									<Button key={mode} type="button" variant="outline" aria-pressed={paymentMode === mode}
+										className="h-10 min-w-0 gap-1 px-1 text-xs aria-pressed:border-primary aria-pressed:bg-primary/5 aria-pressed:text-primary sm:text-sm"
+										onClick={() => setPaymentMode(mode)}>
+										{mode === "Cash" ? <Banknote /> : mode === "Cheque" ? <FileCheck2 /> : <Landmark />}
+										{mode === "Online / Bank" ? "Online" : mode}
+									</Button>
 								))}
-							</select>
+							</div>
 						</div>
-					)}
-
+						{paymentMode !== "Cash" && (
+							<div className="space-y-2">
+								<label htmlFor="payment-bank" className="font-medium">{direction === "IN" ? "Receive into" : "Pay from"}</label>
+								<Select value={selectedBankId || null} onValueChange={id => setSelectedBankId(id ?? "")}>
+									<SelectTrigger id="payment-bank" className="h-10! w-full">
+										<SelectValue className="truncate" placeholder="Select bank account">
+											{previewBank && `${previewBank.bankName} / ${previewBank.accountNumber}`}
+										</SelectValue>
+									</SelectTrigger>
+									<SelectContent>
+										{bankAccounts.map(b => <SelectItem key={b.id} value={b.id}>{b.bankName} &middot; {b.accountTitle} ({b.accountNumber})</SelectItem>)}
+									</SelectContent>
+								</Select>
+							</div>
+						)}
 					{/* Cheque Details */}
 					{paymentMode === "Cheque" && (
-						<div className="rounded-xl border bg-amber-500/5 border-amber-500/30 p-3 grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+						<div className="rounded-xl border bg-muted/30 p-3 grid grid-cols-1 @5xl:grid-cols-3 gap-2.5">
 							<div className="space-y-1">
-								<label className="text-[11px] font-semibold text-foreground">Cheque # *</label>
+								<label htmlFor="chequeNumber" className="block text-xs font-medium">Cheque # *</label>
 								<Input
 									placeholder="e.g. 482910"
-									value={chequeNumber}
+									id="chequeNumber" value={chequeNumber}
 									onChange={(e) => setChequeNumber(e.target.value)}
-									className="h-8 text-xs font-mono"
+									className="h-9"
 									required
 								/>
 							</div>
 							<div className="space-y-1">
-								<label className="text-[11px] font-semibold text-foreground">Cheque Bank</label>
+								<label htmlFor="chequeBank" className="block text-xs font-medium">Cheque Bank</label>
 								<Input
 									placeholder="e.g. Meezan / HBL"
-									value={chequeBank}
+									id="chequeBank" value={chequeBank}
 									onChange={(e) => setChequeBank(e.target.value)}
-									className="h-8 text-xs"
+									className="h-9"
 								/>
 							</div>
 							<div className="space-y-1">
-								<label className="text-[11px] font-semibold text-foreground">Due / Clearing Date</label>
+								<label htmlFor="chequeDueDate" className="block text-xs font-medium">Due / Clearing Date</label>
 								<Input
 									type="date"
-									value={chequeDueDate}
+									id="chequeDueDate" value={chequeDueDate}
 									onChange={(e) => setChequeDueDate(e.target.value)}
-									className="h-8 text-xs font-mono"
+									className="h-9"
 								/>
 							</div>
 						</div>
 					)}
 
-					{/* Amount */}
-					<div className="space-y-1.5">
-						<div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-							<div className="space-y-1.5">
-								<div className="flex items-center justify-between">
-									<label className="text-xs font-semibold text-foreground">Amount Received (Rs.) *</label>
-									{selectedCustomer && amtPreview > 0 && (
-										<span className="text-[11px] font-mono text-muted-foreground">
-											New Bal: <strong>Rs. {remainingPreview.toLocaleString()}</strong>
-										</span>
-									)}
-								</div>
-								<Input
+					<div className="grid gap-3 @2xl:grid-cols-2">
+						<div className="min-w-0 space-y-1.5">
+							<label htmlFor="payment-amount" className="block font-medium">{direction === "IN" ? "Amount received" : "Amount paid"} (Rs.)</label>
+							<Input
 									type="text"
-									inputMode="decimal"
-									placeholder="e.g. 15000"
+									id="payment-amount" inputMode="decimal"
+									placeholder="0.00"
 									value={amount}
 									onChange={(e) => {
 										const cleaned = e.target.value.replace(/[^0-9.]/g, "");
@@ -791,79 +660,85 @@ const COLLECTOR_STORAGE_KEY = "sarfraz_cash_collected_by";
 											parts.length > 2 ? `${parts[0]}.${parts.slice(1).join("")}` : cleaned;
 										setAmount(normalized);
 									}}
-									className="h-9 font-mono font-bold text-sm"
+									className="h-10 text-base font-semibold tabular-nums"
 									required
 								/>
 							</div>
 
 							<div className="space-y-1.5">
-								<label htmlFor="cash-receiving-date" className="text-xs font-semibold text-foreground block">
-									Receiving Date (Back-Date Allowed)
+								<label htmlFor="cash-receiving-date" className="block text-sm font-medium">
+									Payment date
 								</label>
 								<Input
 									id="cash-receiving-date"
 									type="date"
 									value={receivingDate}
 									onChange={(e) => setReceivingDate(e.target.value)}
-									className="h-9 font-mono text-xs font-semibold"
+									className="h-10 min-w-0"
 								/>
 							</div>
 						</div>
-					</div>
-
-					{/* Collector / Officer */}
 					<div className="space-y-1.5">
-						<div className="flex items-center justify-between">
-							<label className="text-xs font-semibold text-foreground">Collected By</label>
-							<button
-								type="button"
-								onClick={() => setIsCustomCollector((p) => !p)}
-								className="text-[11px] font-semibold text-primary hover:underline cursor-pointer"
-							>
-								{isCustomCollector ? "Choose from Team" : "+ Type Custom Name"}
-							</button>
+						<label htmlFor="payment-note" className="block text-sm font-medium">Note or reference</label>
+						<Input
+							id="payment-note" value={notes}
+							onChange={(e) => setNotes(e.target.value)}
+							placeholder="Optional"
+							className="h-9"
+						/>
+					</div>
+					</Card>
+					<Card className="min-w-0 gap-4 p-5">
+						<div className="flex min-h-14 items-center justify-between gap-2 border-b pb-4">
+							<h2 className="text-base font-semibold">{direction === "IN" ? "Receipt summary" : "Payout summary"}</h2>
+							<Badge variant="secondary">{paymentMode}</Badge>
 						</div>
-						{isCustomCollector || teamStaff.length === 0 ? (
+						<div className="space-y-3 rounded-xl bg-muted/50 p-4 tabular-nums">
+							<div className="flex flex-wrap items-center justify-between gap-2">
+								<span className="text-muted-foreground">{direction === "OUT" && payoutPartyType === "Vendor" ? "Vendor payable" : "Customer balance"}</span>
+								<span className="font-medium">{partyReady ? `Rs. ${currentBal.toLocaleString()}` : <>&mdash;</>}</span>
+							</div>
+							<div className="flex flex-wrap items-center justify-between gap-2">
+								<span className="text-muted-foreground">{direction === "IN" ? "Receiving" : "Paying"}</span>
+								<strong className="text-lg font-semibold">Rs. {amtPreview.toLocaleString()}</strong>
+							</div>
+							<div className="flex flex-wrap items-center justify-between gap-2 border-t pt-3">
+								<span className="font-medium">Estimated balance</span>
+								<span className="font-semibold">{partyReady && amtPreview > 0 ? `Rs. ${remainingPreview.toLocaleString()}` : <>&mdash;</>}</span>
+							</div>
+						</div>
+						<div className="space-y-2">
+							<div className="flex flex-wrap items-center justify-between gap-2">
+								<label htmlFor="payment-staff" className="font-medium">{direction === "IN" ? "Collected by" : "Paid by"}</label>
+								{teamStaff.length > 0 && <Button type="button" size="xs" variant="link" onClick={() => setIsCustomCollector(p => !p)}>
+									{isCustomCollector ? "Choose from team" : "Enter name"}
+								</Button>}
+							</div>
+							{isCustomCollector || teamStaff.length === 0 ? (
 							<Input
-								value={collectorName}
+								id="payment-staff" value={collectorName}
 								onChange={(e) => updateCollectorName(e.target.value)}
 								placeholder="e.g. Shahmeer"
-								className="h-9 text-xs"
+								className="h-9"
 							/>
 						) : (
-							<select
-								value={collectorName}
-								onChange={(e) => updateCollectorName(e.target.value)}
-								className="w-full h-9 px-2.5 rounded-lg border text-xs bg-background font-semibold"
-							>
-								{teamStaff.map((m) => (
-									<option key={m.id} value={m.name}>
-										{m.name} ({m.role})
-									</option>
-								))}
-							</select>
+							<Select value={collectorName || null} onValueChange={value => { if (value) updateCollectorName(value); }}>
+								<SelectTrigger id="payment-staff" className="h-9! w-full"><SelectValue placeholder="Choose staff">{collectorName || undefined}</SelectValue></SelectTrigger>
+								<SelectContent>
+									{teamStaff.map(m => <SelectItem key={m.id} value={m.name}>{m.name} ({m.role})</SelectItem>)}
+								</SelectContent>
+							</Select>
 						)}
 					</div>
 
-					{/* Remarks & Slip Upload */}
-					<div className="space-y-1.5">
-						<label className="text-xs font-semibold text-foreground">Remarks / Reference</label>
-						<Input
-							value={notes}
-							onChange={(e) => setNotes(e.target.value)}
-							placeholder="e.g. Cash received at counter / Raast transfer"
-							className="h-9 text-xs"
-						/>
-					</div>
-
 					<div className="flex items-center justify-between gap-2 pt-1">
-						<label className="inline-flex items-center gap-1.5 text-xs text-primary font-semibold cursor-pointer hover:underline">
+						<label className="flex flex-1 items-center justify-center gap-2 rounded-lg border border-dashed p-3 text-sm font-medium cursor-pointer hover:bg-muted focus-within:ring-2">
 							<Paperclip className="size-3.5" />
-							<span>{isUploadingSlip ? "Uploading..." : slipUrl ? "Slip Attached" : "Attach Payment Slip"}</span>
+							<span>{isUploadingSlip ? "Uploading..." : slipUrl ? "Slip Attached" : direction === "IN" && paymentMode === "Online / Bank" ? "Attach payment slip (required)" : "Attach payment slip"}</span>
 							<input
 								type="file"
 								accept="image/*"
-								className="hidden"
+								className="sr-only"
 								onChange={(e) => {
 									const f = e.target.files?.[0];
 									if (f) handleUploadSlip(f);
@@ -881,11 +756,11 @@ const COLLECTOR_STORAGE_KEY = "sarfraz_cash_collected_by";
 							</a>
 						)}
 					</div>
-					{paymentIssue && <p role="status" className="text-xs text-amber-700">{paymentIssue}</p>}
+					{paymentIssue && (amount || isUploadingSlip) && <p role="status" className="text-sm text-destructive">{paymentIssue}</p>}
 					<Button
 						type="submit"
 						disabled={isSubmitting || !!paymentIssue}
-						className="w-full h-9 text-xs font-semibold gap-2 cursor-pointer"
+						className="h-10 w-full"
 					>
 						{isSubmitting ? (
 							<>
@@ -895,53 +770,43 @@ const COLLECTOR_STORAGE_KEY = "sarfraz_cash_collected_by";
 						) : (
 							<>
 								<Printer className="size-3.5" />
-								Save &amp; Print Receipt Slip
+								{direction === "IN" ? "Save and print receipt" : "Save and print payout"}
 							</>
 						)}
 					</Button>
+					</Card>
 					</form>
 				</TabsContent>
 
 				<TabsContent value="recent-receipts">
-					{/* Recent Cash & Online Receipts */}
-					<div className="rounded-2xl border bg-card shadow-xs overflow-hidden">
-					<div className="px-5 py-3.5 border-b bg-muted/20 flex flex-col gap-3">
-						<div className="flex flex-wrap items-center justify-between gap-2">
-							<div className="flex items-center gap-2">
-								<h2 className="font-heading font-semibold text-sm text-foreground">
-									Recent Cash &amp; Online Receipts ({info?.totalCount ?? 0})
-								</h2>
-								{todayLabel && (
-									<Badge variant="outline" className="text-[11px] font-mono">
-										Today: {todayLabel}
-									</Badge>
-								)}
-							</div>
+					<Card className="gap-0 py-0">
+					<div className="flex flex-wrap items-center justify-between gap-3 border-b p-4">
+						<div className="flex flex-wrap items-center gap-3">
 							<div className="flex flex-wrap items-center gap-2">
 								<div className="flex items-center gap-1.5">
-									<span className="text-[11px] font-semibold text-muted-foreground">From</span>
+									<span className="text-sm text-muted-foreground">From</span>
 									<Input
 										type="date"
-										value={fromDate}
+										aria-label="From date" value={fromDate}
 										onChange={(e) => {
 											const val = e.target.value;
 											setFromDate(val);
 											void loadReceipts({ search: activeSearch, startDate: val, endDate: toDate });
 										}}
-										className="h-8 text-xs font-mono bg-background w-34"
+										className="h-9 bg-background w-40"
 									/>
 								</div>
 								<div className="flex items-center gap-1.5">
-									<span className="text-[11px] font-semibold text-muted-foreground">To</span>
+									<span className="text-sm text-muted-foreground">To</span>
 									<Input
 										type="date"
-										value={toDate}
+										aria-label="To date" value={toDate}
 										onChange={(e) => {
 											const val = e.target.value;
 											setToDate(val);
 											void loadReceipts({ search: activeSearch, startDate: fromDate, endDate: val });
 										}}
-										className="h-8 text-xs font-mono bg-background w-34"
+										className="h-9 bg-background w-40"
 									/>
 								</div>
 								{(fromDate || toDate || activeSearch) && (
@@ -964,17 +829,17 @@ const COLLECTOR_STORAGE_KEY = "sarfraz_cash_collected_by";
 							</div>
 						</div>
 
-						<form onSubmit={handleSearchSubmit} className="flex items-center gap-2">
-							<div className="relative flex-1 max-w-md">
+						<form onSubmit={handleSearchSubmit} className="flex min-w-0 flex-[1_1_20rem] items-center gap-2">
+							<div className="relative min-w-0 flex-1">
 								<Search className="size-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground pointer-events-none" />
 								<Input
-									value={searchInput}
+									aria-label="Search history" value={searchInput}
 									onChange={(e) => setSearchInput(e.target.value)}
 									placeholder="Search customer, voucher #, or collector..."
-									className="h-8 text-xs pl-8 bg-background"
+									className="h-9 pl-8 bg-background"
 								/>
 							</div>
-							<Button type="submit" size="sm" variant="secondary" className="h-8 px-3 text-xs font-semibold gap-1.5 cursor-pointer">
+							<Button type="submit" size="sm" variant="secondary" className="h-9 px-3">
 								<Search className="size-3.5" />
 								Search
 							</Button>
@@ -989,34 +854,34 @@ const COLLECTOR_STORAGE_KEY = "sarfraz_cash_collected_by";
 						</div>
 					) : receipts.length === 0 ? (
 						<div className="py-16 text-center text-xs text-muted-foreground">
-							No cash or online receipts recorded yet.
+							No matching payments.
 						</div>
 					) : (
 						<div className="overflow-x-auto">
-							<table className="w-full text-xs text-left">
-								<thead className="bg-muted/40 text-muted-foreground font-semibold border-b">
+							<table className="w-full text-sm text-left tabular-nums">
+								<thead className="bg-muted/50 text-xs text-muted-foreground whitespace-nowrap border-b [&_th]:font-medium">
 									<tr>
-										<th className="py-2.5 px-3">Date</th>
-										<th className="py-2.5 px-3">Receipt #</th>
-										<th className="py-2.5 px-3">Customer</th>
-										<th className="py-2.5 px-3">Mode</th>
-										<th className="py-2.5 px-3 text-right">Amount</th>
-										<th className="py-2.5 px-3 text-right">Actions</th>
+										<th className="py-3 px-3.5">Date</th>
+										<th className="py-3 px-3.5">Voucher</th>
+										<th className="py-3 px-3.5">Customer or vendor</th>
+										<th className="py-3 px-3.5">Type</th>
+										<th className="py-3 px-3.5 text-right">Amount (Rs.)</th>
+										<th className="py-3 px-3.5 text-right">Actions</th>
 									</tr>
 								</thead>
 								<tbody className="divide-y">
 									{receipts.map((r) => (
 										<tr key={r.id} className="hover:bg-muted/20">
-											<td className="py-2.5 px-3 text-muted-foreground whitespace-nowrap">
+											<td className="py-3 px-3.5 text-muted-foreground whitespace-nowrap">
 												{new Date(r.transactionDate).toLocaleDateString("en-GB", {
 													day: "2-digit",
-													month: "short",
+													month: "short", year: "numeric",
 												})}
 											</td>
-											<td className="py-2.5 px-3 font-mono font-semibold text-primary">
+											<td className="py-3 px-3.5 font-medium whitespace-nowrap">
 												{r.voucherNumber}
 											</td>
-											<td className="py-2.5 px-3">
+											<td className="py-3 px-3.5">
 												<div className="font-semibold text-foreground flex items-center gap-1.5">
 													<span>{r.customerName}</span>
 													{r.partyType === "Vendor" && (
@@ -1025,35 +890,23 @@ const COLLECTOR_STORAGE_KEY = "sarfraz_cash_collected_by";
 														</Badge>
 													)}
 												</div>
-												<div className="text-[10px] text-muted-foreground">By {r.collectorName}</div>
+												<div className="text-xs text-muted-foreground">By {r.collectorName}</div>
 											</td>
-											<td className="py-2.5 px-3">
-												<Badge
-													variant="outline"
-													className={
-														r.direction === "OUT"
-															? "text-[10px] bg-rose-500/10 text-rose-700 border-rose-500/30"
-															: r.transactionType === "Cash Recovery"
-															? "text-[10px] bg-emerald-500/10 text-emerald-700 border-emerald-500/30"
-															: r.transactionType === "Cheque Receipt"
-															? "text-[10px] bg-amber-500/10 text-amber-700 border-amber-500/30"
-															: "text-[10px] bg-blue-500/10 text-blue-700 border-blue-500/30"
-													}
-												>
-													{r.direction === "OUT" ? "OUT • " : ""}
-													{r.transactionType}
+											<td className="py-3 px-3.5">
+												<Badge variant="secondary">
+													{r.direction === "OUT" ? "Paid / " : ""}{r.transactionType}
 												</Badge>
 											</td>
 											<td
-												className={`py-2.5 px-3 text-right font-mono font-bold ${
+												className={`py-3 px-3.5 text-right whitespace-nowrap font-semibold ${
 													r.direction === "OUT"
 														? "text-rose-700 dark:text-rose-400"
 														: "text-emerald-700 dark:text-emerald-400"
 												}`}
 											>
-												{r.direction === "OUT" ? "- " : "+ "}Rs. {r.amount.toLocaleString()}
+												{r.direction === "OUT" ? "-" : "+"} {r.amount.toLocaleString()}
 											</td>
-											<td className="py-2.5 px-3 text-right">
+											<td className="py-3 px-3.5 text-right">
 												<div className="flex items-center justify-end gap-1.5">
 													{r.editable !== false && (
 														<>
@@ -1072,7 +925,7 @@ const COLLECTOR_STORAGE_KEY = "sarfraz_cash_collected_by";
 																variant="ghost"
 																size="xs"
 																onClick={() => setDeleteTargetReceipt(r)}
-																className="h-7 px-2 text-rose-600 hover:text-rose-700 hover:bg-rose-500/10 cursor-pointer"
+																aria-label={`Delete ${r.voucherNumber}`} className="h-7 px-2 text-rose-600 hover:text-rose-700 hover:bg-rose-500/10 cursor-pointer"
 																title="Delete receipt"
 															>
 																<Trash2 className="size-3.5" />
@@ -1113,7 +966,7 @@ const COLLECTOR_STORAGE_KEY = "sarfraz_cash_collected_by";
 							</table>
 						</div>
 					)}
-					</div>
+					</Card>
 				</TabsContent>
 			</Tabs>
 

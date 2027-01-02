@@ -15,7 +15,6 @@ import {
 	Smartphone,
 	Building,
 	CreditCard,
-	ShieldCheck,
 	RotateCw,
 	BookOpen,
 	Wallet,
@@ -24,6 +23,9 @@ import { BankLedgerModal } from "./bank-ledger-modal";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Card } from "@/components/ui/card";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Skeleton } from "@/components/ui/skeleton";
 import { Badge } from "@/components/ui/badge";
 import {
 	Dialog,
@@ -60,6 +62,7 @@ const PRESET_BANKS = [
 export function BankAccountsView() {
 	const [accounts, setAccounts] = useState<BankAccountItem[]>([]);
 	const [isLoading, setIsLoading] = useState(true);
+	const [loadError, setLoadError] = useState(false);
 	const [searchQuery, setSearchQuery] = useState("");
 	const [copiedId, setCopiedId] = useState<string | null>(null);
 
@@ -89,11 +92,15 @@ export function BankAccountsView() {
 	const loadAccounts = async () => {
 		try {
 			setIsLoading(true);
+			setLoadError(false);
 			const res = await fetchBankAccounts();
 			if (res.success && Array.isArray(res.data)) {
 				setAccounts(res.data);
+			} else {
+				setLoadError(true);
 			}
 		} catch (err: any) {
+			setLoadError(true);
 			console.error("Failed to load accounts:", err);
 		} finally {
 			setIsLoading(false);
@@ -224,287 +231,124 @@ export function BankAccountsView() {
 	};
 
 	return (
-		<div className="space-y-6 pb-12">
-			{/* Top Hero Banner */}
-			<div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 border-b pb-5">
-				<div>
-					<h1 className="text-xl sm:text-2xl font-bold tracking-tight text-foreground flex items-center gap-2">
-						<Landmark className="size-6 text-primary" />
-						Bank Accounts & Payment Channels
-					</h1>
-					<p className="text-xs sm:text-sm text-muted-foreground mt-1">
-						Manage receiving bank accounts and mobile wallets. Active accounts automatically appear on the Counter POS for online & split payments.
-					</p>
+		<div className="@container flex w-full min-w-0 flex-col gap-5 pb-8">
+			<header className="flex flex-wrap items-center justify-between gap-3">
+				<div className="flex items-center gap-3">
+					<div className="grid size-11 place-items-center rounded-xl bg-primary/10 text-primary">
+						<Landmark className="size-6" />
+					</div>
+					<h1 className="text-2xl font-semibold tracking-tight">Bank accounts</h1>
 				</div>
-				<div className="flex items-center gap-2 shrink-0">
-					<Button
-						variant="outline"
-						size="sm"
-						onClick={loadAccounts}
-						disabled={isLoading}
-						className="h-9 gap-1.5 text-xs cursor-pointer"
-						title="Refresh accounts list"
-					>
-						<RotateCw className={`size-3.5 ${isLoading ? "animate-spin" : ""}`} />
-						Refresh
+				<div className="flex gap-2">
+					<Button variant="outline" onClick={loadAccounts} disabled={isLoading}>
+						<RotateCw className={isLoading ? "animate-spin" : ""} />Refresh
 					</Button>
-					<Button
-						onClick={handleOpenNew}
-						size="sm"
-						className="h-9 gap-1.5 text-xs font-semibold shadow-xs cursor-pointer bg-primary text-primary-foreground hover:bg-primary/90"
-					>
-						<Plus className="size-4" />
-						Add Bank Account
-					</Button>
+					<Button onClick={handleOpenNew}><Plus />Add account</Button>
 				</div>
-			</div>
+			</header>
 
-			{/* Metric KPI Cards */}
-			<div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-				<div className="rounded-xl border bg-card p-4 shadow-2xs flex items-center justify-between">
-					<div>
-						<span className="text-xs font-medium text-muted-foreground block">Active Receiving Channels</span>
-						<span className="text-2xl font-black font-mono text-foreground mt-0.5 block">
-							{activeCount} <span className="text-xs font-normal text-muted-foreground">/ {accounts.length} total</span>
-						</span>
-					</div>
-					<div className="size-10 rounded-lg bg-emerald-500/10 border border-emerald-500/30 flex items-center justify-center text-emerald-600">
-						<ShieldCheck className="size-5" />
-					</div>
-				</div>
-
-				<div className="rounded-xl border bg-card p-4 shadow-2xs flex items-center justify-between">
-					<div>
-						<span className="text-xs font-medium text-muted-foreground block">Counter POS Integration</span>
-						<span className="text-sm font-bold text-foreground mt-1 block flex items-center gap-1.5">
-							<span className="size-2 rounded-full bg-emerald-500 animate-pulse" />
-							Online & Split Live
-						</span>
-					</div>
-					<div className="size-10 rounded-lg bg-sky-500/10 border border-sky-500/30 flex items-center justify-center text-sky-600">
-						<CreditCard className="size-5" />
-					</div>
-				</div>
-
-				<div className="rounded-xl border bg-card p-4 shadow-2xs flex items-center justify-between">
-					<div>
-						<span className="text-xs font-medium text-muted-foreground block">Total Bank Balance</span>
-						<span className="text-2xl font-black font-mono text-emerald-600 mt-0.5 block">
-							Rs.{" "}
-							{accounts
-								.reduce((sum, a) => sum + Number(a.currentBalance || 0), 0)
-								.toLocaleString()}
-						</span>
-					</div>
-					<div className="size-10 rounded-lg bg-amber-500/10 border border-amber-500/30 flex items-center justify-center text-amber-600">
-						<Wallet className="size-5" />
-					</div>
-				</div>
-			</div>
-
-			{/* Search Filter Bar */}
-			<div className="flex items-center justify-between gap-3 bg-muted/30 p-2.5 rounded-xl border">
-				<div className="relative flex-1 max-w-md">
-					<Search className="size-4 text-muted-foreground absolute left-3 top-1/2 -translate-y-1/2" />
-					<Input
-						type="text"
-						value={searchQuery}
-						onChange={(e) => setSearchQuery(e.target.value)}
-						placeholder="Search bank name, title, or account number..."
-						className="h-8 pl-9 text-xs bg-background"
-					/>
-				</div>
-				<span className="text-xs text-muted-foreground font-medium hidden sm:inline">
-					Showing {filteredAccounts.length} accounts
-				</span>
-			</div>
-
-			{/* Accounts Cards Grid */}
-			{isLoading ? (
-				<div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-					{[1, 2, 3].map((n) => (
-						<div key={n} className="h-44 rounded-2xl border bg-card animate-pulse p-4 space-y-3" />
-					))}
-				</div>
-			) : filteredAccounts.length === 0 ? (
-				<div className="rounded-2xl border border-dashed p-12 text-center space-y-3 bg-muted/10">
-					<Landmark className="size-10 mx-auto text-muted-foreground opacity-40" />
-					<h3 className="font-bold text-sm text-foreground">No Bank Accounts Found</h3>
-					<p className="text-xs text-muted-foreground max-w-sm mx-auto">
-						{searchQuery
-							? `No accounts matching "${searchQuery}". Try a different keyword.`
-							: "No bank accounts added yet. Click 'Add Bank Account' to configure receiving accounts."}
-					</p>
-					{searchQuery ? (
-						<Button variant="outline" size="xs" onClick={() => setSearchQuery("")}>
-							Clear Search
-						</Button>
-					) : (
-						<Button onClick={handleOpenNew} size="xs" className="gap-1">
-							<Plus className="size-3.5" /> Add First Account
-						</Button>
-					)}
-				</div>
-			) : (
-				<div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-					{filteredAccounts.map((acc) => {
-						const isWallet =
-							acc.bankName.toLowerCase().includes("jazz") ||
-							acc.bankName.toLowerCase().includes("easy") ||
-							acc.bankName.toLowerCase().includes("naya") ||
-							acc.bankName.toLowerCase().includes("sada");
-
-						return (
-							<div
-								key={acc.id}
-								className={`rounded-2xl border p-4 bg-card shadow-xs transition-all hover:shadow-md flex flex-col justify-between ${
-									acc.isActive
-										? "border-border hover:border-primary/40"
-										: "border-border/60 bg-muted/20 opacity-75"
-								}`}
-							>
-								{/* Card Header: Icon, Bank Name, Active Badge */}
-								<div className="space-y-3">
-									<div className="flex items-start justify-between gap-2">
-										<div className="flex items-center gap-2.5">
-											<div
-												className={`size-10 rounded-xl flex items-center justify-center shrink-0 border ${
-													isWallet
-														? "bg-amber-500/10 border-amber-500/30 text-amber-600 dark:text-amber-400"
-														: "bg-primary/10 border-primary/30 text-primary"
-												}`}
-											>
-												{isWallet ? <Smartphone className="size-5" /> : <Building className="size-5" />}
-											</div>
-											<div>
-												<h3 className="font-bold text-sm text-foreground leading-tight">
-													{acc.bankName}
-												</h3>
-												<span className="text-[11px] text-muted-foreground font-medium">
-													{acc.branchName || "Main Commercial"}
-												</span>
-											</div>
-										</div>
-
-										<button
-											type="button"
-											onClick={() => handleToggleActive(acc)}
-											className="cursor-pointer focus:outline-none"
-											title={acc.isActive ? "Click to deactivate" : "Click to activate"}
-										>
-											{acc.isActive ? (
-												<Badge className="bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-700 dark:text-emerald-300 border-emerald-500/30 gap-1 text-[10px] font-bold">
-													<CheckCircle2 className="size-3 text-emerald-600" />
-													Active
-												</Badge>
-											) : (
-												<Badge variant="outline" className="text-muted-foreground gap-1 text-[10px]">
-													<XCircle className="size-3 text-muted-foreground" />
-													Inactive
-												</Badge>
-											)}
-										</button>
-									</div>
-
-									{/* Live Balance Strip */}
-									<div className="rounded-xl bg-emerald-500/10 border border-emerald-500/30 px-3 py-2 flex items-center justify-between">
-										<span className="text-[10px] uppercase font-bold text-emerald-700 dark:text-emerald-300 tracking-wider">
-											Live Balance
-										</span>
-										<span className="font-mono text-sm font-black text-emerald-700 dark:text-emerald-300">
-											Rs. {Number(acc.currentBalance || 0).toLocaleString()}
-										</span>
-									</div>
-
-									{/* Account Details Box */}
-									<div className="rounded-xl bg-muted/40 p-3 border space-y-2">
-										<div>
-											<span className="text-[10px] uppercase font-bold text-muted-foreground tracking-wider block">
-												Account Title
-											</span>
-											<span className="text-xs font-bold text-foreground block">
-												{acc.accountTitle}
-											</span>
-										</div>
-
-										<div className="flex items-center justify-between pt-1 border-t border-border/40">
-											<div>
-												<span className="text-[10px] uppercase font-bold text-muted-foreground tracking-wider block">
-													Account Number
-												</span>
-												<span className="font-mono text-xs font-black text-foreground tracking-wide block">
-													{acc.accountNumber}
-												</span>
-											</div>
-											<button
-												type="button"
-												onClick={() => handleCopy(acc.accountNumber, acc.id)}
-												className="p-1.5 rounded-lg hover:bg-muted text-muted-foreground hover:text-foreground transition-colors cursor-pointer"
-												title="Copy Account Number"
-											>
-												{copiedId === acc.id ? (
-													<Check className="size-3.5 text-emerald-600" />
-												) : (
-													<Copy className="size-3.5" />
-												)}
-											</button>
-										</div>
-
-										{acc.iban && (
-											<div className="pt-1 border-t border-border/40">
-												<span className="text-[10px] uppercase font-bold text-muted-foreground tracking-wider block">
-													IBAN
-												</span>
-												<span className="font-mono text-[11px] font-medium text-muted-foreground break-all block">
-													{acc.iban}
-												</span>
-											</div>
-										)}
-									</div>
-
-									{acc.notes && (
-										<p className="text-[11px] text-muted-foreground italic px-1">
-											&ldquo;{acc.notes}&rdquo;
-										</p>
-									)}
+			{!loadError && (
+				<Card className="gap-0 py-0">
+					<div className="grid grid-cols-2 gap-px bg-border @4xl:grid-cols-[1fr_1fr_1fr_1.4fr]">
+						{[
+							{ label: "Accounts", value: accounts.length, icon: CreditCard },
+							{ label: "Active", value: activeCount, icon: CheckCircle2 },
+							{ label: "Inactive", value: accounts.length - activeCount, icon: XCircle },
+							{ label: "Total balance", value: accounts.reduce((sum, a) => sum + Number(a.currentBalance || 0), 0), icon: Wallet, money: true },
+						].map(({ label, value, icon: Icon, money }) => (
+							<div key={label} className="min-w-0 bg-card p-4 sm:px-5">
+								<div className="flex items-center gap-2 text-sm text-muted-foreground">
+									<Icon className={money ? "size-4 text-primary" : "size-4"} />{label}
 								</div>
-
-								{/* Card Footer Actions */}
-								<div className="flex items-center justify-between pt-3 mt-3 border-t border-border/40">
-									<Button
-										type="button"
-										variant="outline"
-										size="xs"
-										onClick={() => setLedgerTarget(acc)}
-										className="h-7 px-2.5 text-[11px] font-semibold gap-1 text-primary border-primary/30 hover:bg-primary/10 cursor-pointer"
-									>
-										<BookOpen className="size-3" />
-										View Bank Ledger
-									</Button>
-									<div className="flex items-center gap-1">
-										<Button
-											variant="ghost"
-											size="xs"
-											onClick={() => handleOpenEdit(acc)}
-											className="h-7 px-2 text-xs text-muted-foreground hover:text-foreground cursor-pointer"
-											title="Edit details"
-										>
-											<Edit2 className="size-3 mr-1" />
-											Edit
-										</Button>
-										<Button
-											variant="ghost"
-											size="xs"
-											onClick={() => setDeleteTarget(acc)}
-											className="h-7 px-2 text-xs text-muted-foreground hover:text-rose-600 cursor-pointer"
-											title="Delete account"
-										>
-											<Trash2 className="size-3 mr-1" />
-											Delete
-										</Button>
-									</div>
-								</div>
+								{isLoading ? <Skeleton className="mt-1.5 h-7 w-2/3" /> : (
+									<p className="mt-1.5 text-xl font-semibold tracking-tight tabular-nums wrap-anywhere">
+										{money && <span className="text-sm font-medium text-muted-foreground">Rs. </span>}
+										{value.toLocaleString()}
+									</p>
+								)}
 							</div>
+						))}
+					</div>
+				</Card>
+			)}
+
+			<div className="flex flex-wrap items-center justify-between gap-3">
+				<h2 className="flex items-center gap-2 font-semibold">
+					{searchQuery.trim() ? "Search results" : "Banks and wallets"}
+					{!isLoading && !loadError && <Badge variant="secondary">{filteredAccounts.length}</Badge>}
+				</h2>
+				<div className="relative w-full @2xl:w-96">
+					<Search className="pointer-events-none absolute top-2.5 left-3 size-4 text-muted-foreground" />
+					<Input type="search" value={searchQuery} onChange={e => setSearchQuery(e.target.value)}
+						aria-label="Search accounts" placeholder="Bank, account title, number or branch" className="h-9 pl-9" />
+				</div>
+			</div>
+
+			{loadError ? (
+				<Card className="items-center py-10" role="alert">
+					<p>Unable to load bank accounts.</p>
+					<Button variant="outline" onClick={loadAccounts}>Try again</Button>
+				</Card>
+			) : isLoading ? (
+				<div role="status" aria-label="Loading accounts" className="grid gap-4 @2xl:grid-cols-2 @5xl:grid-cols-3 @min-[1180px]:grid-cols-4">
+					{[1, 2, 3].map(n => <Skeleton key={n} className="h-72" />)}
+				</div>
+			) : !filteredAccounts.length ? (
+				<Card className="items-center py-12">
+					<Landmark className="size-7 text-muted-foreground" />
+					<p className="font-medium">{searchQuery ? "No matching accounts" : "No bank accounts yet"}</p>
+					{searchQuery ? <Button variant="outline" onClick={() => setSearchQuery("")}>Clear search</Button>
+						: <Button onClick={handleOpenNew}><Plus />Add account</Button>}
+				</Card>
+			) : (
+				<div className="grid gap-4 @2xl:grid-cols-2 @5xl:grid-cols-3 @min-[1180px]:grid-cols-4">
+					{filteredAccounts.map(acc => {
+						const Icon = /jazz|easy|naya|sada/i.test(acc.bankName) ? Smartphone : Building;
+						return (
+							<Card key={acc.id} className="min-w-0 gap-0 py-0">
+								<div className="flex flex-1 flex-col gap-4 p-5">
+									<div className="flex flex-wrap items-start justify-between gap-2">
+										<div className="flex min-w-0 flex-1 items-center gap-3">
+											<div className="grid size-10 shrink-0 place-items-center rounded-lg bg-muted"><Icon className="size-5" /></div>
+											<div className="min-w-0 wrap-anywhere">
+												<h3 className="text-base leading-snug font-semibold">{acc.bankName}</h3>
+												{acc.branchName && <p className="mt-0.5 text-xs text-muted-foreground">{acc.branchName}</p>}
+											</div>
+										</div>
+										<Button variant="secondary" size="xs" aria-pressed={acc.isActive}
+											title={acc.isActive ? "Deactivate account" : "Activate account"}
+											aria-label={`Active status for ${acc.bankName} ${acc.accountNumber}`}
+											onClick={() => handleToggleActive(acc)}
+											className="rounded-full aria-pressed:bg-emerald-500/10 aria-pressed:text-emerald-700 dark:aria-pressed:text-emerald-300">
+											<span className="size-1.5 rounded-full bg-current" />{acc.isActive ? "Active" : "Inactive"}
+										</Button>
+									</div>
+									<div className="rounded-lg bg-muted/55 px-4 py-3">
+										<p className="text-xs text-muted-foreground">Current balance</p>
+										<p className="mt-1 text-xl font-semibold tracking-tight tabular-nums wrap-anywhere">
+											<span className="text-sm font-medium text-muted-foreground">Rs. </span>{Number(acc.currentBalance || 0).toLocaleString()}
+										</p>
+									</div>
+									<div className="space-y-1 wrap-anywhere">
+										<p className="font-medium">{acc.accountTitle}</p>
+										<div className="flex items-center gap-2">
+											<span className="font-mono text-sm">{acc.accountNumber}</span>
+											<Button variant="ghost" size="icon-xs" aria-label="Copy account number" title="Copy account number"
+												onClick={() => handleCopy(acc.accountNumber, acc.id)}>
+												{copiedId === acc.id ? <Check /> : <Copy />}
+											</Button>
+										</div>
+										{acc.iban && <p className="text-xs text-muted-foreground">IBAN <span className="font-mono">{acc.iban}</span></p>}
+									</div>
+									{acc.notes && <p className="text-xs text-muted-foreground wrap-anywhere">{acc.notes}</p>}
+								</div>
+								<div className="flex flex-wrap items-center gap-2 border-t px-4 py-3">
+									<Button variant="outline" size="sm" onClick={() => setLedgerTarget(acc)}><BookOpen />View ledger</Button>
+									<Button variant="ghost" size="sm" onClick={() => handleOpenEdit(acc)}><Edit2 />Edit</Button>
+									<Button variant="ghost" size="icon-sm" className="ml-auto text-muted-foreground hover:text-destructive"
+										title="Delete account" aria-label={`Delete ${acc.bankName} ${acc.accountNumber}`} onClick={() => setDeleteTarget(acc)}><Trash2 /></Button>
+								</div>
+							</Card>
 						);
 					})}
 				</div>
@@ -512,14 +356,14 @@ export function BankAccountsView() {
 
 			{/* ADD / EDIT DIALOG MODAL */}
 			<Dialog open={isDialogOpen} onOpenChange={setIsDialogOpen}>
-				<DialogContent className="sm:max-w-[480px]">
+				<DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-lg">
 					<DialogHeader>
 						<DialogTitle className="text-base font-bold flex items-center gap-2">
 							<Landmark className="size-5 text-primary" />
 							{editingAccount ? "Edit Bank Account" : "Add New Bank Account"}
 						</DialogTitle>
 						<DialogDescription className="text-xs">
-							Enter the bank account or mobile wallet credentials for receiving customer online & split payments.
+							Enter the bank or mobile wallet details.
 						</DialogDescription>
 					</DialogHeader>
 
@@ -533,8 +377,8 @@ export function BankAccountsView() {
 
 						{/* Bank Name with Presets */}
 						<div className="space-y-1">
-							<Label htmlFor="bankName" className="text-xs font-semibold">
-								Bank / Wallet Name *
+							<Label htmlFor="bankName" className="text-sm font-medium">
+								Bank or wallet *
 							</Label>
 							<div className="space-y-1.5">
 								<Input
@@ -543,7 +387,7 @@ export function BankAccountsView() {
 									value={formData.bankName}
 									onChange={(e) => setFormData({ ...formData, bankName: e.target.value })}
 									placeholder="e.g. Meezan Bank, HBL, JazzCash"
-									className="h-8 text-xs font-semibold"
+									className="h-9"
 									required
 								/>
 								<datalist id="preset-banks-list">
@@ -553,14 +397,13 @@ export function BankAccountsView() {
 								</datalist>
 								<div className="flex flex-wrap gap-1">
 									{["Meezan Bank", "HBL", "Bank Alfalah", "JazzCash"].map((preset) => (
-										<button
+										<Button size="xs" variant="secondary"
 											key={preset}
 											type="button"
 											onClick={() => setFormData({ ...formData, bankName: preset })}
-											className="text-[10px] px-2 py-0.5 rounded-full border bg-muted/60 hover:bg-muted text-foreground cursor-pointer transition-colors"
 										>
-											+ {preset}
-										</button>
+											{preset}
+										</Button>
 									))}
 								</div>
 							</div>
@@ -568,15 +411,15 @@ export function BankAccountsView() {
 
 						{/* Account Title */}
 						<div className="space-y-1">
-							<Label htmlFor="accountTitle" className="text-xs font-semibold">
-								Account Title (Holder Name) *
+							<Label htmlFor="accountTitle" className="text-sm font-medium">
+								Account holder *
 							</Label>
 							<Input
 								id="accountTitle"
 								value={formData.accountTitle}
 								onChange={(e) => setFormData({ ...formData, accountTitle: e.target.value })}
 								placeholder="e.g. Sarfraz Autos or Muhammad Sarfraz"
-								className="h-8 text-xs"
+								className="h-9"
 								required
 							/>
 						</div>
@@ -584,7 +427,7 @@ export function BankAccountsView() {
 						{/* Account Number & Branch Name */}
 						<div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
 							<div className="space-y-1">
-								<Label htmlFor="accountNumber" className="text-xs font-semibold">
+								<Label htmlFor="accountNumber" className="text-sm font-medium">
 									Account Number / Till ID *
 								</Label>
 								<Input
@@ -592,13 +435,13 @@ export function BankAccountsView() {
 									value={formData.accountNumber}
 									onChange={(e) => setFormData({ ...formData, accountNumber: e.target.value })}
 									placeholder="0102-0105488172"
-									className="h-8 text-xs font-mono font-bold"
+									className="h-9"
 									required
 								/>
 							</div>
 
 							<div className="space-y-1">
-								<Label htmlFor="branchName" className="text-xs font-semibold">
+								<Label htmlFor="branchName" className="text-sm font-medium">
 									Branch / City Name
 								</Label>
 								<Input
@@ -606,14 +449,14 @@ export function BankAccountsView() {
 									value={formData.branchName}
 									onChange={(e) => setFormData({ ...formData, branchName: e.target.value })}
 									placeholder="e.g. Saddar Karachi"
-									className="h-8 text-xs"
+									className="h-9"
 								/>
 							</div>
 						</div>
 
 						{/* IBAN */}
 						<div className="space-y-1">
-							<Label htmlFor="iban" className="text-xs font-semibold">
+							<Label htmlFor="iban" className="text-sm font-medium">
 								IBAN (Optional)
 							</Label>
 							<Input
@@ -621,35 +464,30 @@ export function BankAccountsView() {
 								value={formData.iban}
 								onChange={(e) => setFormData({ ...formData, iban: e.target.value })}
 								placeholder="PK36MEZN0001020105488172"
-								className="h-8 text-xs font-mono uppercase"
+								className="h-9"
 							/>
 						</div>
 
 						{/* Notes */}
 						<div className="space-y-1">
-							<Label htmlFor="notes" className="text-xs font-semibold">
-								Remarks / Purpose (Optional)
+							<Label htmlFor="notes" className="text-sm font-medium">
+								Notes
 							</Label>
 							<Input
 								id="notes"
 								value={formData.notes}
 								onChange={(e) => setFormData({ ...formData, notes: e.target.value })}
 								placeholder="e.g. Primary wholesale counter collection account"
-								className="h-8 text-xs"
+								className="h-9"
 							/>
 						</div>
 
 						{/* Active Status Checkbox */}
 						<div className="flex items-center gap-2 pt-1">
-							<input
-								type="checkbox"
-								id="isActive"
-								checked={formData.isActive}
-								onChange={(e) => setFormData({ ...formData, isActive: e.target.checked })}
-								className="size-4 rounded text-primary focus:ring-primary cursor-pointer"
-							/>
+							<Checkbox id="isActive" checked={formData.isActive}
+								onCheckedChange={checked => setFormData({ ...formData, isActive: checked })} />
 							<Label htmlFor="isActive" className="text-xs font-medium cursor-pointer">
-								Active for Counter POS selection
+								Available for online and split payments at the counter
 							</Label>
 						</div>
 
@@ -660,7 +498,7 @@ export function BankAccountsView() {
 								size="sm"
 								onClick={() => setIsDialogOpen(false)}
 								disabled={isSubmitting}
-								className="h-8 text-xs cursor-pointer"
+								className="h-9"
 							>
 								Cancel
 							</Button>
@@ -668,7 +506,7 @@ export function BankAccountsView() {
 								type="submit"
 								size="sm"
 								disabled={isSubmitting}
-								className="h-8 text-xs font-semibold cursor-pointer"
+								className="h-9"
 							>
 								{isSubmitting ? "Saving..." : editingAccount ? "Update Account" : "Add Account"}
 							</Button>
@@ -695,7 +533,7 @@ export function BankAccountsView() {
 							size="sm"
 							onClick={() => setDeleteTarget(null)}
 							disabled={isDeleting}
-							className="h-8 text-xs cursor-pointer"
+							className="h-9"
 						>
 							Cancel
 						</Button>
@@ -704,7 +542,7 @@ export function BankAccountsView() {
 							size="sm"
 							onClick={handleConfirmDelete}
 							disabled={isDeleting}
-							className="h-8 text-xs font-semibold cursor-pointer"
+							className="h-9"
 						>
 							{isDeleting ? "Deleting..." : "Yes, Delete Account"}
 						</Button>

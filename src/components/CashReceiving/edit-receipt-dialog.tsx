@@ -166,7 +166,7 @@ export function EditReceiptDialog({
 
 	return (
 		<Dialog open onOpenChange={(open) => !open && onClose()}>
-			<DialogContent className="sm:max-w-lg max-h-[92vh] overflow-y-auto p-0">
+			<DialogContent className="sm:max-w-xl max-h-[92dvh] overflow-y-auto p-0">
 				<form onSubmit={handleSave}>
 					<div className="p-4 pb-3 border-b">
 						<DialogHeader>
@@ -190,7 +190,7 @@ export function EditReceiptDialog({
 
 						<div className="grid grid-cols-2 gap-3">
 							<div className="space-y-1">
-								<label className="text-[11px] font-semibold text-foreground">
+								<label className="text-sm font-medium text-foreground">
 									Amount (Rs.) *
 								</label>
 								<Input
@@ -204,7 +204,7 @@ export function EditReceiptDialog({
 								/>
 							</div>
 							<div className="space-y-1">
-								<label className="text-[11px] font-semibold text-foreground">Date</label>
+								<label className="text-sm font-medium text-foreground">Date</label>
 								<Input
 									type="date"
 									value={date}
@@ -215,7 +215,7 @@ export function EditReceiptDialog({
 						</div>
 
 						<div className="space-y-1">
-							<label className="text-[11px] font-semibold text-foreground">Payment Mode</label>
+							<label className="text-sm font-medium text-foreground">Payment Mode</label>
 							<div className="grid grid-cols-3 gap-1.5">
 								{(["Cash", "Online / Bank", "Cheque"] as PaymentMode[]).map((option) => {
 									const Icon = MODE_ICONS[option];
@@ -241,7 +241,7 @@ export function EditReceiptDialog({
 
 						{(mode === "Online / Bank" || mode === "Cheque") && (
 							<div className="space-y-1">
-								<label className="text-[11px] font-semibold text-foreground">Bank Account</label>
+								<label className="text-sm font-medium text-foreground">Bank Account</label>
 								<select
 									value={bankId}
 									onChange={(e) => setBankId(e.target.value)}
@@ -259,30 +259,30 @@ export function EditReceiptDialog({
 						)}
 
 						{mode === "Cheque" && (
-							<div className="grid grid-cols-3 gap-2 rounded-xl border border-amber-500/30 bg-amber-500/5 p-2.5">
+							<div className="grid grid-cols-1 sm:grid-cols-3 gap-3 rounded-xl border bg-muted/30 p-3">
 								<div className="space-y-1">
-									<label className="text-[10px] font-semibold text-foreground">Cheque #</label>
+									<label className="text-xs font-medium text-foreground">Cheque #</label>
 									<Input
 										value={chequeNumber}
 										onChange={(e) => setChequeNumber(e.target.value)}
-										className="h-8 text-xs font-mono"
+										className="h-9 text-sm font-mono"
 									/>
 								</div>
 								<div className="space-y-1">
-									<label className="text-[10px] font-semibold text-foreground">Bank</label>
+									<label className="text-xs font-medium text-foreground">Bank</label>
 									<Input
 										value={chequeBank}
 										onChange={(e) => setChequeBank(e.target.value)}
-										className="h-8 text-xs"
+										className="h-9 text-sm"
 									/>
 								</div>
 								<div className="space-y-1">
-									<label className="text-[10px] font-semibold text-foreground">Due Date</label>
+									<label className="text-xs font-medium text-foreground">Due Date</label>
 									<Input
 										type="date"
 										value={chequeDueDate}
 										onChange={(e) => setChequeDueDate(e.target.value)}
-										className="h-8 text-xs font-mono"
+										className="h-9 text-sm font-mono"
 									/>
 								</div>
 							</div>
@@ -291,7 +291,7 @@ export function EditReceiptDialog({
 						{!isVendor && (
 							<div className="space-y-1">
 								<div className="flex items-center justify-between">
-									<label className="text-[11px] font-semibold text-foreground">Collected By</label>
+									<label className="text-sm font-medium text-foreground">Collected By</label>
 									<button
 										type="button"
 										onClick={() => setIsCustomCollector((prev) => !prev)}
@@ -305,7 +305,7 @@ export function EditReceiptDialog({
 										value={collectorName}
 										onChange={(e) => setCollectorName(e.target.value)}
 										placeholder="e.g. Counter Cashier"
-										className="h-8 text-xs"
+										className="h-9 text-sm"
 									/>
 								) : (
 									<select
@@ -327,7 +327,7 @@ export function EditReceiptDialog({
 						)}
 
 						<div className="space-y-1">
-							<label className="text-[11px] font-semibold text-foreground">Note</label>
+							<label className="text-sm font-medium text-foreground">Note</label>
 							<Textarea
 								value={note}
 								onChange={(e) => setNote(e.target.value)}
@@ -338,7 +338,7 @@ export function EditReceiptDialog({
 						</div>
 
 						<div className="space-y-1">
-							<label className="text-[11px] font-semibold text-foreground">Payment Slip</label>
+							<label className="text-sm font-medium text-foreground">Payment Slip</label>
 							<div className="flex items-center gap-2">
 								<label className="inline-flex items-center gap-1.5 h-8 px-2.5 rounded-lg border text-[11px] font-semibold cursor-pointer hover:bg-muted">
 									<Paperclip className="size-3" />
@@ -407,7 +407,7 @@ export function EditReceiptDialog({
 							size="sm"
 							onClick={onClose}
 							disabled={isSaving}
-							className="h-8 text-xs cursor-pointer"
+							className="h-9 text-sm cursor-pointer"
 						>
 							Cancel
 						</Button>
@@ -416,7 +416,7 @@ export function EditReceiptDialog({
 							type="submit"
 							size="sm"
 							disabled={isSaving || !!paymentIssue}
-							className="h-8 text-xs font-bold gap-1.5 cursor-pointer"
+							className="h-9 text-sm font-bold gap-1.5 cursor-pointer"
 						>
 							{isSaving ? <Loader2 className="size-3.5 animate-spin" /> : <Save className="size-3.5" />}
 							Save Changes

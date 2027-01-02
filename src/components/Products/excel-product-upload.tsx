@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import React, { useMemo, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { queryKeys } from "@/lib/query-keys";
@@ -12,14 +13,16 @@ import {
 	Search,
 	Package,
 	ArrowRight,
-	Sparkles,
+	Check,
+	ArrowLeft,
+	SlidersHorizontal,
 	RefreshCw,
 	X,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
@@ -510,84 +513,43 @@ export function ExcelProductUploadView() {
 		if (fileInputRef.current) fileInputRef.current.value = "";
 	};
 
+	const priceLabels = { wholesale: "Wholesale price (CP)", retail: "Retail price", cost: "Cost price" };
+	const filters = [
+		["all", "All products"],
+		["new", "New"],
+		["price_changed", "Price changes"],
+		["same_price", "Same price"],
+		["scheme_changes", "Scheme changes"],
+	] as const;
+
 	return (
-		<div className="flex flex-col gap-5 w-full max-w-[1600px] mx-auto pb-16">
-			{/* Header Card */}
-			<Card className="shadow-xs">
-				<CardHeader className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4 pb-4">
-					<div className="flex items-center gap-3">
-						<div className="size-11 rounded-xl bg-primary/10 text-primary flex items-center justify-center shrink-0">
-							<FileSpreadsheet className="size-6" />
-						</div>
-						<div>
-							<CardTitle className="text-xl font-bold tracking-tight">
-								Excel Product &amp; Price List Uploader
-							</CardTitle>
-							<CardDescription className="text-xs">
-								Upload your Excel/CSV price list to preview new items, detect price changes, and sync all pages in one click.
-							</CardDescription>
+		<div className="@container flex w-full min-w-0 flex-col gap-5 pb-8">
+			<header className="flex flex-wrap items-center justify-between gap-3">
+				<div className="flex items-center gap-3">
+					<div className="grid size-11 shrink-0 place-items-center rounded-xl bg-primary/10 text-primary">
+						<FileSpreadsheet className="size-6" />
+					</div>
+					<h1 className="text-2xl font-semibold tracking-tight">Excel product upload</h1>
+				</div>
+				<Button variant="outline" render={<Link href="/dashboard/products" />} nativeButton={false}>
+					<ArrowLeft /> Products
+				</Button>
+			</header>
+			<div className="grid gap-4 @5xl:grid-cols-[minmax(0,1.6fr)_minmax(360px,1fr)]">
+				<Card className="min-w-0 gap-4 p-5">
+					<div className="flex flex-wrap items-center justify-between gap-2">
+						<h2 className="flex items-center gap-2 font-semibold"><Upload className="size-4 text-primary" />Price list</h2>
+						<div className="flex gap-1.5">
+							{["XLSX", "XLS", "CSV"].map(ext => <Badge key={ext} variant="outline" className="text-muted-foreground">{ext}</Badge>)}
 						</div>
 					</div>
-
-					<div className="flex flex-wrap items-center gap-2.5">
-						<div className="flex items-center gap-2">
-							<label htmlFor="target-price-field" className="text-xs font-semibold text-muted-foreground whitespace-nowrap">
-								Update Price Field:
-							</label>
-							<Select
-								value={targetField}
-								onValueChange={handleTargetFieldChange}
-								disabled={isBusy}
-							>
-								<SelectTrigger id="target-price-field" className="h-9 w-44 text-xs font-semibold">
-									<SelectValue />
-								</SelectTrigger>
-								<SelectContent>
-									<SelectItem value="wholesale">Wholesale Price (CP)</SelectItem>
-									<SelectItem value="retail">Retail Price</SelectItem>
-									<SelectItem value="cost">Cost Price</SelectItem>
-								</SelectContent>
-							</Select>
+					<div className="flex flex-1 flex-col items-center justify-center gap-3 rounded-xl border border-dashed bg-muted/20 px-4 py-6 text-center">
+						<FileSpreadsheet className="size-7 text-muted-foreground" />
+						<div className="max-w-full space-y-1">
+							<p className="wrap-anywhere text-sm font-medium">{fileName || "Choose an Excel or CSV price list"}</p>
+							<p className="text-sm text-muted-foreground">Use columns ITEM CODE, MODEL, NAME and CP.</p>
 						</div>
-
-						{targetField === "wholesale" && (
-							<label className="flex items-center gap-2 text-xs font-medium text-muted-foreground cursor-pointer px-2.5 py-1.5 rounded-lg border bg-muted/30">
-								<Checkbox
-									checked={syncRetail}
-									onCheckedChange={(v) => setSyncRetail(Boolean(v))}
-									disabled={isBusy}
-								/>
-								<span>Also sync Retail Price</span>
-							</label>
-						)}
-
-						<label className="flex items-center gap-2 text-xs font-medium text-purple-700 dark:text-purple-300 cursor-pointer px-2.5 py-1.5 rounded-lg border border-purple-500/30 bg-purple-500/10">
-							<Checkbox
-								checked={syncSchemes}
-								onCheckedChange={(v) => setSyncSchemes(Boolean(v))}
-								disabled={isBusy}
-							/>
-							<span>Also sync Trade Schemes</span>
-						</label>
-					</div>
-				</CardHeader>
-
-				<CardContent className="space-y-4">
-					{/* Upload Bar */}
-					<div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 p-4 rounded-xl border border-dashed border-primary/40 bg-primary/5">
-						<div className="flex items-center gap-3 min-w-0">
-							<Upload className="size-5 text-primary shrink-0" />
-							<div className="min-w-0">
-								<p className="text-xs font-bold text-foreground truncate">
-									{fileName ? `Loaded: ${fileName}` : "Select Crown / Auto Parts Price List (.xlsx, .xls, .csv)"}
-								</p>
-								<p className="text-[11px] text-muted-foreground">
-									Supports multi-section sheets (70cc/125cc, CNG Rickshaw, EV, FIT 150) with ITEM CODE, MODEL, NAME, and CP.
-								</p>
-							</div>
-						</div>
-
-						<div className="flex items-center gap-2 shrink-0">
+						<div className="flex flex-wrap justify-center gap-2">
 							<input
 								ref={fileInputRef}
 								id="excel-file-input"
@@ -595,7 +557,7 @@ export function ExcelProductUploadView() {
 								accept=".xlsx,.xls,.csv"
 								disabled={isBusy}
 								onChange={(e) => handleFileChange(e.target.files?.[0])}
-								className="sr-only"
+								hidden
 							/>
 							<Button
 								type="button"
@@ -603,17 +565,17 @@ export function ExcelProductUploadView() {
 								size="sm"
 								disabled={isBusy}
 								onClick={() => fileInputRef.current?.click()}
-								className="h-9 px-4 text-xs font-semibold gap-1.5 cursor-pointer"
+								className="h-9"
 							>
 								{isParsing ? (
 									<>
 										<Loader2 className="size-3.5 animate-spin" />
-										Reading File...
+										Reading...
 									</>
 								) : (
 									<>
 										<Upload className="size-3.5" />
-										{fileName ? "Upload Another File" : "Choose Excel / CSV"}
+										{fileName ? "Replace file" : "Choose file"}
 									</>
 								)}
 							</Button>
@@ -625,7 +587,7 @@ export function ExcelProductUploadView() {
 									size="sm"
 									disabled={isBusy}
 									onClick={handleReset}
-									className="h-9 px-3 text-xs gap-1 cursor-pointer"
+									className="h-9"
 								>
 									<X className="size-3.5" />
 									Clear
@@ -633,255 +595,83 @@ export function ExcelProductUploadView() {
 							)}
 						</div>
 					</div>
+				</Card>
+				<Card className="min-w-0 gap-4 p-5">
+					<h2 className="flex items-center gap-2 font-semibold"><SlidersHorizontal className="size-4 text-primary" />Import settings</h2>
+					<div className="space-y-2">
+						<label htmlFor="target-price-field" className="block text-sm font-medium">Price to update</label>
+						<Select value={targetField} onValueChange={handleTargetFieldChange} disabled={isBusy}>
+							<SelectTrigger id="target-price-field" className="h-9! w-full">
+								<SelectValue>{priceLabels[targetField]}</SelectValue>
+							</SelectTrigger>
+							<SelectContent>
+								{Object.entries(priceLabels).map(([key, label]) => <SelectItem key={key} value={key}>{label}</SelectItem>)}
+							</SelectContent>
+						</Select>
+					</div>
+					<div className="divide-y rounded-xl border px-3">
+						{targetField === "wholesale" && (
+							<label className="flex cursor-pointer items-center gap-3 py-3 text-sm font-medium">
+								<Checkbox
+									checked={syncRetail}
+									onCheckedChange={(v) => setSyncRetail(Boolean(v))}
+									disabled={isBusy}
+								/>
+								<span>Match retail prices to wholesale</span>
+							</label>
+						)}
 
-					{/* Status Banner */}
-					{notice && (
-						<div
-							role="status"
-							aria-live="polite"
-							className={`p-3 rounded-xl border text-xs flex items-center gap-2 ${
-								notice.type === "success"
-									? "border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
-									: "border-rose-500/40 bg-rose-500/10 text-rose-700 dark:text-rose-300"
-							}`}
-						>
-							{notice.type === "success" ? (
-								<CheckCircle2 className="size-4 shrink-0" />
-							) : (
-								<AlertTriangle className="size-4 shrink-0" />
-							)}
-							<span className="font-medium">{notice.text}</span>
-						</div>
+						<label className="flex cursor-pointer items-center gap-3 py-3 text-sm font-medium">
+							<Checkbox
+								checked={syncSchemes}
+								onCheckedChange={(v) => setSyncSchemes(Boolean(v))}
+								disabled={isBusy}
+							/>
+							<span>Update trade schemes</span>
+						</label>
+					</div>
+				</Card>
+			</div>
+			{notice && (
+				<div
+					role="status"
+					aria-live="polite"
+					className={`p-3 rounded-xl border text-sm flex items-center gap-2 ${
+						notice.type === "success"
+							? "border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
+							: "border-rose-500/40 bg-rose-500/10 text-rose-700 dark:text-rose-300"
+					}`}
+				>
+					{notice.type === "success" ? (
+						<CheckCircle2 className="size-4 shrink-0" />
+					) : (
+						<AlertTriangle className="size-4 shrink-0" />
 					)}
-				</CardContent>
-			</Card>
-
-			{/* Summary KPI Cards + Filter Tabs */}
-			{(isComparing || comparedRows.length > 0) && (
-				<div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-3">
-					<button
-						type="button"
-						disabled={isBusy}
-						onClick={() => setActiveTab("all")}
-						className={`text-left rounded-2xl border p-4 transition-all cursor-pointer ${
-							activeTab === "all"
-								? "border-primary bg-primary/5 ring-1 ring-primary/30"
-								: "bg-card hover:bg-muted/30"
-						}`}
-					>
-						<span className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground block">
-							All Parsed Items
-						</span>
-						<span className="text-2xl font-mono font-black text-foreground mt-1 block">
-							{isComparing ? "..." : counts.all}
-						</span>
-					</button>
-
-					<button
-						type="button"
-						disabled={isBusy}
-						onClick={() => setActiveTab("new")}
-						className={`text-left rounded-2xl border p-4 transition-all cursor-pointer ${
-							activeTab === "new"
-								? "border-emerald-600 bg-emerald-500/10 ring-1 ring-emerald-500/30"
-								: "bg-card hover:bg-muted/30"
-						}`}
-					>
-						<span className="text-[11px] font-bold uppercase tracking-wider text-emerald-700 dark:text-emerald-400 block">
-							New Products
-						</span>
-						<span className="text-2xl font-mono font-black text-emerald-600 dark:text-emerald-400 mt-1 block">
-							{isComparing ? "..." : counts.new}
-						</span>
-					</button>
-
-					<button
-						type="button"
-						disabled={isBusy}
-						onClick={() => setActiveTab("price_changed")}
-						className={`text-left rounded-2xl border p-4 transition-all cursor-pointer ${
-							activeTab === "price_changed"
-								? "border-amber-600 bg-amber-500/10 ring-1 ring-amber-500/30"
-								: "bg-card hover:bg-muted/30"
-						}`}
-					>
-						<span className="text-[11px] font-bold uppercase tracking-wider text-amber-700 dark:text-amber-400 block">
-							Price Changed
-						</span>
-						<span className="text-2xl font-mono font-black text-amber-600 dark:text-amber-400 mt-1 block">
-							{isComparing ? "..." : counts.price_changed}
-						</span>
-					</button>
-
-					<button
-						type="button"
-						disabled={isBusy}
-						onClick={() => setActiveTab("same_price")}
-						className={`text-left rounded-2xl border p-4 transition-all cursor-pointer ${
-							activeTab === "same_price"
-								? "border-slate-500 bg-muted/60 ring-1 ring-border"
-								: "bg-card hover:bg-muted/30"
-						}`}
-					>
-						<span className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground block">
-							Same Price (Unchanged)
-						</span>
-						<span className="text-2xl font-mono font-black text-muted-foreground mt-1 block">
-							{isComparing ? "..." : counts.same_price}
-						</span>
-					</button>
-
-					<button
-						type="button"
-						disabled={isBusy}
-						onClick={() => setActiveTab("scheme_changes")}
-						className={`text-left rounded-2xl border p-4 transition-all cursor-pointer ${
-							activeTab === "scheme_changes"
-								? "border-purple-600 bg-purple-500/10 ring-1 ring-purple-500/30"
-								: "bg-card hover:bg-muted/30"
-						}`}
-					>
-						<span className="text-[11px] font-bold uppercase tracking-wider text-purple-700 dark:text-purple-300 block">
-							Scheme Changes
-						</span>
-						<span className="text-2xl font-mono font-black text-purple-600 dark:text-purple-400 mt-1 block">
-							{isComparing ? "..." : counts.scheme_changes}
-						</span>
-					</button>
+					<span className="font-medium">{notice.text}</span>
 				</div>
 			)}
-
-			{/* Controls + Preview Table */}
+			{!isComparing && !comparedRows.length && !notice && (
+				<Card className="items-center gap-2 px-4 py-9 text-center shadow-none">
+					<Package className="mb-1 size-7 text-muted-foreground" />
+					<h2 className="font-semibold">Product preview</h2>
+					<p className="text-sm text-muted-foreground">{isParsing ? "Reading your price list..." : "Review new products, prices and schemes before applying changes."}</p>
+				</Card>
+			)}
 			{(isComparing || comparedRows.length > 0) && (
-				<Card className="shadow-xs overflow-hidden">
-					<div className="p-3 sm:p-4 border-b bg-muted/20 flex flex-wrap xl:flex-nowrap items-center justify-between gap-2.5">
-						<search className="w-full xl:w-auto shrink-0">
-							<form onSubmit={handleSearchSubmit} className="flex items-center gap-1.5">
-								<div className="relative w-full sm:w-60">
-									<label htmlFor="excel-preview-search" className="sr-only">
-										Filter uploaded products
-									</label>
-									<Search className="size-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" />
-									<Input
-										id="excel-preview-search"
-										type="search"
-										value={searchInput}
-										onChange={(e) => setSearchInput(e.target.value)}
-										placeholder="Search SKU, name, model..."
-										autoCorrect="off"
-										autoCapitalize="none"
-										spellCheck={false}
-										disabled={isBusy}
-										className="h-8.5 pl-8.5 pr-7 text-xs bg-background"
-									/>
-									{(searchInput || appliedSearchQuery) && (
-										<button
-											type="button"
-											onClick={handleClearSearch}
-											disabled={isBusy}
-											className="absolute right-2 top-1/2 -translate-y-1/2 p-0.5 rounded text-muted-foreground hover:text-foreground cursor-pointer"
-											aria-label="Clear search"
-										>
-											<X className="size-3.5" />
-										</button>
-									)}
-								</div>
-								<Button
-									type="submit"
-									variant="outline"
-									size="sm"
-									disabled={isBusy}
-									className="h-8.5 px-2.5 text-xs font-semibold gap-1 shrink-0 cursor-pointer"
-								>
-									<Search className="size-3.5" />
-									<span>Search</span>
-								</Button>
-							</form>
-						</search>
-
-						<div className="flex flex-wrap items-center gap-1.5 shrink-0">
-							<Button
-								type="button"
-								variant="outline"
-								size="sm"
-								disabled={isBusy || counts.price_changed === 0}
-								onClick={() => selectOnlyStatus("price_changed")}
-								className="h-8.5 px-2.5 text-xs font-semibold border-amber-500/40 text-amber-700 dark:text-amber-300 hover:bg-amber-500/10 cursor-pointer whitespace-nowrap"
-								title="Select only products with changed prices"
-							>
-								Changed ({counts.price_changed})
-							</Button>
-
-							<Button
-								type="button"
-								variant="outline"
-								size="sm"
-								disabled={isBusy || counts.new === 0}
-								onClick={() => selectOnlyStatus("new")}
-								className="h-8.5 px-2.5 text-xs font-semibold border-emerald-500/40 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/10 cursor-pointer whitespace-nowrap"
-								title="Select only new products"
-							>
-								New ({counts.new})
-							</Button>
-
-							<Button
-								type="button"
-								variant="outline"
-								size="sm"
-								disabled={isBusy || counts.scheme_changes === 0}
-								onClick={selectOnlySchemeChanges}
-								className="h-8.5 px-2.5 text-xs font-semibold border-purple-500/40 text-purple-700 dark:text-purple-300 hover:bg-purple-500/10 cursor-pointer whitespace-nowrap"
-								title="Select only products with new or changed schemes"
-							>
-								Schemes ({counts.scheme_changes})
-							</Button>
-
-							<Button
-								type="button"
-								variant="outline"
-								size="sm"
-								disabled={isBusy || counts.new + counts.price_changed + counts.scheme_changes === 0}
-								onClick={selectNewAndChanged}
-								className="h-8.5 px-2.5 text-xs font-semibold border-primary/40 text-primary hover:bg-primary/10 cursor-pointer whitespace-nowrap"
-								title="Select new, price-changed, and scheme-changed products"
-							>
-								All Changes ({counts.new + counts.price_changed + counts.scheme_changes})
-							</Button>
-
-							{selectedSkus.size > 0 && (
-								<Button
-									type="button"
-									variant="outline"
-									size="icon"
-									disabled={isBusy}
-									onClick={clearSelection}
-									className="size-8.5 text-muted-foreground hover:text-foreground cursor-pointer shrink-0"
-									title={`Clear selection (${selectedSkus.size})`}
-									aria-label="Clear selection"
-								>
-									<X className="size-3.5" />
-								</Button>
-							)}
-
-							<Button
-								type="button"
-								variant="outline"
-								size="icon"
-								disabled={isBusy || parsedRows.length === 0}
-								onClick={() => runDbComparison(parsedRows, targetField)}
-								className="size-8.5 cursor-pointer shrink-0"
-								title="Re-Check DB"
-								aria-label="Re-Check DB"
-							>
-								<RefreshCw className={`size-3.5 ${isComparing ? "animate-spin" : ""}`} />
-							</Button>
+				<Card className="min-w-0 gap-0 py-0">
+					<div className="space-y-4 border-b p-5">
+						<div className="flex flex-wrap items-center justify-between gap-3">
+							<div>
+								<h2 className="font-semibold">Product preview</h2>
+								<p className="text-sm text-muted-foreground">{filteredRows.length} shown &middot; {selectedSkus.size} selected across all filters</p>
+							</div>
 
 							<Button
 								type="button"
 								size="sm"
 								disabled={isBusy || selectedSkus.size === 0}
 								onClick={handleApplySelected}
-								className="h-8.5 px-3.5 text-xs font-bold gap-1.5 cursor-pointer whitespace-nowrap"
+								className="h-9"
 							>
 								{isApplying ? (
 									<>
@@ -890,22 +680,152 @@ export function ExcelProductUploadView() {
 									</>
 								) : (
 									<>
-										<Sparkles className="size-3.5" />
-										Apply Changes ({selectedSkus.size.toLocaleString()})
+										<Check className="size-3.5" />
+										Apply changes ({selectedSkus.size.toLocaleString()})
 									</>
 								)}
 							</Button>
 						</div>
-					</div>
+						<div role="group" aria-label="Filter products" className="flex flex-wrap gap-1 rounded-xl bg-muted p-1">
+							{filters.map(([key, label]) => (
+								<Button key={key} variant="ghost" disabled={isBusy} aria-pressed={activeTab === key}
+									onClick={() => setActiveTab(key)} className="text-muted-foreground aria-pressed:bg-background aria-pressed:text-foreground aria-pressed:shadow-sm">
+									{label} <Badge variant="secondary" className="tabular-nums">{isComparing ? "..." : counts[key]}</Badge>
+								</Button>
+							))}
+						</div>
+						<div className="flex flex-wrap items-center justify-between gap-3">
+							<search className="min-w-0 flex-1 basis-72 max-w-md">
+								<form onSubmit={handleSearchSubmit} className="flex items-center gap-1.5">
+									<div className="relative min-w-0 flex-1">
+										<label htmlFor="excel-preview-search" className="sr-only">
+											Filter uploaded products
+										</label>
+										<Search className="size-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" />
+										<Input
+											id="excel-preview-search"
+											type="search"
+											value={searchInput}
+											onChange={(e) => setSearchInput(e.target.value)}
+											placeholder="Search SKU, name, model..."
+											autoCorrect="off"
+											autoCapitalize="none"
+											spellCheck={false}
+											disabled={isBusy}
+											className="h-8.5 pl-8.5 pr-7 text-xs bg-background"
+										/>
+										{(searchInput || appliedSearchQuery) && (
+											<button
+												type="button"
+												onClick={handleClearSearch}
+												disabled={isBusy}
+												className="absolute right-2 top-1/2 -translate-y-1/2 p-0.5 rounded text-muted-foreground hover:text-foreground cursor-pointer"
+												aria-label="Clear search"
+											>
+												<X className="size-3.5" />
+											</button>
+										)}
+									</div>
+									<Button
+										type="submit"
+										variant="outline"
+										size="sm"
+										disabled={isBusy}
+										className="h-8.5 px-2.5 text-xs font-semibold gap-1 shrink-0 cursor-pointer"
+									>
+										<Search className="size-3.5" />
+										<span>Search</span>
+									</Button>
+								</form>
+							</search>
 
-					{/* Sticky-header accessible table region */}
+							<div className="flex flex-wrap items-center gap-2">
+								<span className="text-sm text-muted-foreground">Select</span>
+								<Button
+									type="button"
+									variant="outline"
+									size="sm"
+									disabled={isBusy || counts.price_changed === 0}
+									onClick={() => selectOnlyStatus("price_changed")}
+									className="h-8.5 px-2.5 text-xs font-semibold border-amber-500/40 text-amber-700 dark:text-amber-300 hover:bg-amber-500/10 cursor-pointer whitespace-nowrap"
+									title="Select only products with changed prices"
+								>
+									Changed ({counts.price_changed})
+								</Button>
+
+								<Button
+									type="button"
+									variant="outline"
+									size="sm"
+									disabled={isBusy || counts.new === 0}
+									onClick={() => selectOnlyStatus("new")}
+									className="h-8.5 px-2.5 text-xs font-semibold border-emerald-500/40 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/10 cursor-pointer whitespace-nowrap"
+									title="Select only new products"
+								>
+									New ({counts.new})
+								</Button>
+
+								<Button
+									type="button"
+									variant="outline"
+									size="sm"
+									disabled={isBusy || counts.scheme_changes === 0}
+									onClick={selectOnlySchemeChanges}
+									className="h-8.5 px-2.5 text-xs font-semibold border-purple-500/40 text-purple-700 dark:text-purple-300 hover:bg-purple-500/10 cursor-pointer whitespace-nowrap"
+									title="Select only products with new or changed schemes"
+								>
+									Schemes ({counts.scheme_changes})
+								</Button>
+
+								<Button
+									type="button"
+									variant="outline"
+									size="sm"
+									disabled={isBusy || counts.new + counts.price_changed + counts.scheme_changes === 0}
+									onClick={selectNewAndChanged}
+									className="h-8.5 px-2.5 text-xs font-semibold border-primary/40 text-primary hover:bg-primary/10 cursor-pointer whitespace-nowrap"
+									title="Select new, price-changed, and scheme-changed products"
+								>
+									All changes
+								</Button>
+
+								{selectedSkus.size > 0 && (
+									<Button
+										type="button"
+										variant="outline"
+										size="icon"
+										disabled={isBusy}
+										onClick={clearSelection}
+										className="size-8.5 text-muted-foreground hover:text-foreground cursor-pointer shrink-0"
+										title={`Clear selection (${selectedSkus.size})`}
+										aria-label="Clear selection"
+									>
+										<X className="size-3.5" />
+									</Button>
+								)}
+
+								<Button
+									type="button"
+									variant="outline"
+									size="icon"
+									disabled={isBusy || parsedRows.length === 0}
+									onClick={() => runDbComparison(parsedRows, targetField)}
+									className="size-8.5 cursor-pointer shrink-0"
+									title="Refresh comparison"
+									aria-label="Refresh comparison"
+								>
+									<RefreshCw className={`size-3.5 ${isComparing ? "animate-spin" : ""}`} />
+								</Button>
+							</div>
+						</div>
+					</div>
 					<div
 						tabIndex={0}
 						role="region"
 						aria-label="Uploaded Excel Products Comparison Table"
 						className="overflow-auto max-h-[560px]"
 					>
-						<table className="w-full text-xs text-left border-collapse">
+						<table className="w-full min-w-[1040px] text-sm text-left border-collapse">
 							<thead className="bg-muted text-muted-foreground font-semibold border-b sticky top-0 z-10">
 								<tr>
 									<th className="py-2.5 px-3 w-10 text-center">
@@ -916,13 +836,13 @@ export function ExcelProductUploadView() {
 											aria-label="Select all filtered products"
 										/>
 									</th>
-									<th className="py-2.5 px-2 w-12 text-center">Img</th>
-									<th className="py-2.5 px-3">Item Code (SKU)</th>
+									<th className="py-2.5 px-2 w-12 text-center"><span className="sr-only">Image</span></th>
+									<th className="py-2.5 px-3">SKU</th>
 									<th className="py-2.5 px-3">Product Name</th>
 									<th className="py-2.5 px-3">Model / Category</th>
 									<th className="py-2.5 px-3 text-right">Current Price</th>
-									<th className="py-2.5 px-3 text-right">Excel Price (CP)</th>
-									<th className="py-2.5 px-3 text-center">Scheme (Qty + Free)</th>
+									<th className="py-2.5 px-3 text-right">File price</th>
+									<th className="py-2.5 px-3 text-center">Buy + free</th>
 									<th className="py-2.5 px-3 text-center">Status</th>
 								</tr>
 							</thead>
@@ -957,7 +877,7 @@ export function ExcelProductUploadView() {
 											<tr
 												key={row.sku}
 												className={`hover:bg-muted/30 transition-colors ${
-													isChecked ? "bg-primary/5" : ""
+													isChecked ? "bg-muted/40" : ""
 												}`}
 											>
 												<td className="py-2.5 px-3 text-center">
@@ -991,27 +911,27 @@ export function ExcelProductUploadView() {
 														</div>
 													)}
 												</td>
-												<td className="py-2.5 px-3 font-mono font-bold text-primary whitespace-nowrap">
+												<td className="py-2.5 px-3 text-xs text-muted-foreground whitespace-nowrap">
 													{row.sku}
 												</td>
 												<td className="py-2.5 px-3">
 													<div className="font-semibold text-foreground">{row.name}</div>
 													{row.urduName && (
-														<div className="text-[11px] text-muted-foreground" dir="rtl">
+														<div className="text-xs text-muted-foreground" dir="rtl">
 															{row.urduName}
 														</div>
 													)}
 												</td>
 												<td className="py-2.5 px-3">
 													<div className="font-medium text-foreground">{row.bikeModel}</div>
-													<div className="text-[10px] text-muted-foreground">{row.category}</div>
+													<div className="text-xs text-muted-foreground">{row.category}</div>
 												</td>
-												<td className="py-2.5 px-3 text-right font-mono text-muted-foreground whitespace-nowrap">
+												<td className="py-2.5 px-3 text-right tabular-nums text-muted-foreground whitespace-nowrap">
 													{row.currentPrice !== null
 														? `Rs. ${row.currentPrice.toLocaleString()}`
 														: "—"}
 												</td>
-												<td className="py-2.5 px-3 text-right font-mono font-bold whitespace-nowrap">
+												<td className="py-2.5 px-3 text-right tabular-nums font-bold whitespace-nowrap">
 													<div className="flex items-center justify-end gap-1.5">
 														{row.status === "price_changed" && (
 															<ArrowRight className="size-3 text-amber-600" />
@@ -1020,7 +940,7 @@ export function ExcelProductUploadView() {
 													</div>
 													{diff !== null && Math.abs(diff) >= 0.01 && (
 														<span
-															className={`text-[10px] font-mono ${
+															className={`text-xs tabular-nums ${
 																diff > 0 ? "text-emerald-600" : "text-rose-600"
 															}`}
 														>
@@ -1032,23 +952,23 @@ export function ExcelProductUploadView() {
 												<td className="py-2.5 px-3 text-center whitespace-nowrap">
 													{row.schemeStatus === "scheme_changed" && row.incomingScheme && row.currentScheme ? (
 														<div className="flex flex-col items-center gap-0.5">
-															<span className="text-[10px] font-mono text-muted-foreground line-through">
+															<span className="text-xs tabular-nums text-muted-foreground line-through">
 																{row.currentScheme.buyQuantity} + {row.currentScheme.freeQuantity}
 															</span>
-															<Badge className="text-[10px] font-mono bg-purple-500/15 text-purple-700 dark:text-purple-300 border border-purple-500/30">
+															<Badge variant="secondary">
 																{row.incomingScheme.buyQuantity} + {row.incomingScheme.freeQuantity} Free
 															</Badge>
 														</div>
 													) : row.schemeStatus === "new_scheme" && row.incomingScheme ? (
-														<Badge className="text-[10px] font-mono bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30">
+														<Badge className="text-xs tabular-nums bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30">
 															+ {row.incomingScheme.buyQuantity} + {row.incomingScheme.freeQuantity} Free
 														</Badge>
 													) : row.schemeStatus === "same_scheme" && row.incomingScheme ? (
-														<span className="text-[11px] font-mono text-muted-foreground">
+														<span className="text-xs tabular-nums text-muted-foreground">
 															{row.incomingScheme.buyQuantity} + {row.incomingScheme.freeQuantity} Free
 														</span>
 													) : row.currentScheme ? (
-														<span className="text-[10px] font-mono text-muted-foreground">
+														<span className="text-xs tabular-nums text-muted-foreground">
 															Keep: {row.currentScheme.buyQuantity} + {row.currentScheme.freeQuantity}
 														</span>
 													) : (
@@ -1057,16 +977,16 @@ export function ExcelProductUploadView() {
 												</td>
 												<td className="py-2.5 px-3 text-center whitespace-nowrap">
 													{row.status === "new" ? (
-														<Badge className="text-[10px] bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30">
-															New Product
+														<Badge className="text-xs bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30">
+															New
 														</Badge>
 													) : row.status === "price_changed" ? (
-														<Badge className="text-[10px] bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/30">
-															Price Changed
+														<Badge className="text-xs bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/30">
+															Changed
 														</Badge>
 													) : (
-														<Badge variant="outline" className="text-[10px] text-muted-foreground">
-															Same Price
+														<Badge variant="outline" className="text-xs text-muted-foreground">
+															Same price
 														</Badge>
 													)}
 												</td>

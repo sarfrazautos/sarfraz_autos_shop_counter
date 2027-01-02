@@ -1,19 +1,11 @@
 "use client";
 
-import React from "react";
 import Link from "next/link";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import {
-	ShoppingCart,
-	Building2,
-	Store,
-	FileText,
-	Eye,
-	Edit2,
-	Trash2,
-	FileDown,
-} from "lucide-react";
+import { Skeleton } from "@/components/ui/skeleton";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { ShoppingCart, Eye, Edit2, Trash2, FileDown } from "lucide-react";
 import type { PurchaseRecord } from "./types";
 import { downloadPurchaseBillPdf } from "@/lib/bill-pdf";
 
@@ -24,196 +16,83 @@ interface PurchaseTableProps {
 	onDeletePurchase?: (purchase: PurchaseRecord) => void;
 }
 
-export function PurchaseTable({
-	purchases,
-	isLoading,
-	onViewDetails,
-	onDeletePurchase,
-}: PurchaseTableProps) {
+export function PaymentBadge({ status }: { status: string }) {
+	const color = status === "Paid"
+		? "bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
+		: status === "Partial" ? "bg-amber-500/10 text-amber-800 dark:text-amber-300" : "";
+	return <Badge variant="secondary" className={color}><span className="size-1.5 rounded-full bg-current" />{status}</Badge>;
+}
+
+export function PurchaseTable({ purchases, isLoading, onViewDetails, onDeletePurchase }: PurchaseTableProps) {
 	if (isLoading) {
 		return (
-			<div className="py-20 text-center text-xs text-muted-foreground space-y-2">
-				<div className="size-6 border-2 border-primary border-t-transparent rounded-full animate-spin mx-auto" />
-				<p>Loading purchase records...</p>
+			<div role="status" aria-label="Loading bills" className="space-y-3 p-4">
+				{Array.from({ length: 5 }, (_, i) => <Skeleton key={i} className="h-12" />)}
 			</div>
 		);
 	}
-
-	if (purchases.length === 0) {
+	if (!purchases.length) {
 		return (
-			<div className="py-16 text-center text-muted-foreground space-y-2">
-				<ShoppingCart className="size-10 mx-auto opacity-30" />
-				<p className="text-sm font-semibold text-foreground">No purchase bills found</p>
-				<p className="text-xs">
-					Upload an Excel bill or enter manual inward purchase to restock inventory.
-				</p>
+			<div className="flex flex-col items-center gap-3 py-14">
+				<ShoppingCart className="size-7 text-muted-foreground" />
+				<p className="text-sm font-medium">No purchase bills found</p>
 			</div>
 		);
 	}
-
 	return (
-		<div className="overflow-x-auto">
-			<table className="w-full text-left text-xs">
-				<thead className="bg-muted/40 text-muted-foreground font-semibold border-b">
-					<tr>
-						<th className="py-2.5 px-3">Invoice / Bill #</th>
-						<th className="py-2.5 px-3">Vendor / Supplier</th>
-						<th className="py-2.5 px-3">Branch & Date</th>
-						<th className="py-2.5 px-3 text-center">Items Received</th>
-						<th className="py-2.5 px-3 text-right">Total Amount</th>
-						<th className="py-2.5 px-3 text-center">Payment Status</th>
-						<th className="py-2.5 px-3 text-right">Actions</th>
-					</tr>
-				</thead>
-				<tbody className="divide-y divide-border">
-					{purchases.map((p) => {
-						const isPaid = p.paymentStatus === "Paid";
-						const isPartial = p.paymentStatus === "Partial";
-						const itemsCount = p.items?.length || 0;
-						const totalUnits = p.items?.reduce(
-							(sum, it) => sum + it.quantity + (it.freeQuantity || 0),
-							0
-						) || 0;
-
-						return (
-							<tr key={p.id} className="hover:bg-muted/30 transition-colors">
-								{/* Invoice # */}
-								<td className="py-3 px-3">
-									<div className="flex items-center gap-2">
-										<FileText className="size-3.5 text-muted-foreground" />
-										<span className="font-mono font-bold text-foreground text-xs">
-											{p.invoiceNumber}
-										</span>
-									</div>
-									<span className="font-mono text-[10px] text-muted-foreground block">
-										{p.id}
-									</span>
-								</td>
-
-								{/* Vendor */}
-								<td className="py-3 px-3">
-									<div className="flex items-center gap-1.5 font-semibold text-foreground text-xs">
-										<Building2 className="size-3 text-muted-foreground" />
-										<span>{p.vendorName}</span>
-									</div>
-									<span className="text-[10px] text-muted-foreground">
-										ID: {p.vendorId}
-									</span>
-								</td>
-
-								{/* Branch & Date */}
-								<td className="py-3 px-3">
-									<div className="flex items-center gap-1 text-xs text-foreground font-medium">
-										<Store className="size-3 text-muted-foreground" />
-										<span>{p.branchShortName || p.branchId}</span>
-									</div>
-									<span className="font-mono text-[10px] text-muted-foreground block">
-										{new Date(p.purchaseDate).toLocaleDateString("en-GB", {
-											day: "2-digit",
-											month: "short",
-											year: "numeric",
-										})}
-									</span>
-								</td>
-
-								{/* Items count & pieces */}
-								<td className="py-3 px-3 text-center">
-									<div className="inline-flex flex-col items-center">
-										<span className="font-mono font-bold text-xs text-foreground">
-											{itemsCount} lines
-										</span>
-										<span className="text-[10px] text-muted-foreground">
-											({totalUnits} pcs total)
-										</span>
-									</div>
-								</td>
-
-								{/* Total Amount & Balance */}
-								<td className="py-3 px-3 text-right">
-									<div className="flex flex-col items-end">
-										<span className="font-mono font-black text-xs text-foreground">
-											Rs. {p.totalAmount.toLocaleString()}
-										</span>
-										{p.balanceDue > 0 && (
-											<span className="text-[10px] font-mono text-rose-600 dark:text-rose-400">
-												Due: Rs. {p.balanceDue.toLocaleString()}
-											</span>
-										)}
-									</div>
-								</td>
-
-								{/* Payment Status */}
-								<td className="py-3 px-3 text-center">
-									<Badge
-										variant="outline"
-										className={`text-[10px] py-0 px-2 font-bold ${
-											isPaid
-												? "border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
-												: isPartial
-												? "border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-300"
-												: "border-rose-500/40 bg-rose-500/10 text-rose-700 dark:text-rose-300"
-										}`}
-									>
-										{p.paymentStatus}
-									</Badge>
-								</td>
-
-								{/* Action Buttons */}
-								<td className="py-3 px-3 text-right">
-									<div className="flex items-center justify-end gap-1.5">
-										<Button
-											type="button"
-											variant="outline"
-											size="xs"
-											onClick={() => onViewDetails(p)}
-											className="h-7 text-[11px] gap-1 cursor-pointer font-semibold hover:bg-primary/10 hover:text-primary hover:border-primary/40"
-										>
-											<Eye className="size-3" />
-											View Bill
-										</Button>
-										<Button
-											type="button"
-											variant="outline"
-											size="xs"
-											onClick={() => downloadPurchaseBillPdf(p)}
-											className="h-7 px-2 text-[11px] gap-1 cursor-pointer font-semibold text-rose-600 border-rose-500/30 hover:bg-rose-500/10 hover:text-rose-700"
-											title="Download Purchase Bill PDF"
-										>
-											<FileDown className="size-3" />
-											PDF
-										</Button>
-										<Link href={`/dashboard/purchases/edit/${encodeURIComponent(p.id)}`}>
-											<Button
-												type="button"
-												variant="outline"
-												size="xs"
-												className="h-7 px-2 text-[11px] gap-1 cursor-pointer font-semibold text-blue-600 border-blue-500/30 hover:bg-blue-500/10 hover:text-blue-700"
-												title="Edit Purchase Bill"
-											>
-												<Edit2 className="size-3" />
-												Edit
-											</Button>
-										</Link>
-										{onDeletePurchase && (
-											<Button
-												type="button"
-												variant="outline"
-												size="xs"
-												onClick={() => onDeletePurchase(p)}
-												className="h-7 px-2 text-[11px] gap-1 cursor-pointer font-semibold text-rose-600 border-rose-500/30 hover:bg-rose-500/10 hover:text-rose-700"
-												title="Delete Purchase Bill & Reverse Stock"
-											>
-												<Trash2 className="size-3" />
-												Delete
-											</Button>
-										)}
-									</div>
-								</td>
-							</tr>
-						);
-					})}
-				</tbody>
-			</table>
-		</div>
+		<Table className="tabular-nums">
+			<TableHeader className="bg-muted/50">
+				<TableRow className="[&_th]:h-11 [&_th]:px-4 [&_th]:text-xs [&_th]:text-muted-foreground">
+					<TableHead>Invoice</TableHead>
+					<TableHead>Vendor</TableHead>
+					<TableHead>Date / branch</TableHead>
+					<TableHead className="text-right">Received</TableHead>
+					<TableHead className="text-right">Total (Rs.)</TableHead>
+					<TableHead className="text-center">Status</TableHead>
+					<TableHead className="text-right">Actions</TableHead>
+				</TableRow>
+			</TableHeader>
+			<TableBody>
+				{purchases.map(p => {
+					const lines = p.items?.length || 0;
+					const units = p.items?.reduce((sum, item) => sum + item.quantity + (item.freeQuantity || 0), 0) || 0;
+					return (
+						<TableRow key={p.id} className="[&_td]:px-4 [&_td]:py-3.5">
+							<TableCell className="min-w-36 max-w-52 whitespace-normal wrap-anywhere">
+								<button type="button" onClick={() => onViewDetails(p)} className="cursor-pointer text-left font-semibold hover:underline">{p.invoiceNumber}</button>
+								<p className="mt-0.5 font-mono text-xs text-muted-foreground">{p.id}</p>
+							</TableCell>
+							<TableCell className="min-w-40 max-w-64 whitespace-normal wrap-anywhere">
+								<p className="font-medium">{p.vendorName}</p>
+								<p className="mt-0.5 font-mono text-xs text-muted-foreground">{p.vendorId}</p>
+							</TableCell>
+							<TableCell>
+								{new Date(p.purchaseDate).toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric" })}
+								<p className="mt-0.5 text-xs text-muted-foreground">{p.branchShortName || p.branchId}</p>
+							</TableCell>
+							<TableCell className="text-right">
+								{units.toLocaleString()} pcs
+								<p className="mt-0.5 text-xs text-muted-foreground">{lines} {lines === 1 ? "line" : "lines"}</p>
+							</TableCell>
+							<TableCell className="text-right">
+								<p className="font-semibold">{p.totalAmount.toLocaleString()}</p>
+								{p.balanceDue > 0 && <p className="mt-0.5 text-xs text-muted-foreground">Due {p.balanceDue.toLocaleString()}</p>}
+							</TableCell>
+							<TableCell className="text-center"><PaymentBadge status={p.paymentStatus} /></TableCell>
+							<TableCell>
+								<div className="flex items-center justify-end gap-1">
+									<Button variant="outline" size="sm" onClick={() => onViewDetails(p)}><Eye />View bill</Button>
+									<Button variant="ghost" size="icon-sm" title="Download bill PDF" aria-label={`Download bill ${p.invoiceNumber}`} onClick={() => downloadPurchaseBillPdf(p)}><FileDown /></Button>
+									<Button variant="ghost" size="icon-sm" title="Edit bill" aria-label={`Edit bill ${p.invoiceNumber}`}
+										render={<Link href={`/dashboard/purchases/edit/${encodeURIComponent(p.id)}`} />}><Edit2 /></Button>
+									{onDeletePurchase && <Button variant="ghost" size="icon-sm" className="text-muted-foreground hover:text-destructive"
+										title="Delete bill and reverse stock" aria-label={`Delete bill ${p.invoiceNumber}`} onClick={() => onDeletePurchase(p)}><Trash2 /></Button>}
+								</div>
+							</TableCell>
+						</TableRow>
+					);
+				})}
+			</TableBody>
+		</Table>
 	);
 }

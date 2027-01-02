@@ -3,14 +3,16 @@ import { correctionFetch } from "@/lib/api/correction";
 
 import React, { useState, useEffect } from "react";
 import { Button } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
+import { Skeleton } from "@/components/ui/skeleton";
 import { Input } from "@/components/ui/input";
 import {
 	Building2,
 	Plus,
 	Search,
-	DollarSign,
+	Wallet,
 	Users,
-	TrendingUp,
+	Receipt,
 	RefreshCw,
 } from "lucide-react";
 import { VendorTable } from "./vendor-table";
@@ -91,118 +93,45 @@ export function VendorView() {
 	};
 
 	return (
-		<div className="space-y-6">
-			{/* Page Header */}
-			<div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-				<div>
-					<div className="flex items-center gap-2">
-						<Building2 className="size-6 text-primary" />
-						<h1 className="font-heading font-black text-xl text-foreground">
-							Suppliers & Vendors
-						</h1>
-					</div>
-					<p className="text-xs text-muted-foreground mt-0.5">
-						Manage spare parts factories, brand distributors, and supplier payment ledgers
-					</p>
+		<div className="@container flex w-full min-w-0 flex-col gap-5 pb-8">
+			<header className="flex flex-wrap items-center justify-between gap-3">
+				<div className="flex items-center gap-3">
+					<div className="grid size-11 place-items-center rounded-xl bg-primary/10 text-primary"><Building2 className="size-6" /></div>
+					<h1 className="text-2xl font-semibold tracking-tight">Vendors</h1>
 				</div>
+				<div className="flex flex-wrap gap-2">
+					<Button variant="outline" render={<Link href="/dashboard/purchases/new" />}><Receipt />New purchase bill</Button>
+					<Button onClick={() => { setVendorToEdit(null); setIsModalOpen(true); }}><Plus />Add vendor</Button>
+				</div>
+			</header>
 
-				<div className="flex items-center gap-2">
-					<Link href="/dashboard/purchases/new">
-						<Button
-							variant="outline"
-							size="sm"
-							className="h-8 text-xs font-semibold gap-1.5 cursor-pointer"
-						>
-							+ Enter Purchase Bill
-						</Button>
-					</Link>
-					<Button
-						size="sm"
-						onClick={() => {
-							setVendorToEdit(null);
-							setIsModalOpen(true);
-						}}
-						className="h-8 text-xs font-bold gap-1.5 cursor-pointer bg-primary text-primary-foreground shadow-xs"
-					>
-						<Plus className="size-3.5" />
-						Add New Vendor
+			<Card className="grid grid-cols-[2fr_3fr] gap-px bg-border py-0 @4xl:grid-cols-[1fr_1.4fr_2.2fr]">
+				<div className="bg-card px-5 py-4">
+					<p className="flex items-center gap-2 text-sm text-muted-foreground"><Users className="size-4 shrink-0" />{term.trim() ? "Matching vendors" : "Total vendors"}</p>
+					{isLoading ? <Skeleton className="mt-1.5 h-7 w-12" /> :
+						<p className="mt-1.5 text-xl font-semibold tabular-nums">{list.data?.pagination.totalCount ?? <>&mdash;</>}</p>}
+				</div>
+				<div className="min-w-0 bg-card px-5 py-4">
+					<p className="flex items-center gap-2 text-sm text-muted-foreground"><Wallet className="size-4 shrink-0" />{term.trim() ? "Payable for matches" : "Total payable"}</p>
+					{isLoading ? <Skeleton className="mt-1.5 h-7 w-28 max-w-full" /> :
+						<p className="mt-1.5 text-xl font-semibold tracking-tight tabular-nums wrap-anywhere">
+							{list.data ? <><span className="text-sm font-medium text-muted-foreground">Rs. </span>{totalPayable.toLocaleString()}</> : <>&mdash;</>}
+						</p>}
+				</div>
+				<div className="col-span-2 flex min-w-0 items-center gap-2 bg-card p-4 @4xl:col-span-1">
+					<div className="relative min-w-0 flex-1">
+						<Search className="pointer-events-none absolute top-2.5 left-3 size-4 text-muted-foreground" />
+						<Input type="search" aria-label="Search vendors" placeholder="Name, contact, phone or city" className="h-9 pl-9"
+							value={searchQuery} onChange={e => setSearchQuery(e.target.value)} />
+					</div>
+					<Button variant="outline" className="h-9" aria-label="Refresh vendors" onClick={fetchVendors} disabled={list.isFetching}>
+						<RefreshCw className={list.isFetching ? "animate-spin" : ""} /><span className="hidden @md:inline">Refresh</span>
 					</Button>
 				</div>
-			</div>
+			</Card>
 
-			{/* KPI Summary Cards */}
-			<div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-				{/* Total Vendors */}
-				<div className="rounded-2xl border bg-card p-4 shadow-2xs space-y-1">
-					<div className="flex items-center justify-between text-muted-foreground">
-						<span className="text-xs font-medium">Registered Suppliers</span>
-						<Users className="size-4 text-primary" />
-					</div>
-					<div className="font-mono font-black text-2xl text-foreground">
-						{list.data?.pagination.totalCount ?? "—"}
-					</div>
-					<p className="text-[11px] text-muted-foreground">Active supply partners</p>
-				</div>
-
-				{/* Total Payable Balance */}
-				<div className="rounded-2xl border bg-card p-4 shadow-2xs space-y-1">
-					<div className="flex items-center justify-between text-muted-foreground">
-						<span className="text-xs font-medium">Total Balance Payable (Dues)</span>
-						<DollarSign className="size-4 text-rose-500" />
-					</div>
-					<div className="font-mono font-black text-2xl text-rose-600 dark:text-rose-400">
-						Rs. {list.data ? totalPayable.toLocaleString() : "—"}
-					</div>
-					<p className="text-[11px] text-muted-foreground">
-						Amount owed across all supplier khatas
-					</p>
-				</div>
-
-				{/* Action / Quick Link */}
-				<div className="rounded-2xl border bg-gradient-to-br from-primary/10 via-card to-card p-4 shadow-2xs space-y-2 flex flex-col justify-between">
-					<div className="flex items-center justify-between text-muted-foreground">
-						<span className="text-xs font-medium text-foreground">Inward Stock Ingestion</span>
-						<TrendingUp className="size-4 text-emerald-500" />
-					</div>
-					<p className="text-[11px] text-muted-foreground">
-						Upload vendor Excel bill or record manual purchase to automatically restock parts.
-					</p>
-					<Link
-						href="/dashboard/purchases/new"
-						className="text-xs font-bold text-primary hover:underline flex items-center gap-1"
-					>
-						Upload Excel or Add Bill →
-					</Link>
-				</div>
-			</div>
-
-			{/* Filter & Search Bar */}
-			<div className="rounded-2xl border bg-card p-3 shadow-2xs flex items-center justify-between gap-3 flex-wrap">
-				<div className="relative flex-1 min-w-[240px]">
-					<Search className="size-4 absolute left-3 top-2.5 text-muted-foreground" />
-					<Input
-						placeholder="Search vendor name, phone, contact person, or city..."
-						value={searchQuery}
-						onChange={(e) => setSearchQuery(e.target.value)}
-						className="pl-9 h-9 text-xs bg-background"
-					/>
-				</div>
-
-				<Button
-					type="button"
-					variant="ghost"
-					size="sm"
-					onClick={fetchVendors}
-					className="h-9 px-3 text-xs text-muted-foreground hover:text-foreground cursor-pointer gap-1.5"
-				>
-					<RefreshCw className="size-3.5" />
-					Refresh
-				</Button>
-			</div>
-
-			{/* Vendor Table Card */}
-			<div className="rounded-2xl border bg-card shadow-xs overflow-hidden">
-				{list.isError && <p role="alert">Unable to load vendors</p>}
+			<Card className="min-w-0 gap-0 py-0">
+				{list.isError ? <p role="alert" className="py-12 text-center">Unable to load vendors. Try refreshing.</p> :
 				<VendorTable
 					vendors={vendors}
 					isLoading={isLoading}
@@ -218,9 +147,9 @@ export function VendorView() {
 						setDeleteError(null);
 						setVendorToDelete(v);
 					}}
-				/>
+				/>}
 				<ReportPager label="Vendors" info={list.data?.pagination} onChange={setPage} />
-			</div>
+			</Card>
 
 			{/* Delete Vendor Confirmation Dialog */}
 			<VendorDeleteDialog

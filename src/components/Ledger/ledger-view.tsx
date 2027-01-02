@@ -56,6 +56,8 @@ import { InvoiceSheet } from "@/components/Orders/invoice-sheet";
 import type { OrderRecord } from "@/components/Orders/types";
 import { CustomerFormDialog } from "@/components/Customers/customer-form-dialog";
 import type { CustomerProfile } from "@/components/Counter/types";
+import { Card } from "@/components/ui/card";
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { CustomerLedgerSkeleton } from "@/components/Skeletons";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -113,10 +115,8 @@ export function LedgerView() {
 	const [invoiceLookupError, setInvoiceLookupError] = useState<string | null>(null);
 	const [fromDate, setFromDate] = useState<string>("");
 	const [toDate, setToDate] = useState<string>("");
-	const [todayLabel, setTodayLabel] = useState<string>("");
 
 	useEffect(() => {
-		setTodayLabel(new Date().toLocaleDateString("en-GB"));
 		const params = new URLSearchParams(window.location.search);
 		const urlCustomerId = params.get("customerId")?.trim();
 		if (urlCustomerId) {
@@ -758,7 +758,7 @@ export function LedgerView() {
 	}
 
 	return (
-		<div className="flex flex-col gap-6 w-full max-w-[1600px] mx-auto pb-16">
+		<div className="@container flex min-w-0 w-full flex-col gap-5 pb-8">
 			{/* NOTICE FLASH */}
 			{notice && (
 				<div className="rounded-xl border border-emerald-500/40 bg-emerald-500/10 text-emerald-800 dark:text-emerald-300 px-4 py-2.5 text-xs font-semibold flex flex-col sm:flex-row sm:items-center justify-between gap-2 shadow-xs animate-in fade-in">
@@ -780,97 +780,52 @@ export function LedgerView() {
 				</div>
 			)}
 
-			{/* LEDGER MODE SWITCHER (CUSTOMER VS VENDOR) */}
-			<div className="flex items-center justify-between gap-3 flex-wrap">
-				<div className="inline-flex items-center p-1 bg-muted rounded-xl border">
-					<button
-						type="button"
-						onClick={() => setLedgerMode("customer")}
-						className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
-							ledgerMode === "customer"
-								? "bg-background text-foreground shadow-2xs"
-								: "text-muted-foreground hover:text-foreground"
-						}`}
-					>
-						<Users className="size-3.5 text-primary" />
-						Customer Ledger
-					</button>
-					<button
-						type="button"
-						onClick={() => setLedgerMode("vendor")}
-						className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
-							ledgerMode === "vendor"
-								? "bg-background text-foreground shadow-2xs"
-								: "text-muted-foreground hover:text-foreground"
-						}`}
-					>
-						<Building2 className="size-3.5 text-emerald-600" />
-						Vendor Ledger
-					</button>
+			<header className="flex flex-wrap items-center justify-between gap-3">
+				<div className="flex items-center gap-3">
+					<div className="grid size-11 place-items-center rounded-xl bg-primary/10 text-primary"><BookOpen className="size-6" /></div>
+					<h1 className="text-2xl font-semibold tracking-tight">{ledgerMode === "customer" ? "Customer ledger" : "Vendor ledger"}</h1>
 				</div>
-			</div>
+				<Tabs value={ledgerMode} onValueChange={value => setLedgerMode(value === "vendor" ? "vendor" : "customer")} className="print:hidden">
+					<TabsList aria-label="Ledger type">
+						<TabsTrigger value="customer"><Users />Customers</TabsTrigger>
+						<TabsTrigger value="vendor"><Building2 />Vendors</TabsTrigger>
+					</TabsList>
+				</Tabs>
+			</header>
 
 			{ledgerMode === "vendor" ? (
 				<VendorLedgerView />
 			) : (
-				<>
-
-			{/* HEADER & SELECTOR BAR */}
-			<div className="rounded-2xl border bg-card p-4 sm:p-5 shadow-xs flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
-				<div className="flex items-center gap-3">
-					<div className="size-11 rounded-xl bg-primary/10 text-primary flex items-center justify-center shrink-0">
-						<BookOpen className="size-6" />
-					</div>
-					<div>
-						<div className="flex items-center gap-2">
-							<h1 className="font-heading text-2xl font-bold tracking-tight text-foreground">
-								Customer Khata & Ledgers
-							</h1>
-							<Badge variant="outline" className="text-[10px] py-0 px-2 font-mono">
-								Live Ledger
-							</Badge>
-						</div>
-						<p className="text-xs text-muted-foreground mt-0.5">
-							Running customer accounts, debit/credit vouchers, opening balances, and statements.
-						</p>
-					</div>
-				</div>
-
-				{/* Salesman Filter + Searchable Autocomplete Customer Selector */}
-				<div className="flex flex-col sm:flex-row sm:items-center gap-3 flex-wrap">
-					{/* Dynamic Salesman / Recovery Officer Filter */}
-					<div className="flex items-center gap-1.5">
-						<UserCheck className="size-4 text-emerald-600 shrink-0" />
-						<select
-							value={selectedSalesman}
-							onChange={(e) => {
-								setSelectedSalesman(e.target.value); setAccountPage(1); setSearchPage(1); setCustomerSearchTerm("");
-								setSelectedCustomerId("");
-							}}
-							className="h-9 px-2.5 text-xs font-semibold rounded-lg border bg-background text-foreground focus:outline-none focus:ring-1 focus:ring-primary cursor-pointer"
-							title="Filter customers by Salesman / Recovery Officer"
-						>
-							<option value="all">All Salesmen ({ledgerData?.accountCount ?? 0})</option>
-							{ledgerData?.staff.map(({ salesman: s, n }) => (
-								<option key={s} value={s}>
-									{s} ({n})
-								</option>
-							))}
-						</select>
-					</div>
-
-					<div className="relative w-full sm:w-72" ref={dropdownRef}>
+			<>
+				<Card className="flex-row flex-wrap items-center gap-3 overflow-visible p-4 print:hidden">
+					<Select value={selectedSalesman} onValueChange={value => {
+						if (!value) return;
+						setSelectedSalesman(value);
+						setAccountPage(1);
+						setCustomerSearchTerm("");
+						setSelectedCustomerId("");
+					}}>
+						<SelectTrigger aria-label="Filter by salesman" className="h-9! w-full sm:w-52">
+							<UserCheck className="size-4 text-muted-foreground" />
+							<SelectValue className="truncate">{selectedSalesman === "all" ? `All salesmen (${ledgerData?.accountCount ?? 0})` : selectedSalesman}</SelectValue>
+						</SelectTrigger>
+						<SelectContent>
+							<SelectItem value="all">All salesmen ({ledgerData?.accountCount ?? 0})</SelectItem>
+							{ledgerData?.staff.map(({ salesman, n }) => <SelectItem key={salesman} value={salesman}>{salesman} ({n})</SelectItem>)}
+						</SelectContent>
+					</Select>
+					<div className="relative min-w-0 flex-[1_1_19rem]" ref={dropdownRef}>
 						<div className="relative flex items-center">
 							<Search className="size-4 text-muted-foreground absolute left-3 pointer-events-none" />
 							<Input
-								value={customerSearchTerm}
+								aria-label="Find customer" value={customerSearchTerm}
 								onChange={(e) => {
 									setCustomerSearchTerm(e.target.value); setSearchPage(1);
 									setIsDropdownOpen(true);
 								}}
 								onFocus={() => setIsDropdownOpen(true)}
 								placeholder={currentAccount.id !== "none" ? `Selected: ${currentAccount.name}` : "Type customer name, route, or ID..."}
-								className="h-9 pl-9 pr-14 text-xs font-semibold bg-background"
+								className="h-9 pl-9 pr-16 bg-background"
 							/>
 							<div className="absolute right-2 flex items-center gap-1">
 								{isLoading && (
@@ -907,9 +862,9 @@ export function LedgerView() {
 								{accounts.length === 0 ? (
 									<div className="p-4 text-center space-y-2">
 										<Users className="size-5 text-muted-foreground mx-auto mb-1" />
-										<p className="text-xs font-bold text-foreground">No Customer Khata Accounts</p>
+										<p className="text-xs font-bold text-foreground">No customers found</p>
 										<p className="text-[11px] text-muted-foreground leading-normal">
-											The database is starting fresh from zero. Accounts will appear here automatically when customer invoices or accounts are created.
+											Try another salesman or add a customer.
 										</p>
 										<Button
 											type="button"
@@ -921,7 +876,7 @@ export function LedgerView() {
 											className="h-7 px-3 text-xs gap-1.5 bg-primary text-primary-foreground font-semibold"
 										>
 											<UserPlus className="size-3" />
-											+ Register Customer
+											Add customer
 										</Button>
 									</div>
 								) : suggestions.isLoading || suggestions.isError ? (
@@ -980,43 +935,15 @@ export function LedgerView() {
 						)}
 					</div>
 
-					<Button
-						type="button"
-						size="sm"
-						onClick={() => setIsAddCustomerOpen(true)}
-						className="h-9 px-3.5 gap-1.5 bg-primary text-primary-foreground font-bold text-xs cursor-pointer shadow-xs shrink-0"
-					>
-						<UserPlus className="size-3.5" />
-						+ New Customer
-					</Button>
-
-					<div className="flex items-center gap-2">
-						<Button
-							size="sm"
-							disabled={!hasSelectedAccount}
-							onClick={() => setIsRecoveryOpen(true)}
-							className="h-9 px-3 gap-1.5 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs cursor-pointer shadow-xs disabled:opacity-50"
-						>
-							<Plus className="size-3.5" />
-							Record Recovery
-						</Button>
-
-						<Button
-							size="sm"
-							variant="outline"
-							disabled={!hasSelectedAccount}
-							onClick={() => {
-								setNewOpeningBal(currentAccount.openingBalance);
-								setIsOpeningBalOpen(true);
-							}}
-							className="h-9 px-3 gap-1.5 text-xs font-semibold cursor-pointer disabled:opacity-50"
-						>
-							<PlusCircle className="size-3.5 text-muted-foreground" />
-							Opening Bal
-						</Button>
+					<div className="flex flex-wrap gap-2">
+						<Button variant="outline" className="h-9" onClick={() => setIsAddCustomerOpen(true)}><UserPlus />New customer</Button>
+						<Button variant="outline" className="h-9" disabled={!hasSelectedAccount} onClick={() => {
+							setNewOpeningBal(currentAccount.openingBalance);
+							setIsOpeningBalOpen(true);
+						}}><PlusCircle />Opening balance</Button>
+						<Button className="h-9" disabled={!hasSelectedAccount} onClick={() => setIsRecoveryOpen(true)}><Plus />Record recovery</Button>
 					</div>
-				</div>
-			</div>
+				</Card>
 
 			{/* SALESMAN COMBINED RECOVERY SHEET (Shown when a specific Salesman is filtered) */}
 			{selectedSalesman !== "all" && salesmanFilteredAccounts.length > 0 && (
@@ -1026,14 +953,14 @@ export function LedgerView() {
 							<div className="flex items-center gap-2">
 								<UserCheck className="size-4 text-emerald-600" />
 								<h3 className="text-sm font-bold text-foreground">
-									Salesman Recovery Sheet: {selectedSalesman}
+									Recovery sheet &middot; {selectedSalesman}
 								</h3>
 								<Badge variant="secondary" className="text-[10px] font-mono">
 									{ledgerData?.accountPagination.totalCount} Customers
 								</Badge>
 							</div>
 							<p className="text-xs text-muted-foreground mt-0.5">
-								Total Receivable across all assigned parties:{" "}
+								Total receivable{" "}
 								<strong className="text-emerald-700 dark:text-emerald-400 font-mono">
 									Rs. {salesmanTotalReceivable.toLocaleString()}
 								</strong>
@@ -1046,20 +973,20 @@ export function LedgerView() {
 								size="sm"
 								variant="outline"
 								onClick={handleWhatsAppSalesmanSheet}
-								className="h-8 px-3 gap-1.5 border-emerald-600/30 text-emerald-700 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-950/30 hover:bg-emerald-100 text-xs font-semibold cursor-pointer"
+								className="h-8"
 							>
 								<MessageCircle className="size-3.5 text-emerald-600" />
-								WhatsApp Salesman Sheet
+								WhatsApp
 							</Button>
 							<Button
 								type="button"
 								size="sm"
 								variant="outline"
 								onClick={handlePrintSalesmanSheet}
-								className="h-8 px-3 gap-1.5 text-xs font-semibold cursor-pointer"
+								className="h-8"
 							>
 								<Printer className="size-3.5" />
-								Print Salesman Sheet
+								Print
 							</Button>
 						</div>
 					</div>
@@ -1132,32 +1059,18 @@ export function LedgerView() {
 
 			{/* CUSTOMER PROFILE & TRANSACTIONS TABLE */}
 			{!hasSelectedAccount ? (
-				<div className="rounded-2xl border bg-card p-12 text-center space-y-4 shadow-xs">
-					<div className="size-14 rounded-2xl bg-primary/10 text-primary flex items-center justify-center mx-auto">
-						<BookOpen className="size-7" />
-					</div>
-					<div className="space-y-1">
-						<h3 className="text-base font-bold text-foreground">Customer Khata Ledger Starting From Zero</h3>
-						<p className="text-xs text-muted-foreground max-w-md mx-auto leading-relaxed">
-							All static mock names, customer accounts, and dummy vouchers have been completely cleared. When you register a new customer or bill credit orders in the Counter POS, their running ledger, vouchers, and statements will appear here automatically.
-						</p>
-					</div>
-					<Button
-						type="button"
-						onClick={() => setIsAddCustomerOpen(true)}
-						className="h-9 px-4 text-xs font-semibold gap-1.5 bg-primary text-primary-foreground shadow-xs cursor-pointer mx-auto"
-					>
-						<UserPlus className="size-3.5" />
-						+ Register New Customer Account
-					</Button>
-				</div>
+				<Card className="items-center gap-3 py-12 text-center">
+					<BookOpen className="size-7 text-muted-foreground" />
+					<h2 className="font-semibold">Select a customer to view their statement</h2>
+					<Button variant="outline" onClick={() => setIsAddCustomerOpen(true)}><UserPlus />New customer</Button>
+				</Card>
 			) : (
 				<>
-					{/* CUSTOMER PROFILE HEADER CARD */}
-					<div className="rounded-2xl border bg-gradient-to-r from-card to-muted/20 p-5 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-4">
+					<Card className="gap-0 py-0">
+					<div className="flex flex-wrap items-center justify-between gap-4 border-b p-5">
 						<div className="space-y-1.5">
 							<div className="flex items-center gap-2.5 flex-wrap">
-								<h2 className="text-xl font-heading font-black text-foreground">
+								<h2 className="text-xl font-semibold tracking-tight wrap-anywhere">
 									{currentAccount.name}
 								</h2>
 								<Badge variant="secondary" className="text-xs font-bold font-mono">
@@ -1165,14 +1078,14 @@ export function LedgerView() {
 								</Badge>
 								{(currentAccount.defaultDiscountPercent || 0) > 0 && (
 									<Badge className="text-xs font-bold font-mono bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 border border-emerald-500/30">
-										Default Discount: {currentAccount.defaultDiscountPercent}%
+										Discount {currentAccount.defaultDiscountPercent}%
 									</Badge>
 								)}
 							</div>
 							<div className="flex flex-wrap items-center gap-4 text-xs text-muted-foreground">
 								<span className="flex items-center gap-1.5 font-medium">
 									<MapPin className="size-3.5 text-primary" />
-									Route: <strong className="text-foreground">{currentAccount.route}</strong> ({currentAccount.city})
+									<strong className="text-foreground">{currentAccount.route}</strong> ({currentAccount.city})
 								</span>
 								<span className="flex items-center gap-1.5 font-medium">
 									<UserCheck className="size-3.5 text-emerald-600" />
@@ -1185,12 +1098,12 @@ export function LedgerView() {
 							</div>
 						</div>
 
-						<div className="flex items-center gap-2 shrink-0 flex-wrap">
+						<div className="flex items-center gap-2 flex-wrap print:hidden">
 							<Button
 								variant="outline"
 								size="sm"
 								onClick={() => openEditCustomer(currentAccount)}
-								className="h-8 px-3 gap-1.5 text-xs font-semibold cursor-pointer"
+								className="h-8"
 							>
 								<Edit2 className="size-3.5 text-primary" />
 								Edit Customer
@@ -1199,140 +1112,84 @@ export function LedgerView() {
 								variant="outline"
 								size="sm"
 								onClick={handleDownloadPdf}
-								className="h-8 px-3 gap-1.5 border-rose-600/30 text-rose-700 dark:text-rose-400 bg-rose-50 dark:bg-rose-950/30 hover:bg-rose-100 text-xs font-semibold cursor-pointer"
+								className="h-8"
 							>
 								<Download className="size-3.5 text-rose-600" />
-								Download PDF
+								PDF
 							</Button>
 							<Button
 								variant="outline"
 								size="sm"
 								disabled={!statement.data} onClick={handleWhatsAppStatement}
-								className="h-8 px-3 gap-1.5 border-emerald-600/30 text-emerald-700 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-950/30 hover:bg-emerald-100 text-xs font-semibold cursor-pointer"
+								className="h-8"
 							>
 								<MessageCircle className="size-3.5 text-emerald-600" />
-								WhatsApp Statement
+								WhatsApp
 							</Button>
 							<Button
 								variant="outline"
 								size="sm"
 								onClick={() => window.print()}
-								className="h-8 px-3 gap-1.5 text-xs font-semibold cursor-pointer"
+								className="h-8"
 							>
 								<Printer className="size-3.5" />
-								Print Ledger
+								Print
 							</Button>
 						</div>
 					</div>
 
-					{/* 4 KPI SUMMARY CARDS */}
-					<div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-						{/* Opening Balance */}
-						<div className="rounded-2xl border bg-card p-4 shadow-xs space-y-1">
-							<span className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground block">
-								Opening Balance (Old Dues)
-							</span>
-							<div className="flex items-baseline justify-between">
-								<span className="text-2xl font-mono font-black text-foreground">
-									Rs. {currentAccount.openingBalance.toLocaleString()}
-								</span>
-								<Badge variant="outline" className="text-[10px] font-mono">
-									Brought Forward
-								</Badge>
-							</div>
-							<p className="text-[11px] text-muted-foreground">Historical debt from old ledger book</p>
+					<div className="grid grid-cols-1 gap-px bg-border @sm:grid-cols-2 @4xl:grid-cols-4">
+							{[
+								{ label: "Opening balance", value: currentAccount.openingBalance, icon: BookOpen },
+								{ label: "Total debits", value: statement.data && totalDebits, icon: ArrowUpRight },
+								{ label: "Total credits", value: statement.data && totalCredits, icon: ArrowDownLeft },
+								{ label: "Current balance", value: currentAccount.currentBalance, icon: CreditCard, current: true },
+							].map(({ label, value, icon: Icon, current }) => (
+								<div key={label} className="min-w-0 bg-card px-5 py-4">
+									<div className="flex items-center gap-2 text-sm text-muted-foreground">
+										<Icon className={cn("size-4", current && "text-primary")} />{label}
+									</div>
+									<p className="mt-1.5 text-xl font-semibold tracking-tight tabular-nums wrap-anywhere">
+										{value == null ? <>&mdash;</> : <><span className="text-sm font-medium text-muted-foreground">Rs.</span> {value.toLocaleString()}</>}
+									</p>
+									{current && currentAccount.creditLimit > 0 && (
+										<div className="mt-2 flex items-center gap-2 text-xs text-muted-foreground">
+											<div className="h-1.5 flex-1 overflow-hidden rounded-full bg-muted">
+												<div className="h-full rounded-full bg-primary" style={{ width: `${creditPercent}%` }} />
+											</div>
+											{creditPercent}% of limit
+										</div>
+									)}
+								</div>
+							))}
 						</div>
-
-						{/* Total Invoiced (Debits) */}
-						<div className="rounded-2xl border bg-card p-4 shadow-xs space-y-1">
-							<span className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground block">
-								Account debits (+)
-							</span>
-							<div className="flex items-baseline justify-between">
-								<span className="text-2xl font-mono font-black text-rose-600 dark:text-rose-400">
-									Rs. {statement.data ? totalDebits.toLocaleString() : "—"}
-								</span>
-								<ArrowUpRight className="size-4 text-rose-600" />
-							</div>
-							<p className="text-[11px] text-muted-foreground">Invoices and payouts</p>
-						</div>
-
-						{/* Total Recovered (Credits) */}
-						<div className="rounded-2xl border bg-card p-4 shadow-xs space-y-1">
-							<span className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground block">
-								Account credits (-)
-							</span>
-							<div className="flex items-baseline justify-between">
-								<span className="text-2xl font-mono font-black text-emerald-600 dark:text-emerald-400">
-									Rs. {statement.data ? totalCredits.toLocaleString() : "—"}
-								</span>
-								<ArrowDownLeft className="size-4 text-emerald-600" />
-							</div>
-							<p className="text-[11px] text-muted-foreground">Includes returns and adjustments</p>
-						</div>
-
-						{/* Net Outstanding Balance */}
-						<div className="rounded-2xl border-2 border-primary/30 bg-primary/5 p-4 shadow-xs space-y-1">
-							<div className="flex items-center justify-between">
-								<span className="text-[11px] font-bold uppercase tracking-wider text-primary block">
-									Net Outstanding Balance
-								</span>
-								<Badge variant="destructive" className="text-[10px] font-mono">
-									{creditPercent}% Limit
-								</Badge>
-							</div>
-							<div className="flex items-baseline justify-between">
-								<span className="text-2xl sm:text-3xl font-mono font-black text-foreground">
-									Rs. {currentAccount.currentBalance.toLocaleString()}
-								</span>
-							</div>
-							<div className="w-full bg-muted rounded-full h-1.5 mt-2 overflow-hidden">
-								<div
-									className={`h-full rounded-full ${
-										creditPercent > 80 ? "bg-rose-500" : "bg-primary"
-									}`}
-									style={{ width: `${creditPercent}%` }}
-								/>
-							</div>
-						</div>
-					</div>
+					</Card>
 
 					{/* LEDGER TRANSACTIONS STATEMENT */}
 					<div className="rounded-2xl border bg-card shadow-xs overflow-hidden flex flex-col">
-						{/* Filter toolbar */}
-						<div className="p-4 border-b bg-muted/20 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-							<div className="flex items-center gap-2 flex-wrap">
+						<div className="flex flex-wrap items-center justify-between gap-3 border-b p-4">
+							<div className="flex items-center gap-2">
 								<FileText className="size-4 text-primary" />
-								<h3 className="font-heading font-bold text-sm text-foreground">
-									Account Transaction Ledger
-								</h3>
-								<span className="text-xs text-muted-foreground">
-									({statement.data?.pagination.totalCount ?? 0} vouchers recorded)
-								</span>
-								{todayLabel && (
-									<Badge variant="outline" className="text-[11px] font-mono">
-										Today: {todayLabel}
-									</Badge>
-								)}
+								<h2 className="font-semibold">Transactions</h2>
+								{statement.data && <Badge variant="secondary">{statement.data.pagination.totalCount}</Badge>}
 							</div>
-
-							<div className="flex items-center gap-2 flex-wrap">
+							<div className="flex flex-wrap items-center gap-3">
 								<div className="flex items-center gap-1.5">
 									<span className="text-[11px] font-semibold text-muted-foreground">From</span>
 									<Input
 										type="date"
-										value={fromDate}
+										aria-label="From date" value={fromDate}
 										onChange={(e) => { setFromDate(e.target.value); setPage(1) }}
-										className="h-8 text-xs font-mono bg-background w-34"
+										className="h-9 w-40 bg-background"
 									/>
 								</div>
 								<div className="flex items-center gap-1.5">
 									<span className="text-[11px] font-semibold text-muted-foreground">To</span>
 									<Input
 										type="date"
-										value={toDate}
+										aria-label="To date" value={toDate}
 										onChange={(e) => { setToDate(e.target.value); setPage(1) }}
-										className="h-8 text-xs font-mono bg-background w-34"
+										className="h-9 w-40 bg-background"
 									/>
 								</div>
 								{(fromDate || toDate) && (
@@ -1354,8 +1211,8 @@ export function LedgerView() {
 									<Input
 										value={searchFilter}
 										onChange={(e) => { setSearchFilter(e.target.value); setPage(1) }}
-										placeholder="Search voucher # or note..."
-										className="h-8 text-xs pl-8 bg-background"
+										aria-label="Search transactions" placeholder="Voucher or note"
+										className="h-9 pl-8 bg-background"
 									/>
 								</div>
 							</div>
@@ -1379,39 +1236,35 @@ export function LedgerView() {
 						)}
 
 						<div className="overflow-x-auto">
-							<table className="w-full text-left text-xs">
-								<thead className="bg-muted/40 text-muted-foreground font-semibold border-b">
+							<table className="w-full text-left text-sm tabular-nums">
+								<thead className="border-b bg-muted/50 text-xs text-muted-foreground [&_th]:whitespace-nowrap [&_th]:px-3.5 [&_th]:py-3 [&_th]:font-medium">
 									<tr>
-										<th className="py-2.5 px-3.5">Date</th>
-										<th className="py-2.5 px-2.5 text-center">Days</th>
-										<th className="py-2.5 px-3.5">Voucher / Bill #</th>
-										<th className="py-2.5 px-3.5">Transaction Type</th>
-										<th className="py-2.5 px-3.5 min-w-[220px]">Particulars / Details</th>
-										<th className="py-2.5 px-3.5">Salesman / Cashier</th>
-										<th className="py-2.5 px-3.5 text-right text-rose-600">Debit (Dr)</th>
-										<th className="py-2.5 px-3.5 text-right text-emerald-600">Credit (Cr)</th>
-										<th className="py-2.5 px-3.5 text-right font-mono font-bold">Balance (Rs.)</th>
-										<th className="py-2.5 px-2 text-center w-10"></th>
+										<th>Date</th>
+										<th>Voucher</th>
+										<th className="min-w-48">Details</th>
+										<th>Staff</th>
+										<th className="text-right">Debit (Rs.)</th>
+										<th className="text-right">Credit (Rs.)</th>
+										<th className="text-right">Balance (Rs.)</th>
+										<th className="w-10"><span className="sr-only">Actions</span></th>
 									</tr>
 								</thead>
 								<tbody className="divide-y divide-border">
 									{statement.isLoading || statement.isError ? (
-										<tr><td colSpan={10} className="p-4 text-center">{statement.isError ? "Unable to load statement" : "Loading statement..."}</td></tr>
+										<tr><td colSpan={8} className="p-4 text-center">{statement.isError ? "Unable to load statement" : "Loading statement..."}</td></tr>
 									) : filteredTransactions.length === 0 ? (
 										<tr>
-											<td colSpan={10} className="py-12 text-center text-muted-foreground text-xs">
-												No transaction vouchers recorded for this customer account.
+											<td colSpan={8} className="py-12 text-center text-muted-foreground text-xs">
+												No transactions to show.
 											</td>
 										</tr>
 									) : (
 										filteredTransactions.map((tx) => {
 											const daysInfo = getDaysAgoInfo(tx.date);
 											return (
-											<tr key={tx.id} className="hover:bg-muted/30 transition-colors font-mono">
+											<tr key={tx.id} className="hover:bg-muted/30 transition-colors">
 												<td className="py-3 px-3.5 font-sans font-medium text-foreground whitespace-nowrap">
-													{tx.date}
-												</td>
-												<td className="py-3 px-2.5 text-center whitespace-nowrap">
+													<div>{tx.date}</div>
 													{daysInfo ? (
 														<span
 															className={cn(
@@ -1427,7 +1280,7 @@ export function LedgerView() {
 														<span className="text-muted-foreground">—</span>
 													)}
 												</td>
-												<td className="py-3 px-3.5 font-bold text-foreground whitespace-nowrap">
+												<td className="py-3 px-3.5 font-medium text-foreground whitespace-nowrap">
 													<div className="flex items-center gap-1.5">
 														<span>{tx.voucherNo}</span>
 														{tx.type === "Sale Invoice" && (
@@ -1478,35 +1331,22 @@ export function LedgerView() {
 															</button>
 														)}
 													</div>
+												<div className="mt-1 text-xs font-normal text-muted-foreground">{tx.type}</div>
 												</td>
-												<td className="py-3 px-3.5 font-sans whitespace-nowrap">
-													<Badge
-														variant="outline"
-														className={`text-[10px] font-semibold ${
-															tx.type === "Opening Balance"
-																? "bg-slate-100 text-slate-800 dark:bg-slate-800 dark:text-slate-200"
-																: tx.type === "Sale Invoice"
-																? "bg-rose-50 text-rose-700 border-rose-300 dark:bg-rose-950/40 dark:text-rose-300"
-																: "bg-emerald-50 text-emerald-700 border-emerald-300 dark:bg-emerald-950/40 dark:text-emerald-300"
-														}`}
-													>
-														{tx.type}
-													</Badge>
-												</td>
-												<td className="py-3 px-3.5 font-sans text-muted-foreground">
+												<td className="py-3 px-3.5 wrap-anywhere text-muted-foreground">
 													{tx.description}
 												</td>
 												<td className="py-3 px-3.5 font-sans text-muted-foreground whitespace-nowrap">
 													{tx.collectorOrCashier || "—"}
 												</td>
-												<td className="py-3 px-3.5 text-right font-bold text-rose-600 dark:text-rose-400">
-													{tx.debit > 0 ? `Rs. ${tx.debit.toLocaleString()}` : "—"}
+												<td className="py-3 px-3.5 text-right font-medium">
+													{tx.debit > 0 ? tx.debit.toLocaleString() : "—"}
 												</td>
-												<td className="py-3 px-3.5 text-right font-bold text-emerald-600 dark:text-emerald-400">
-													{tx.credit > 0 ? `Rs. ${tx.credit.toLocaleString()}` : "—"}
+												<td className="py-3 px-3.5 text-right font-medium text-emerald-700 dark:text-emerald-400">
+													{tx.credit > 0 ? tx.credit.toLocaleString() : "—"}
 												</td>
-												<td className="py-3 px-3.5 text-right font-black text-foreground text-sm">
-													Rs. {tx.balance.toLocaleString()}
+												<td className="py-3 px-3.5 text-right font-semibold text-foreground">
+													{tx.balance.toLocaleString()}
 												</td>
 												<td className="py-3 px-2 text-center">
 													{!tx.id.startsWith("HIST-ORD-") &&
@@ -1531,18 +1371,7 @@ export function LedgerView() {
 						</div>
 
 						<ReportPager label="Customer statement" info={statement.data?.pagination} onChange={setPage} />
-						{/* Table Footer */}
-						<div className="p-4 border-t bg-muted/15 flex flex-col sm:flex-row sm:items-center justify-between text-xs font-semibold gap-2">
-							<span className="text-muted-foreground">
-								Showing running ledger for <strong>{currentAccount.name}</strong>
-							</span>
-							<div className="flex items-center gap-6 font-mono">
-								<span>Account debits: <strong className="text-rose-600 font-bold">Rs. {statement.data ? totalDebits.toLocaleString() : "—"}</strong></span>
-								<span>Account credits: <strong className="text-emerald-600 font-bold">Rs. {statement.data ? totalCredits.toLocaleString() : "—"}</strong></span>
-								<span>Current Dues: <strong className="text-foreground font-black text-sm">Rs. {currentAccount.currentBalance.toLocaleString()}</strong></span>
-							</div>
 						</div>
-					</div>
 				</>
 			)}
 

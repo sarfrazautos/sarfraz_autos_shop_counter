@@ -1,6 +1,7 @@
 "use client";
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Button } from "@/components/ui/button";
 import type { CashRegisterData } from "./cash-register-view";
 
@@ -49,18 +50,18 @@ export function FinancialHistory({ date, download }: { date: string; download: (
   });
   return <section className="rounded-2xl border bg-card p-5 space-y-3">
     <div className="flex flex-wrap gap-2 items-center">
-      <h3 className="font-bold text-sm mr-auto">History · {date}</h3>
-      {["closings", "corrections"].map(tab => <Button type="button" size="sm" key={tab}
-        variant={view === tab ? "default" : "outline"} onClick={() => { setView(tab); setPage(1); }}>
-        {tab === "closings" ? "Saved closings" : "Financial corrections"}
-      </Button>)}
+      <h3 className="mr-auto text-base font-semibold">Register history <span className="ml-1 text-sm font-normal text-muted-foreground">{date}</span></h3>
+      <Tabs value={view} onValueChange={tab => { setView(String(tab)); setPage(1); }}>
+        <TabsList aria-label="Register history">
+          <TabsTrigger value="closings">Closings</TabsTrigger>
+          <TabsTrigger value="corrections">Corrections</TabsTrigger>
+        </TabsList>
+      </Tabs>
     </div>
-    <p className="text-xs text-muted-foreground">{view === "closings"
-      ? "Each close and reopening for the selected register date. Earlier days may only have a summary."
-      : "Changes made on the selected date, including corrections to older bills. Times are Pakistan time."}</p>
+    {view === "corrections" && <p className="text-xs text-muted-foreground">Changes made on this date, including older bills. Times shown in Pakistan time.</p>}
     {history.isLoading && <p>Loading history…</p>}
     {history.isError && <Button onClick={() => history.refetch()}>Could not load history. Retry</Button>}
-    {history.data?.rows.length === 0 && <p className="text-sm">No entries for this date.</p>}
+    {history.data?.rows.length === 0 && <p className="text-sm text-muted-foreground">No entries for this date.</p>}
     {history.data?.rows.map(row => {
       const report = row.snapshot;
       const session = report?.session;

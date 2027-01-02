@@ -4,34 +4,35 @@ import { correctionFetch } from "@/lib/api/correction";
 import React, { useState, useEffect } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Card } from "@/components/ui/card";
+import { Skeleton } from "@/components/ui/skeleton";
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog";
+import { AlertDialog, AlertDialogContent, AlertDialogHeader, AlertDialogTitle, AlertDialogDescription, AlertDialogFooter, AlertDialogCancel } from "@/components/ui/alert-dialog";
+import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from "@/components/ui/select";
+import { Table, TableHeader, TableHead, TableBody, TableRow, TableCell } from "@/components/ui/table";
 import { Badge } from "@/components/ui/badge";
 import { BRAND_HEADER_WITH_BRANCH } from "@/lib/branch-config";
 import {
 	ShoppingCart,
 	Plus,
 	Search,
-	DollarSign,
+	Wallet,
 	Store,
-	FileSpreadsheet,
+	Receipt,
 	RefreshCw,
-	X,
 	ExternalLink,
 	Paperclip,
-	Zap,
-	Gift,
 	PackagePlus,
 	Trash2,
 	Loader2,
-	AlertTriangle,
 	Download,
 	FileDown,
 } from "lucide-react";
 import { toast } from "sonner";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { PurchaseTable } from "./purchase-table";
+import { PaymentBadge, PurchaseTable } from "./purchase-table";
 import type { PurchaseRecord } from "./types";
-import { BRANCHES } from "@/components/Counter/types";
 import { downloadPurchaseBillPdf } from "@/lib/bill-pdf";
 
 export function PurchasesView() {
@@ -46,10 +47,10 @@ export function PurchasesView() {
 	const [totalPages, setTotalPages] = useState(1);
 	const [totals, setTotals] = useState({ amount: 0, due: 0 });
 	const [totalCount, setTotalCount] = useState(0);
-	const [todayLabel, setTodayLabel] = useState("");
+	const [loadError, setLoadError] = useState(false);
+	const requestVersion = React.useRef(0);
 
 	useEffect(() => {
-		setTodayLabel(new Date().toLocaleDateString("en-GB"));
 		if (typeof window !== "undefined" && new URLSearchParams(window.location.search).get("fromReorder") === "true") {
 			router.replace("/dashboard/purchases/new?fromReorder=true");
 		}
@@ -97,9 +98,12 @@ export function PurchasesView() {
 	};
 
 	const fetchPurchases = async () => {
+		const version = ++requestVersion.current;
 		setIsLoading(true);
+		setLoadError(false);
 		try {
 			const data = await readPage(page);
+			if (version !== requestVersion.current) return;
 			if (data.purchases) {
 				setPurchases(data.purchases);
 			}
@@ -109,9 +113,10 @@ export function PurchasesView() {
 				setTotalCount(Number(data.pagination.totalCount || 0));
 			}
 		} catch (err) {
+			if (version === requestVersion.current) setLoadError(true);
 			console.error("Failed to fetch purchases:", err);
 		} finally {
-			setIsLoading(false);
+			if (version === requestVersion.current) setIsLoading(false);
 		}
 	};
 
@@ -188,444 +193,156 @@ export function PurchasesView() {
 
 
 	return (
-		<div className="space-y-6">
-			{/* Page Header */}
-			<div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-				<div>
-					<div className="flex items-center gap-2">
-						<ShoppingCart className="size-6 text-primary" />
-						<h1 className="font-heading font-black text-xl text-foreground">
-							Purchasing & Inward Stock
-						</h1>
-						{todayLabel && (
-							<Badge variant="outline" className="text-[11px] font-mono">
-								Today: {todayLabel}
-							</Badge>
-						)}
-					</div>
-					<p className="text-xs text-muted-foreground mt-0.5">
-						Vendor bills, factory invoices, Excel stock imports, and supplier accounts
-					</p>
+		<div className="@container flex min-w-0 w-full flex-col gap-5 pb-8">
+			<header className="flex flex-wrap items-center justify-between gap-3">
+				<div className="flex items-center gap-3">
+					<div className="grid size-11 place-items-center rounded-xl bg-primary/10 text-primary"><ShoppingCart className="size-6" /></div>
+					<h1 className="text-2xl font-semibold tracking-tight">Purchase bills</h1>
 				</div>
-
-				<div className="flex items-center gap-2">
-					<Link href="/dashboard/vendors">
-						<Button
-							variant="outline"
-							size="sm"
-							className="h-8 text-xs font-semibold gap-1.5 cursor-pointer"
-						>
-							Manage Vendors
-						</Button>
-					</Link>
-					<Link href="/dashboard/purchases/new">
-						<Button
-							size="sm"
-							className="h-8 text-xs font-bold gap-1.5 cursor-pointer bg-primary text-primary-foreground shadow-xs"
-						>
-							<Plus className="size-3.5" />
-							Enter Purchase Bill / Excel
-						</Button>
-					</Link>
-				</div>
-			</div>
-
-			{/* KPI Summary Cards */}
-			<div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-				{/* Total Purchases Recorded */}
-				<div className="rounded-2xl border bg-card p-4 shadow-2xs space-y-1">
-					<div className="flex items-center justify-between text-muted-foreground">
-						<span className="text-xs font-medium">Recorded Purchase Invoices</span>
-						<ShoppingCart className="size-4 text-primary" />
-					</div>
-					<div className="font-mono font-black text-2xl text-foreground">
-						{totalCount}
-					</div>
-					<p className="text-[11px] text-muted-foreground">Matching bills</p>
-				</div>
-
-				{/* Total Purchase Spending */}
-				<div className="rounded-2xl border bg-card p-4 shadow-2xs space-y-1">
-					<div className="flex items-center justify-between text-muted-foreground">
-						<span className="text-xs font-medium">Total Purchases Value</span>
-						<DollarSign className="size-4 text-emerald-500" />
-					</div>
-					<div className="font-mono font-black text-2xl text-emerald-600 dark:text-emerald-400">
-						Rs. {totals.amount.toLocaleString()}
-					</div>
-					<p className="text-[11px] text-muted-foreground">Cumulative inward inventory value</p>
-				</div>
-
-				{/* Total Due to Suppliers */}
-				<div className="rounded-2xl border bg-card p-4 shadow-2xs space-y-1">
-					<div className="flex items-center justify-between text-muted-foreground">
-						<span className="text-xs font-medium">Outstanding on original bills</span>
-						<DollarSign className="size-4 text-rose-500" />
-					</div>
-					<div className="font-mono font-black text-2xl text-rose-600 dark:text-rose-400">
-						Rs. {totals.due.toLocaleString()}
-					</div>
-					<p className="text-[11px] text-muted-foreground">Excludes later supplier payments</p>
-				</div>
-			</div>
-
-			{/* Filters Bar */}
-			<div className="rounded-2xl border bg-card p-3 shadow-2xs flex items-center justify-between gap-3 flex-wrap">
-				<div className="relative flex-1 min-w-[240px]">
-					<Search className="size-4 absolute left-3 top-2.5 text-muted-foreground" />
-					<Input
-						placeholder="Search by vendor name or bill / invoice number..."
-						value={searchQuery}
-						onChange={(e) => setSearchQuery(e.target.value)}
-						className="pl-9 h-9 text-xs bg-background"
-					/>
-				</div>
-
-				<div className="flex items-center gap-2 flex-wrap">
-					{/* Payment Status Filter */}
-					<select
-						value={selectedStatus}
-						onChange={(e) => setSelectedStatus(e.target.value)}
-						className="h-9 px-2.5 rounded-lg border text-xs bg-background focus:outline-none"
-					>
-						<option value="all">All Payment Status</option>
-						<option value="Paid">Paid</option>
-						<option value="Partial">Partial</option>
-						<option value="Unpaid">Unpaid (Credit)</option>
-					</select>
-
-					<div className="flex items-center gap-1.5">
-						<span className="text-[11px] font-semibold text-muted-foreground">From</span>
-						<Input
-							type="date"
-							value={fromDate}
-							onChange={(e) => setFromDate(e.target.value)}
-							className="h-9 text-xs font-mono bg-background w-34"
-						/>
-					</div>
-					<div className="flex items-center gap-1.5">
-						<span className="text-[11px] font-semibold text-muted-foreground">To</span>
-						<Input
-							type="date"
-							value={toDate}
-							onChange={(e) => setToDate(e.target.value)}
-							className="h-9 text-xs font-mono bg-background w-34"
-						/>
-					</div>
-					{(fromDate || toDate) && (
-						<Button
-							type="button"
-							variant="ghost"
-							size="sm"
-							onClick={() => {
-								setFromDate("");
-								setToDate("");
-							}}
-							className="h-9 px-2 text-xs text-muted-foreground cursor-pointer"
-						>
-							Clear
-						</Button>
-					)}
-					<Button
-						type="button"
-						variant="outline"
-						size="sm"
-						onClick={handleDownloadPurchasePdf}
-						disabled={purchases.length === 0}
-						className="h-9 px-2.5 text-xs font-semibold gap-1.5 cursor-pointer"
-					>
-						<Download className="size-3.5" />
-						PDF
+				<div className="flex flex-wrap gap-2">
+					<Button variant="outline" render={<Link href="/dashboard/vendors" />}><Store />Vendors</Button>
+					<Button variant="outline" onClick={handleDownloadPurchasePdf} disabled={isLoading || loadError || !purchases.length}>
+						<Download />Statement PDF
 					</Button>
-
-					<Button
-						type="button"
-						variant="ghost"
-						size="sm"
-						onClick={fetchPurchases}
-						className="h-9 px-3 text-xs text-muted-foreground hover:text-foreground cursor-pointer gap-1.5"
-					>
-						<RefreshCw className="size-3.5" />
-						Refresh
-					</Button>
+					<Button render={<Link href="/dashboard/purchases/new" />}><Plus />New bill or Excel import</Button>
 				</div>
-			</div>
+			</header>
 
-			{/* Purchase Table Card */}
-			<div className="rounded-2xl border bg-card shadow-xs overflow-hidden">
-				<PurchaseTable
-					purchases={purchases}
-					isLoading={isLoading}
-					onViewDetails={(p) => setActivePurchase(p)}
-					onDeletePurchase={(p) => setDeleteTarget(p)}
-				/>
-				{totalPages > 1 && (
-					<div className="flex items-center justify-between pt-3 px-1 text-xs text-muted-foreground">
-						<span>
-							Page <strong className="text-foreground">{page}</strong> of{" "}
-							<strong className="text-foreground">{totalPages}</strong> ({totalCount} total bills)
-						</span>
-						<div className="flex items-center gap-2">
-							<Button
-								type="button"
-								variant="outline"
-								size="sm"
-								disabled={page <= 1 || isLoading}
-								onClick={() => setPage((p) => Math.max(1, p - 1))}
-								className="h-7 text-xs cursor-pointer"
-							>
-								Previous
-							</Button>
-							<Button
-								type="button"
-								variant="outline"
-								size="sm"
-								disabled={page >= totalPages || isLoading}
-								onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
-								className="h-7 text-xs cursor-pointer"
-							>
-								Next
-							</Button>
-						</div>
+			<Card className="grid grid-cols-2 gap-px bg-border py-0 @2xl:grid-cols-3">
+				{[
+					{ label: "Matching bills", icon: Receipt, value: totalCount, count: true },
+					{ label: "Purchase total", icon: PackagePlus, value: totals.amount },
+					{ label: "Due on original bills", icon: Wallet, value: totals.due, hint: "Excludes later vendor payments" },
+				].map(({ label, icon: Icon, value, count, hint }) => (
+					<div key={label} className={`min-w-0 bg-card px-5 py-4 ${hint ? "col-span-2 @2xl:col-span-1" : ""}`}>
+						<div className="flex items-center gap-2 text-sm text-muted-foreground"><Icon className="size-4 shrink-0" />{label}</div>
+						{isLoading ? <Skeleton className="mt-1.5 h-7 w-1/2" /> :
+							<p className="mt-1.5 text-xl font-semibold tracking-tight tabular-nums wrap-anywhere">
+								{loadError ? <>&mdash;</> : <>{!count && <span className="text-sm font-medium text-muted-foreground">Rs. </span>}{value.toLocaleString()}</>}
+							</p>}
+						{hint && <p className="mt-0.5 text-xs text-muted-foreground">{hint}</p>}
 					</div>
+				))}
+			</Card>
+
+			<Card className="min-w-0 gap-0 py-0">
+				<div className="flex flex-wrap items-center gap-3 border-b p-4">
+					<div className="relative min-w-0 flex-[1_1_16rem]">
+						<Search className="pointer-events-none absolute left-3 top-2.5 size-4 text-muted-foreground" />
+						<Input type="search" aria-label="Search bills" className="h-9 pl-9" placeholder="Vendor or invoice number"
+							value={searchQuery} onChange={e => setSearchQuery(e.target.value)} />
+					</div>
+					<Select value={selectedStatus} onValueChange={value => { if (value) setSelectedStatus(value); }}>
+						<SelectTrigger aria-label="Payment status" className="h-9! min-w-36">
+							<SelectValue>{selectedStatus === "all" ? "All statuses" : selectedStatus}</SelectValue>
+						</SelectTrigger>
+						<SelectContent>
+							<SelectItem value="all">All statuses</SelectItem>
+							{["Paid", "Partial", "Unpaid"].map(status => <SelectItem key={status} value={status}>{status}</SelectItem>)}
+						</SelectContent>
+					</Select>
+					<label className="flex items-center gap-2 text-sm text-muted-foreground">From
+						<Input type="date" value={fromDate} onChange={e => setFromDate(e.target.value)} className="h-9 w-40 text-foreground" />
+					</label>
+					<label className="flex items-center gap-2 text-sm text-muted-foreground">To
+						<Input type="date" value={toDate} onChange={e => setToDate(e.target.value)} className="h-9 w-40 text-foreground" />
+					</label>
+					{(fromDate || toDate || searchQuery || selectedStatus !== "all") &&
+						<Button variant="ghost" onClick={() => { setFromDate(""); setToDate(""); setSearchQuery(""); setSelectedStatus("all"); }}>Clear filters</Button>}
+					<Button variant="outline" className="h-9" disabled={isLoading} onClick={fetchPurchases}><RefreshCw />Refresh</Button>
+				</div>
+				{loadError ? <p role="alert" className="py-12 text-center">Unable to load bills. Try refreshing.</p> :
+					<PurchaseTable purchases={purchases} isLoading={isLoading} onViewDetails={setActivePurchase} onDeletePurchase={setDeleteTarget} />}
+				{!loadError && totalPages > 1 && (
+					<nav aria-label="Purchase bills" className="flex flex-wrap items-center justify-center gap-3 border-t p-3 text-sm">
+						<Button variant="outline" size="sm" disabled={page <= 1 || isLoading} onClick={() => setPage(p => p - 1)}>Previous</Button>
+						<span className="tabular-nums">{page} / {totalPages}</span>
+						<Button variant="outline" size="sm" disabled={page >= totalPages || isLoading} onClick={() => setPage(p => p + 1)}>Next</Button>
+					</nav>
 				)}
-			</div>
+			</Card>
 
-			{/* Purchase Bill Details Modal */}
 			{activePurchase && (
-				<div
-					className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4 animate-in fade-in"
-					onClick={() => setActivePurchase(null)}
-				>
-					<div
-						className="bg-card border rounded-2xl max-w-2xl w-full max-h-[90vh] shadow-2xl flex flex-col overflow-hidden animate-in zoom-in-95"
-						onClick={(e) => e.stopPropagation()}
-					>
-						{/* Modal Header */}
-						<div className="p-4 border-b flex items-center justify-between bg-muted/30">
-							<div className="flex items-center gap-2.5">
-								<div className="size-9 rounded-xl bg-primary/10 flex items-center justify-center text-primary">
-									<ShoppingCart className="size-4" />
-								</div>
-								<div>
-									<h3 className="font-heading font-bold text-sm text-foreground flex items-center gap-2">
-										<span>Purchase Bill #{activePurchase.invoiceNumber}</span>
-										<Badge variant="outline" className="text-[10px] py-0 px-1.5 font-bold">
-											{activePurchase.paymentStatus}
-										</Badge>
-									</h3>
-									<p className="text-[11px] text-muted-foreground">
-										Supplier: {activePurchase.vendorName} • Receiving Branch:{" "}
-										{activePurchase.branchShortName || activePurchase.branchId}
-									</p>
-								</div>
+				<Dialog open onOpenChange={open => { if (!open) setActivePurchase(null); }}>
+					<DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-5xl">
+						<DialogHeader className="min-w-0 pr-7">
+							<div className="flex flex-wrap items-center gap-3">
+								<DialogTitle className="wrap-anywhere">Bill #{activePurchase.invoiceNumber}</DialogTitle>
+								<PaymentBadge status={activePurchase.paymentStatus} />
+								<Button variant="outline" size="sm" className="ml-auto" onClick={() => downloadPurchaseBillPdf(activePurchase)}><FileDown />Download PDF</Button>
 							</div>
-							<div className="flex items-center gap-2">
-								<Button
-									type="button"
-									variant="outline"
-									size="sm"
-									onClick={() => downloadPurchaseBillPdf(activePurchase)}
-									className="h-8 px-2.5 text-xs gap-1.5 font-semibold text-rose-600 border-rose-500/30 hover:bg-rose-500/10 hover:text-rose-700 cursor-pointer"
-									title="Download Purchase Bill PDF"
-								>
-									<FileDown className="size-3.5" />
-									Download PDF
-								</Button>
-								<button
-									type="button"
-									onClick={() => setActivePurchase(null)}
-									className="size-7 rounded-lg hover:bg-muted text-muted-foreground hover:text-foreground flex items-center justify-center cursor-pointer"
-								>
-									<X className="size-4" />
-								</button>
-							</div>
+							<DialogDescription className="wrap-anywhere">
+								{activePurchase.vendorName} &middot; {activePurchase.branchShortName || activePurchase.branchId} &middot; {new Date(activePurchase.purchaseDate).toLocaleDateString("en-GB")}
+							</DialogDescription>
+						</DialogHeader>
+						<div className="min-w-0 overflow-hidden rounded-xl border">
+							<Table className="tabular-nums">
+								<TableHeader className="bg-muted/50">
+									<TableRow className="[&_th]:px-3 [&_th]:text-xs [&_th]:text-muted-foreground">
+										<TableHead>#</TableHead><TableHead>Product</TableHead>
+										<TableHead className="text-right">Cost (Rs.)</TableHead>
+										<TableHead className="text-right">Billed qty</TableHead>
+										<TableHead className="text-right">Free qty</TableHead>
+										<TableHead className="text-right">Total (Rs.)</TableHead>
+									</TableRow>
+								</TableHeader>
+								<TableBody>
+									{activePurchase.items?.map((item, index) => (
+										<TableRow key={item.id ?? index} className="[&_td]:p-3">
+											<TableCell className="text-muted-foreground">{index + 1}</TableCell>
+											<TableCell className="min-w-48 whitespace-normal wrap-anywhere">
+												<p className="font-medium">{item.productName}</p>
+												<p className="mt-1 text-xs text-muted-foreground">{[item.sku, item.bikeModel].filter(Boolean).join(" / ")} {item.isNetScheme && <Badge variant="secondary">Net scheme</Badge>}</p>
+											</TableCell>
+											<TableCell className="text-right">{item.purchaseRate.toLocaleString()}</TableCell>
+											<TableCell className="text-right">{item.quantity}</TableCell>
+											<TableCell className="text-right">{item.freeQuantity > 0 ? item.freeQuantity : <>&mdash;</>}</TableCell>
+											<TableCell className="text-right font-semibold">{item.lineTotal.toLocaleString()}</TableCell>
+										</TableRow>
+									))}
+								</TableBody>
+							</Table>
 						</div>
-
-						{/* Items List */}
-						<div className="p-4 flex-1 overflow-y-auto space-y-4">
-							<div className="rounded-xl border overflow-hidden">
-								<table className="w-full text-xs text-left">
-									<thead className="bg-muted/40 text-muted-foreground font-semibold border-b">
-										<tr>
-											<th className="py-2 px-3">#</th>
-											<th className="py-2 px-3">Product Name & SKU</th>
-											<th className="py-2 px-3 text-right">Cost Rate</th>
-											<th className="py-2 px-3 text-center">Billed Qty</th>
-											<th className="py-2 px-3 text-center">Free Bonus</th>
-											<th className="py-2 px-3 text-right">Line Total</th>
-										</tr>
-									</thead>
-									<tbody className="divide-y divide-border">
-										{(activePurchase.items || []).map((it, idx) => (
-											<tr key={idx} className="hover:bg-muted/20">
-												<td className="py-2 px-3 font-mono text-muted-foreground text-center">
-													{idx + 1}
-												</td>
-												<td className="py-2 px-3">
-													<span className="font-semibold text-foreground block">
-														{it.productName}
-													</span>
-													<div className="flex items-center gap-1.5 mt-0.5">
-														<span className="text-[10px] font-mono text-muted-foreground">
-															{it.sku} • {it.bikeModel}
-														</span>
-														{it.isNetScheme && (
-															<Badge className="text-[9px] py-0 px-1 bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/30 flex items-center gap-0.5 font-bold">
-																<Zap className="size-2 text-amber-500 fill-amber-500" />
-																Net Scheme
-															</Badge>
-														)}
-														{it.freeQuantity > 0 && (
-															<Badge className="text-[9px] py-0 px-1 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30 flex items-center gap-0.5 font-bold">
-																<Gift className="size-2 text-emerald-600" />
-																+{it.freeQuantity} Free
-															</Badge>
-														)}
-													</div>
-												</td>
-												<td className="py-2 px-3 text-right font-mono font-semibold">
-													Rs. {it.purchaseRate.toLocaleString()}
-												</td>
-												<td className="py-2 px-3 text-center font-mono font-bold">
-													{it.quantity}
-												</td>
-												<td className="py-2 px-3 text-center font-mono text-emerald-600 font-bold">
-													{it.freeQuantity > 0 ? `+${it.freeQuantity}` : "—"}
-												</td>
-												<td className="py-2 px-3 text-right font-mono font-bold text-foreground">
-													Rs. {it.lineTotal.toLocaleString()}
-												</td>
-											</tr>
-										))}
-									</tbody>
-								</table>
+						{(activePurchase.discountAmount ?? 0) > 0 && (
+							<div className="flex flex-wrap justify-end gap-x-6 gap-y-2 text-sm text-muted-foreground tabular-nums">
+								{activePurchase.subtotalAmount != null && <span>Subtotal <strong className="text-foreground">Rs. {activePurchase.subtotalAmount.toLocaleString()}</strong></span>}
+								<span>Bill discount <strong className="text-foreground">&minus;Rs. {activePurchase.discountAmount?.toLocaleString()}</strong></span>
 							</div>
-
-							{/* Bill Remarks / Notes */}
-							{activePurchase.remarks && (
-								<div className="p-3 rounded-xl bg-muted/30 border text-xs text-muted-foreground space-y-1">
-									<strong className="text-foreground">Remarks:</strong>
-									<p>{activePurchase.remarks}</p>
-								</div>
-							)}
-
-							{/* Bill Attachment Link */}
-							{activePurchase.billAttachmentUrl && (
-								<div className="p-3 rounded-xl bg-sky-500/10 border border-sky-500/30 flex items-center justify-between text-xs">
-									<div className="flex items-center gap-2 text-sky-700 dark:text-sky-300 font-semibold">
-										<Paperclip className="size-3.5" />
-										<span>Vendor Original Paper Bill / Slip Attached</span>
-									</div>
-									<a
-										href={activePurchase.billAttachmentUrl}
-										target="_blank"
-										rel="noopener noreferrer"
-										className="inline-flex items-center gap-1 text-primary hover:underline font-bold"
-									>
-										<span>View Attachment</span>
-										<ExternalLink className="size-3" />
-									</a>
-								</div>
-							)}
+						)}
+						{activePurchase.remarks && <p className="text-sm wrap-anywhere"><strong>Notes</strong> {activePurchase.remarks}</p>}
+						{activePurchase.billAttachmentUrl && <a className="inline-flex items-center gap-2 text-sm font-medium text-primary hover:underline"
+							href={activePurchase.billAttachmentUrl} target="_blank" rel="noopener noreferrer"><Paperclip className="size-4" />View original bill<ExternalLink className="size-3" /></a>}
+						<div className="flex flex-wrap items-center justify-between gap-4 border-t pt-4">
+							{[
+								{ label: "Bill total", amount: activePurchase.totalAmount },
+								{ label: "Paid on bill", amount: activePurchase.paidAmount },
+								{ label: "Due on bill", amount: activePurchase.balanceDue },
+							].map(({ label, amount }) => (
+								<div key={label}><p className="text-xs text-muted-foreground">{label}</p><p className="font-semibold tabular-nums">Rs. {amount.toLocaleString()}</p></div>
+							))}
+							<Button variant="outline" onClick={() => setActivePurchase(null)}>Close</Button>
 						</div>
-
-						{/* Modal Footer Totals */}
-						<div className="p-4 border-t bg-muted/20 flex items-center justify-between text-xs">
-							<div>
-								<span className="text-muted-foreground block text-[11px]">
-									Total Bill Amount:
-								</span>
-								<strong className="font-mono font-black text-foreground text-sm">
-									Rs. {activePurchase.totalAmount.toLocaleString()}
-								</strong>
-							</div>
-
-							<div>
-								<span className="text-muted-foreground block text-[11px]">Amount Paid:</span>
-								<strong className="font-mono font-bold text-emerald-600 text-sm">
-									Rs. {activePurchase.paidAmount.toLocaleString()}
-								</strong>
-							</div>
-
-							<div>
-								<span className="text-muted-foreground block text-[11px]">
-									Balance Due (Khata):
-								</span>
-								<strong className="font-mono font-bold text-rose-600 text-sm">
-									Rs. {activePurchase.balanceDue.toLocaleString()}
-								</strong>
-							</div>
-
-							<Button
-								type="button"
-								variant="outline"
-								size="sm"
-								onClick={() => setActivePurchase(null)}
-								className="h-8 text-xs cursor-pointer"
-							>
-								Close
-							</Button>
-						</div>
-					</div>
-				</div>
+					</DialogContent>
+				</Dialog>
 			)}
 
-			{/* Delete Confirmation Modal */}
 			{deleteTarget && (
-				<div
-					className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4"
-					onClick={() => !isDeleting && setDeleteTarget(null)}
-				>
-					<div
-						className="bg-card border rounded-2xl max-w-md w-full p-5 shadow-2xl space-y-4"
-						onClick={(e) => e.stopPropagation()}
-					>
-						<div className="flex items-start gap-3">
-							<div className="size-10 rounded-xl bg-rose-500/10 text-rose-600 flex items-center justify-center shrink-0">
-								<AlertTriangle className="size-5" />
-							</div>
-							<div>
-								<h3 className="font-heading font-bold text-base text-foreground">
-									Delete Purchase Bill #{deleteTarget.invoiceNumber}?
-								</h3>
-								<p className="text-xs text-muted-foreground mt-1">
-									Vendor: <strong>{deleteTarget.vendorName}</strong> • Total:{" "}
-									<strong>Rs. {deleteTarget.totalAmount.toLocaleString()}</strong>
-								</p>
-							</div>
-						</div>
-
-						<div className="rounded-xl border border-rose-500/30 bg-rose-500/10 p-3 text-xs text-rose-700 dark:text-rose-300">
-							This will permanently delete this purchase bill, deduct its received stock quantities from{" "}
-							<strong>{deleteTarget.branchShortName || deleteTarget.branchId}</strong>, and reverse the vendor&apos;s Khata balance.
-						</div>
-
-						<div className="flex items-center justify-end gap-2 pt-2">
-							<Button
-								type="button"
-								variant="outline"
-								size="sm"
-								disabled={isDeleting}
-								onClick={() => setDeleteTarget(null)}
-								className="h-8 text-xs cursor-pointer"
-							>
-								Cancel
+				<AlertDialog open onOpenChange={open => { if (!open && !isDeleting) setDeleteTarget(null); }}>
+					<AlertDialogContent>
+						<AlertDialogHeader>
+							<AlertDialogTitle>Delete bill #{deleteTarget.invoiceNumber}?</AlertDialogTitle>
+							<AlertDialogDescription>
+								This permanently deletes the Rs. {deleteTarget.totalAmount.toLocaleString()} bill from {deleteTarget.vendorName}, removes the received stock from {deleteTarget.branchShortName || deleteTarget.branchId} and reverses the bill on the vendor ledger.
+							</AlertDialogDescription>
+						</AlertDialogHeader>
+						<AlertDialogFooter>
+							<AlertDialogCancel disabled={isDeleting}>Cancel</AlertDialogCancel>
+							<Button variant="destructive" disabled={isDeleting} onClick={handleConfirmDelete}>
+								{isDeleting ? <Loader2 className="animate-spin" /> : <Trash2 />}{isDeleting ? "Deleting..." : "Delete bill"}
 							</Button>
-							<Button
-								type="button"
-								variant="destructive"
-								size="sm"
-								disabled={isDeleting}
-								onClick={handleConfirmDelete}
-								className="h-8 text-xs font-bold gap-1.5 cursor-pointer"
-							>
-								{isDeleting ? <Loader2 className="size-3.5 animate-spin" /> : <Trash2 className="size-3.5" />}
-								{isDeleting ? "Deleting..." : "Yes, Delete Bill"}
-							</Button>
-						</div>
-					</div>
-				</div>
+						</AlertDialogFooter>
+					</AlertDialogContent>
+				</AlertDialog>
 			)}
 		</div>
 	);

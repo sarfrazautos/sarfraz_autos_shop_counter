@@ -3,7 +3,9 @@
 import React, { useState, useEffect } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { X, Building2, Phone, Mail, MapPin, User, Loader2 } from "lucide-react";
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
+import { Label } from "@/components/ui/label";
+import { Building2, Loader2 } from "lucide-react";
 import type { VendorProfile } from "./types";
 
 interface VendorModalProps {
@@ -80,42 +82,14 @@ export function VendorModal({ isOpen, onClose, onSave, vendorToEdit }: VendorMod
 	};
 
 	return (
-		<div
-			className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4 animate-in fade-in"
-			onClick={onClose}
-		>
-			<div
-				className="bg-card border rounded-2xl max-w-lg w-full shadow-2xl overflow-hidden animate-in zoom-in-95"
-				onClick={(e) => e.stopPropagation()}
-			>
-				{/* Header */}
-				<div className="p-4 border-b flex items-center justify-between bg-muted/30">
-					<div className="flex items-center gap-2.5">
-						<div className="size-9 rounded-xl bg-primary/10 flex items-center justify-center text-primary">
-							<Building2 className="size-4" />
-						</div>
-						<div>
-							<h3 className="font-heading font-bold text-sm text-foreground">
-								{vendorToEdit ? "Edit Vendor / Supplier" : "Add New Vendor / Supplier"}
-							</h3>
-							<p className="text-[11px] text-muted-foreground">
-								{vendorToEdit
-									? `Updating ${vendorToEdit.name}`
-									: "Enter vendor details to record purchases and maintain ledger"}
-							</p>
-						</div>
-					</div>
-					<button
-						type="button"
-						onClick={onClose}
-						className="size-7 rounded-lg hover:bg-muted text-muted-foreground hover:text-foreground flex items-center justify-center cursor-pointer"
-					>
-						<X className="size-4" />
-					</button>
-				</div>
-
-				{/* Form */}
-				<form onSubmit={handleSubmit} className="p-5 space-y-4">
+		<Dialog open={isOpen} onOpenChange={open => { if (!open && !isSubmitting) onClose(); }}>
+			<DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-xl">
+				<DialogHeader>
+					<DialogTitle className="flex items-center gap-2">
+						<Building2 className="size-5 text-primary" />{vendorToEdit ? "Edit vendor" : "Add vendor"}
+					</DialogTitle>
+				</DialogHeader>
+				<form onSubmit={handleSubmit} className="space-y-5">
 					{error && (
 						<div className="p-2.5 rounded-lg bg-rose-500/10 border border-rose-500/30 text-rose-600 dark:text-rose-400 text-xs">
 							{error}
@@ -125,134 +99,98 @@ export function VendorModal({ isOpen, onClose, onSave, vendorToEdit }: VendorMod
 					<div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
 						{/* Vendor Name */}
 						<div className="sm:col-span-2 space-y-1.5">
-							<label className="text-xs font-semibold text-foreground flex items-center gap-1.5">
-								<Building2 className="size-3 text-muted-foreground" />
-								Vendor Company Name *
-							</label>
+							<Label htmlFor="vendor-name">Vendor name *</Label>
 							<Input
 								placeholder="e.g. Crown Lifan Pakistan Ltd"
-								value={name}
+								id="vendor-name" value={name}
 								onChange={(e) => setName(e.target.value)}
-								className="h-9 text-xs"
+								className="h-9"
 								required
 							/>
 						</div>
 
 						{/* Contact Person */}
 						<div className="space-y-1.5">
-							<label className="text-xs font-semibold text-foreground flex items-center gap-1.5">
-								<User className="size-3 text-muted-foreground" />
-								Contact Person
-							</label>
+							<Label htmlFor="vendor-contactPerson">Contact person</Label>
 							<Input
 								placeholder="e.g. Tariq Manager"
-								value={contactPerson}
+								id="vendor-contactPerson" value={contactPerson}
 								onChange={(e) => setContactPerson(e.target.value)}
-								className="h-9 text-xs"
+								className="h-9"
 							/>
 						</div>
 
 						{/* Phone */}
 						<div className="space-y-1.5">
-							<label className="text-xs font-semibold text-foreground flex items-center gap-1.5">
-								<Phone className="size-3 text-muted-foreground" />
-								Phone Number *
-							</label>
+							<Label htmlFor="vendor-phone">Phone number *</Label>
 							<Input
 								placeholder="e.g. 0321-1234567"
-								value={phone}
+								id="vendor-phone" value={phone}
 								onChange={(e) => setPhone(e.target.value)}
-								className="h-9 text-xs"
+								className="h-9"
 								required
 							/>
 						</div>
 
 						{/* Email */}
 						<div className="space-y-1.5">
-							<label className="text-xs font-semibold text-foreground flex items-center gap-1.5">
-								<Mail className="size-3 text-muted-foreground" />
-								Email Address
-							</label>
+							<Label htmlFor="vendor-email">Email</Label>
 							<Input
 								type="email"
 								placeholder="vendor@example.com"
-								value={email}
+								id="vendor-email" value={email}
 								onChange={(e) => setEmail(e.target.value)}
-								className="h-9 text-xs"
+								className="h-9"
 							/>
 						</div>
 
 						{/* City */}
 						<div className="space-y-1.5">
-							<label className="text-xs font-semibold text-foreground flex items-center gap-1.5">
-								<MapPin className="size-3 text-muted-foreground" />
-								City
-							</label>
+							<Label htmlFor="vendor-city">City</Label>
 							<Input
 								placeholder="e.g. Karachi / Lahore"
-								value={city}
+								id="vendor-city" value={city}
 								onChange={(e) => setCity(e.target.value)}
-								className="h-9 text-xs"
+								className="h-9"
 							/>
 						</div>
 
 						{/* Full Address */}
 						<div className="sm:col-span-2 space-y-1.5">
-							<label className="text-xs font-semibold text-foreground">
-								Office / Factory Address
-							</label>
+							<Label htmlFor="vendor-address">Address</Label>
 							<Input
 								placeholder="Plot #, Street, Industrial Area..."
-								value={address}
+								id="vendor-address" value={address}
 								onChange={(e) => setAddress(e.target.value)}
-								className="h-9 text-xs"
+								className="h-9"
 							/>
 						</div>
 
 						{/* Opening Balance (Only for new vendors) */}
 						{!vendorToEdit && (
 							<div className="sm:col-span-2 space-y-1.5">
-								<label className="text-xs font-semibold text-foreground">
-									Initial Opening Balance Payable (Rs.)
-								</label>
+								<Label htmlFor="vendor-openingBalance">Opening balance owed (Rs.)</Label>
 								<Input
 									type="number"
 									placeholder="0"
-									value={openingBalance || ""}
+									id="vendor-openingBalance" value={openingBalance || ""}
 									onChange={(e) => setOpeningBalance(parseFloat(e.target.value) || 0)}
-									className="h-9 text-xs font-mono"
+									className="h-9 font-mono"
 								/>
-								<span className="text-[10px] text-muted-foreground block">
-									Agar pehle se vendor ko kuch raqam ada karni hai to yahan darj karein.
-								</span>
+
 							</div>
 						)}
 					</div>
 
-					{/* Actions */}
-					<div className="pt-3 border-t flex items-center justify-end gap-2">
-						<Button
-							type="button"
-							variant="ghost"
-							size="sm"
-							onClick={onClose}
-							disabled={isSubmitting}
-							className="text-xs cursor-pointer"
-						>
-							Cancel
+					<DialogFooter>
+						<Button type="button" variant="outline" onClick={onClose} disabled={isSubmitting}>Cancel</Button>
+						<Button type="submit" disabled={isSubmitting}>
+							{isSubmitting && <Loader2 className="animate-spin" />}
+							{vendorToEdit ? "Save changes" : "Add vendor"}
 						</Button>
-						<Button
-							type="submit"
-							size="sm"
-							disabled={isSubmitting}
-							className="text-xs font-bold gap-1.5 cursor-pointer bg-primary text-primary-foreground"
-						>
-							{isSubmitting && <Loader2 className="size-3 animate-spin" />}
-							{vendorToEdit ? "Update Vendor" : "Save Vendor"}
-						</Button>
-					</div>
+					</DialogFooter>
 				</form>
-			</div>
-		</div>
+			</DialogContent>
+		</Dialog>
 	);
 }

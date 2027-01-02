@@ -5,6 +5,8 @@ import { submitOnce } from "@/lib/api/submit-once";
 import React, { useState, useEffect } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Card } from "@/components/ui/card";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Badge } from "@/components/ui/badge";
 import { FinancialHistory } from "./financial-history";
 import { useQueryClient } from "@tanstack/react-query";
@@ -537,84 +539,29 @@ export function CashRegisterView() {
 	const liveDiff = Number((countedNum - summary.expectedClosingCash).toFixed(2));
 
 	return (
-		<div className="space-y-6 pb-16">
-			{/* Header */}
-			<div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b pb-4">
-				<div>
-					<div className="flex items-center gap-2">
-						<Wallet className="size-6 text-primary" />
-						<h1 className="font-heading font-black text-xl text-foreground">
-							Day-End Cash Register
-						</h1>
-						{data?.session && (
-							<Badge
-								variant={isClosed ? "secondary" : "default"}
-								className={
-									isClosed
-										? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/30"
-										: "bg-amber-500/15 text-amber-800 dark:text-amber-300 border-amber-500/30"
-								}
-							>
-								{isClosed ? "Closed" : "Open"}
-							</Badge>
-						)}
-					</div>
-					<p className="text-xs text-muted-foreground mt-0.5">
-						Synced live with Counter Cash Sales, Customer Cash Recoveries, Vendor Cash Payments &amp; Shop Expenses
-					</p>
+		<div className="@container w-full min-w-0 space-y-5 pb-8">
+			<header className="flex flex-wrap items-center justify-between gap-3">
+				<div className="flex flex-wrap items-center gap-3">
+					<div className="grid size-11 place-items-center rounded-xl bg-primary/10 text-primary"><Wallet className="size-6" /></div>
+					<h1 className="text-2xl font-semibold tracking-tight">Day-end cash register</h1>
+					{data?.session && data.registerDate === registerDate && (
+						<Badge variant="secondary" className={isClosed ? "" : "bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"}>
+							{isClosed ? <Lock /> : <Unlock />}{isClosed ? "Closed" : "Open"}
+						</Badge>
+					)}
 				</div>
-
 				<div className="flex flex-wrap items-center gap-2">
-					<Badge variant="outline" className="h-8 px-3 text-xs font-semibold bg-background">
-						{BRANCH_DISPLAY_NAME}
-					</Badge>
-
-					<Input
-						type="date"
-						value={registerDate}
-						onChange={(e) => setRegisterDate(e.target.value)}
-						className="h-8 w-36 text-xs font-mono"
-					/>
-
-					<Button
-						type="button"
-						variant="outline"
-						size="sm"
-						onClick={()=>void loadRegister()}
-						className="h-8 text-xs gap-1.5 cursor-pointer"
-					>
-						<RefreshCw className="size-3.5" />
-						Sync
+					<span className="mr-1 text-sm text-muted-foreground">{BRANCH_DISPLAY_NAME}</span>
+					<Input type="date" aria-label="Register date" className="h-9 w-40" value={registerDate} onChange={e => setRegisterDate(e.target.value)} />
+					<Button variant="outline" disabled={isLoading} onClick={() => void loadRegister()}>
+						<RefreshCw className={isLoading ? "animate-spin" : ""} />Refresh
 					</Button>
-
-					<Button
-						type="button"
-						variant="outline"
-						size="sm"
-						disabled={!data || downloadingPdfKey === "current"}
-						onClick={handleDownloadCurrentPdf}
-						className="h-8 text-xs gap-1.5 cursor-pointer print:hidden"
-					>
-						{downloadingPdfKey === "current" ? (
-							<Loader2 className="size-3.5 animate-spin" />
-						) : (
-							<FileDown className="size-3.5 text-primary" />
-						)}
-						Download PDF
+					<Button variant="outline" disabled={!data || isLoading || downloadingPdfKey === "current"} onClick={handleDownloadCurrentPdf}>
+						{downloadingPdfKey === "current" ? <Loader2 className="animate-spin" /> : <FileDown />}PDF
 					</Button>
-
-					<Button
-						type="button"
-						variant="outline"
-						size="sm"
-						onClick={printDay}
-						className="h-8 text-xs gap-1.5 cursor-pointer print:hidden"
-					>
-						<Printer className="size-3.5" />
-						Print
-					</Button>
+					<Button variant="outline" disabled={!data || isLoading} onClick={printDay}><Printer />Print</Button>
 				</div>
-			</div>
+			</header>
 
 			{notice && (
 				<div
@@ -633,224 +580,111 @@ export function CashRegisterView() {
 				</div>
 			)}
 
-			{isLoading && !data ? (
+			{!data && !isLoading ? null : !data || data.registerDate !== registerDate ? (
 				<div className="py-20 text-center text-xs text-muted-foreground">
 					<Loader2 className="size-6 animate-spin mx-auto mb-2 text-primary" />
 					Loading live cash register...
 				</div>
 			) : (
 				<>
-					{/* Opening Balance Setup Bar */}
-					<div className="rounded-2xl border bg-card p-4 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-						<div>
-							<h2 className="text-sm font-bold text-foreground">
-								Opening Cash Balance (Morning Galla)
-							</h2>
-							<p className="text-[11px] text-muted-foreground">
-								{data?.suggestedOpeningCash
-									? `Previous closing cash carried forward: Rs. ${data.suggestedOpeningCash.toLocaleString()}`
-									: "Enter starting cash in the counter drawer for this date"}
-							</p>
-						</div>
-						<div className="flex items-center gap-2">
-							<Input
-								type="number"
-								step="any"
-								min="0"
-								disabled={isClosed}
-								value={openingInput}
-								onChange={(e) => setOpeningInput(e.target.value)}
-								className="h-9 w-36 text-right font-mono font-bold text-sm"
-							/>
-							<Button
-								type="button"
-								size="sm"
-								disabled={isSaving || isClosed}
-								onClick={() =>
-									postAction({
-										action: "set_opening",
-										openingCash: parseFloat(openingInput) || 0,
-									})
-								}
-								className="h-9 px-4 text-xs font-bold cursor-pointer"
-							>
-								Save Opening Cash
-							</Button>
-						</div>
-					</div>
-
-					{/* 6 Summary Cards */}
-					<div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3">
-						<div className="rounded-xl border bg-card p-3.5 space-y-1">
-							<span className="text-[10.5px] font-bold uppercase text-muted-foreground">Opening Cash</span>
-							<div className="text-lg font-mono font-black text-foreground">
-								Rs. {summary.openingCash.toLocaleString()}
+					<Card className="gap-0 py-0">
+						<div className="flex flex-wrap items-center justify-between gap-3 border-b px-5 py-4">
+							<div>
+								<h2 className="text-base font-semibold">Cash drawer</h2>
+								{data.suggestedOpeningCash > 0 && <p className="text-xs text-muted-foreground">Previous closing &middot; Rs. {data.suggestedOpeningCash.toLocaleString()}</p>}
 							</div>
-						</div>
-
-						<div className="rounded-xl border bg-card p-3.5 space-y-1">
-							<span className="text-[10.5px] font-bold uppercase text-emerald-600">+ Cash Sales</span>
-							<div className="text-lg font-mono font-black text-emerald-600">
-								Rs. {summary.cashSales.toLocaleString()}
-							</div>
-							<span className="text-[10px] text-muted-foreground">
-								{data?.billCount ?? data?.cashOrders.length ?? 0} bills (Counter POS)
-							</span>
-						</div>
-
-						<div className="rounded-xl border bg-card p-3.5 space-y-1">
-							<span className="text-[10.5px] font-bold uppercase text-emerald-600">+ Recoveries</span>
-							<div className="text-lg font-mono font-black text-emerald-600">
-								Rs. {summary.cashRecoveries.toLocaleString()}
-							</div>
-							<span className="text-[10px] text-muted-foreground">
-								{data?.recoveryCount ?? data?.cashRecoveries.length ?? 0} khata receipts
-							</span>
-						</div>
-
-						<div className="rounded-xl border bg-card p-3.5 space-y-1">
-							<span className="text-[10.5px] font-bold uppercase text-blue-600">+ Manual Cash In</span>
-							<div className="text-lg font-mono font-black text-blue-600">
-								Rs. {summary.manualCashIn.toLocaleString()}
-							</div>
-						</div>
-
-						<div className="rounded-xl border bg-card p-3.5 space-y-1">
-							<span className="text-[10.5px] font-bold uppercase text-rose-600">- Cash Out / Paid</span>
-							<div className="text-lg font-mono font-black text-rose-600">
-								Rs. {(summary.vendorCashPaid + (summary.customerCashPayouts || 0) + (summary.saleReturnCashRefunds || 0) + summary.manualExpensesOut).toLocaleString()}
-							</div>
-							<span className="text-[10px] text-muted-foreground">
-								Vendors: {summary.vendorCashPaid.toLocaleString()} | Payouts: {(summary.customerCashPayouts || 0).toLocaleString()} | Refunds: {(summary.saleReturnCashRefunds || 0).toLocaleString()} | Exp: {summary.manualExpensesOut.toLocaleString()}
-							</span>
-						</div>
-
-						<div className="rounded-xl border-2 border-primary/40 bg-primary/5 p-3.5 space-y-1">
-							<span className="text-[10.5px] font-bold uppercase text-primary">Day-End Cash</span>
-							<div className="text-lg font-mono font-black text-primary">
-								Rs. {summary.expectedClosingCash.toLocaleString()}
-							</div>
-							<span className="text-[10px] text-muted-foreground">Expected Drawer Balance</span>
-						</div>
-					</div>
-
-					{/* Bank Accounts Balance Overview (Shop-Wide) */}
-					{(data?.bankAccounts || []).length > 0 && (
-						<div className="rounded-2xl border bg-card p-4 shadow-xs space-y-3">
-							<div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-								<div className="flex items-center gap-2">
-									<Landmark className="size-4 text-sky-600" />
-									<h3 className="font-heading font-bold text-sm text-foreground">
-										Bank Accounts Balance (Shop-Wide)
-									</h3>
-									<Badge variant="outline" className="text-[10px] font-normal">
-										Separate from Cash Drawer
-									</Badge>
+							{!isClosed && (
+								<div className="flex flex-wrap items-center gap-2">
+									<label htmlFor="opening" className="text-sm text-muted-foreground">Opening cash (Rs.)</label>
+									<Input id="opening" className="h-9 w-36 text-right tabular-nums" type="number" step="any" min="0"
+										value={openingInput} onChange={e => setOpeningInput(e.target.value)} />
+									<Button variant="outline" disabled={isSaving || isLoading} onClick={() => postAction({
+										action: "set_opening", openingCash: parseFloat(openingInput) || 0,
+									})}>Save opening</Button>
 								</div>
-								<div className="text-sm font-mono font-black text-sky-700 dark:text-sky-400">
-									Total Bank: Rs. {(summary.totalBankBalance || 0).toLocaleString()}
-								</div>
-							</div>
-							<div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
-								{data?.bankAccounts?.map((b) => (
-									<div key={b.id} className="rounded-xl border bg-muted/20 p-3 space-y-0.5">
-										<div className="text-xs font-bold text-foreground truncate">{b.bankName}</div>
-										<div className="text-[10px] text-muted-foreground truncate">
-											{b.accountTitle} • {b.accountNumber}
-										</div>
-										<div className="text-sm font-mono font-black text-sky-700 dark:text-sky-400 pt-1">
-											Rs. {b.currentBalance.toLocaleString()}
-										</div>
-									</div>
-								))}
-							</div>
-						</div>
-					)}
-
-					{/* Two-Column: Manual Cash Entry + Day-End Closing */}
-					<div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
-						{/* Add Shop Expense / Cash In / Cash Out */}
-						<div className="rounded-2xl border bg-card p-5 shadow-xs space-y-4">
-							<h3 className="font-heading font-bold text-sm flex items-center gap-2">
-								<PlusCircle className="size-4 text-primary" />
-								Add Shop Expense / Cash Adjustment
-							</h3>
-
-							<div className="grid grid-cols-3 gap-2">
-								{(["EXPENSE", "CASH_OUT", "CASH_IN"] as const).map((t) => (
-									<button
-										key={t}
-										type="button"
-										disabled={isClosed}
-										onClick={() => setEntryType(t)}
-										className={`py-2 px-2 rounded-lg text-xs font-bold border transition-colors cursor-pointer ${
-											entryType === t
-												? t === "CASH_IN"
-													? "bg-emerald-500/15 border-emerald-500 text-emerald-700"
-													: "bg-rose-500/15 border-rose-500 text-rose-700"
-												: "bg-background text-muted-foreground hover:text-foreground"
-										}`}
-									>
-										{t === "EXPENSE" ? "Shop Expense" : t === "CASH_OUT" ? "Cash Withdrawal" : "+ Cash Deposit"}
-									</button>
-								))}
-							</div>
-
-							<div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-								<select
-									value={paymentSource}
-									onChange={(e) => setPaymentSource(e.target.value as "Cash" | "Online / Bank")}
-									className="h-9 px-2.5 rounded-lg border text-xs bg-background font-semibold"
-								>
-									<option value="Cash">Paid from Cash Drawer</option>
-									<option value="Online / Bank">Paid Online / From Bank</option>
-								</select>
-								{paymentSource === "Online / Bank" && (
-									<select
-										value={selectedBankId}
-										onChange={(e) => { setSelectedBankId(e.target.value); setReferenceNumber(""); }}
-										className="h-9 px-2.5 rounded-lg border text-xs bg-background font-semibold"
-									>
-										<option value="">Select bank account...</option>
-										{(data?.bankAccounts || []).map((b) => (
-											<option key={b.id} value={b.id}>
-												{b.bankName} — {b.accountNumber}
-											</option>
-										))}
-									</select>
-								)}
-							</div>
-							{paymentSource === "Online / Bank" && (
-								<p className="text-[10.5px] text-sky-700 dark:text-sky-400">
-									Recorded directly in the selected bank account ledger — cash drawer balance will NOT change.
-								</p>
 							)}
+						</div>
+						<div className="grid grid-cols-2 gap-px bg-border @2xl:grid-cols-3 @6xl:grid-cols-6">
+							{[
+								{ label: "Opening", amount: summary.openingCash, icon: Wallet },
+								{ label: "Cash sales", amount: summary.cashSales, icon: ArrowDownLeft, hint: `${data.billCount ?? data.cashOrders.length} bills` },
+								{ label: "Recoveries", amount: summary.cashRecoveries, icon: ArrowDownLeft, hint: `${data.recoveryCount ?? data.cashRecoveries.length} receipts` },
+								{ label: "Cash deposits", amount: summary.manualCashIn, icon: PlusCircle },
+								{ label: "Cash out", amount: summary.vendorCashPaid + (summary.customerCashPayouts || 0) + (summary.saleReturnCashRefunds || 0) + summary.manualExpensesOut, icon: MinusCircle },
+								{ label: "Expected cash", amount: summary.expectedClosingCash, icon: Calculator, expected: true },
+							].map(({ label, amount, icon: Icon, hint, expected }) => (
+								<div key={label} className="min-w-0 bg-card p-4">
+									<div className="flex items-center gap-2 text-sm text-muted-foreground">
+										<Icon className={expected ? "size-4 text-primary" : "size-4"} />{label}
+									</div>
+									<p className="mt-1.5 text-lg font-semibold tracking-tight tabular-nums wrap-anywhere">
+										<span className="text-sm font-medium text-muted-foreground">Rs. </span>{amount.toLocaleString()}
+									</p>
+									{hint && <p className="text-xs text-muted-foreground">{hint}</p>}
+								</div>
+							))}
+						</div>
+						<div className="flex flex-wrap gap-x-6 gap-y-2 border-t bg-muted/30 px-5 py-3 text-xs text-muted-foreground">
+							<span className="font-medium text-foreground">Cash out</span>
+							{[
+								["Vendors", summary.vendorCashPaid],
+								["Customer payouts", summary.customerCashPayouts || 0],
+								["Refunds", summary.saleReturnCashRefunds || 0],
+								["Expenses & withdrawals", summary.manualExpensesOut],
+							].map(([label, amount]) => (
+								<span key={label}>{label} <span className="ml-1 font-medium text-foreground tabular-nums">Rs. {amount.toLocaleString()}</span></span>
+							))}
+						</div>
+					</Card>
 
-							<div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-								<Input
-									type="number"
-									min="1"
-									step="any"
-									disabled={isClosed}
-									placeholder="Amount (Rs.)"
-									value={entryAmount}
-									onChange={(e) => setEntryAmount(e.target.value)}
-									className="h-9 text-xs font-mono font-bold"
-								/>
-								<Input
-									disabled={isClosed}
-									placeholder="Description (e.g. Tea, Bill, Owner)"
-									value={entryDesc}
-									onChange={(e) => setEntryDesc(e.target.value)}
-									className="h-9 text-xs sm:col-span-2"
-								/>
+					<div className="grid gap-5 @4xl:grid-cols-2">
+						<Card className="min-w-0 gap-4 p-5">
+							<h2 className="flex items-center gap-2 text-base font-semibold">
+								<PlusCircle className="size-4 text-primary" />{isClosed ? "Manual entries" : "New entry"}
+							</h2>
+							{!isClosed && <>
+							<div className="grid grid-cols-3 gap-1 rounded-xl bg-muted p-1">
+								{(["EXPENSE", "CASH_OUT", "CASH_IN"] as const).map(t => (
+									<Button key={t} variant="ghost" aria-pressed={entryType === t} onClick={() => setEntryType(t)}
+										className="px-1 text-xs text-muted-foreground aria-pressed:bg-background aria-pressed:text-foreground aria-pressed:shadow-xs sm:text-sm">
+										{t === "EXPENSE" ? "Expense" : t === "CASH_OUT" ? "Withdrawal" : "Deposit"}
+									</Button>
+								))}
 							</div>
-							{paymentSource === "Online / Bank" && <Input aria-label="Bank reference" placeholder="Bank transaction ID or unique voucher number"
-								disabled={isClosed || isSaving} maxLength={100} value={referenceNumber} onChange={e => setReferenceNumber(e.target.value)} />}
-							{entryIssue && <p role="status" className="text-xs text-amber-700">{entryIssue}</p>}
+							<div className="grid gap-3 @2xl:grid-cols-2">
+								<label className="grid min-w-0 gap-1.5 font-medium">
+									Account
+									<Select value={paymentSource} onValueChange={v => { if (v === "Cash" || v === "Online / Bank") setPaymentSource(v) }}>
+										<SelectTrigger aria-label="Account" className="h-9! w-full"><SelectValue>{paymentSource === "Cash" ? "Cash drawer" : "Bank account"}</SelectValue></SelectTrigger>
+										<SelectContent>
+											<SelectItem value="Cash">Cash drawer</SelectItem>
+											<SelectItem value="Online / Bank">Bank account</SelectItem>
+										</SelectContent>
+									</Select>
+								</label>
+								<label className="grid min-w-0 gap-1.5 font-medium">Amount (Rs.)
+									<Input type="number" min="1" step="any" className="h-9" placeholder="0.00" value={entryAmount} onChange={e => setEntryAmount(e.target.value)} />
+								</label>
+								{paymentSource === "Online / Bank" && <>
+									<Select value={selectedBankId || null} onValueChange={id => { setSelectedBankId(id || ""); setReferenceNumber(""); }}>
+										<SelectTrigger aria-label="Bank account" className="h-9! w-full min-w-0">
+											<SelectValue className="truncate" placeholder="Select bank account">
+												{data.bankAccounts?.filter(b => b.id === selectedBankId).map(b => b.bankName + " / " + b.accountNumber).join("") || undefined}
+											</SelectValue>
+										</SelectTrigger>
+										<SelectContent>
+											{data.bankAccounts?.map(b => <SelectItem key={b.id} value={b.id}>{b.bankName} / {b.accountNumber}</SelectItem>)}
+										</SelectContent>
+									</Select>
+									<Input className="h-9" aria-label="Bank reference" placeholder="Transaction ID or voucher #" disabled={isSaving} maxLength={100} value={referenceNumber} onChange={e => setReferenceNumber(e.target.value)} />
+								</>}
+							</div>
+							<Input aria-label="Description" className="h-9" placeholder="Description" value={entryDesc} onChange={e => setEntryDesc(e.target.value)} />
+							{paymentSource === "Online / Bank" && <p className="text-xs text-muted-foreground">Bank entries leave drawer cash unchanged.</p>}
+							{entryIssue && (entryAmount || entryDesc || referenceNumber) && <p role="status" className="text-xs text-destructive">{entryIssue}</p>}
 							<Button
 								type="button"
-								disabled={isSaving || isClosed || !!entryIssue}
+								disabled={isSaving || isLoading || !!entryIssue}
 								onClick={async () => {
 									const ok = await postAction({
 										action: "add_entry",
@@ -869,16 +703,17 @@ export function CashRegisterView() {
 										setSelectedBankId("");
 									}
 								}}
-								className="w-full h-9 text-xs font-bold cursor-pointer"
+								className="w-full h-9"
 							>
 								{paymentSource === "Online / Bank" ? "Record Bank Entry" : "Record Entry"}
 							</Button>
 
+							</>}
 							{pager("entries")}
 							<div className="border-t pt-3 space-y-2 max-h-48 overflow-y-auto print:max-h-none print:overflow-visible">
 								{(data?.entries || []).length === 0 ? (
 									<p className="text-xs text-muted-foreground text-center py-3">
-										No manual expenses or adjustments for {registerDate}.
+										No manual entries for this date.
 									</p>
 								) : (
 									data?.entries.map((e) => (
@@ -895,13 +730,13 @@ export function CashRegisterView() {
 												</div>
 											</div>
 											<div className="flex items-center gap-2 shrink-0">
-												<span className={`font-mono font-bold ${e.entryType === "CASH_IN" ? "text-emerald-600" : "text-rose-600"}`}>
+												<span className={`tabular-nums font-semibold ${e.entryType === "CASH_IN" ? "text-emerald-600" : "text-rose-600"}`}>
 													{e.entryType === "CASH_IN" ? "+" : "-"} Rs. {e.amount.toLocaleString()}
 												</span>
 												{!isClosed && (
 													<button
 														type="button"
-														onClick={() => postAction({ action: "delete_entry", entryId: e.id })}
+														aria-label={`Delete entry ${e.description}`} onClick={() => postAction({ action: "delete_entry", entryId: e.id })}
 														className="text-muted-foreground hover:text-rose-600 cursor-pointer"
 													>
 														<Trash2 className="size-3.5" />
@@ -912,37 +747,33 @@ export function CashRegisterView() {
 									))
 								)}
 							</div>
-						</div>
-
-						{/* Close Day-End Register */}
-						<div className="rounded-2xl border bg-card p-5 shadow-xs space-y-4">
-							<h3 className="font-heading font-bold text-sm flex items-center gap-2">
-								<Calculator className="size-4 text-primary" />
-								Day-End Closing &amp; Cash Count
-							</h3>
-
-							<div className="rounded-xl bg-muted/30 border p-3.5 space-y-2 text-xs">
-								<div className="flex justify-between">
-									<span className="text-muted-foreground">Expected Drawer Cash:</span>
-									<span className="font-mono font-bold">Rs. {summary.expectedClosingCash.toLocaleString()}</span>
+						</Card>
+						<Card className="min-w-0 gap-4 p-5">
+							<h2 className="flex items-center gap-2 text-base font-semibold">
+								<Calculator className="size-4 text-primary" />Day-end closing
+							</h2>
+							<div className="space-y-4 rounded-xl border bg-muted/30 p-4">
+								<div className="flex flex-wrap justify-between gap-2">
+									<span className="text-muted-foreground">Expected cash</span>
+									<span className="font-semibold tabular-nums">Rs. {summary.expectedClosingCash.toLocaleString()}</span>
 								</div>
-								<div className="flex justify-between items-center gap-3">
-									<span className="text-muted-foreground">Actual Counted Cash (Rs.):</span>
+								<div className="flex flex-wrap items-center justify-between gap-2">
+									<label htmlFor="counted">Counted cash (Rs.)</label>
 									<Input
 										type="number"
 										step="any"
 										min="0"
 										disabled={isClosed}
-										value={countedInput}
+										id="counted" placeholder="0.00" value={countedInput}
 										onChange={(e) => setCountedInput(e.target.value)}
-										className="h-8 w-36 text-right font-mono font-bold text-xs bg-background"
+										className="h-9 w-40 text-right font-semibold tabular-nums bg-background"
 									/>
 								</div>
 								<div className="flex justify-between border-t pt-2">
-									<span className="font-semibold">Difference (Over / Short):</span>
+									<span className="font-semibold">{!countedInput || !liveDiff ? "Difference" : liveDiff > 0 ? "Cash over" : "Cash short"}</span>
 									<span
-										className={`font-mono font-bold ${
-											liveDiff === 0 ? "text-emerald-600" : liveDiff > 0 ? "text-blue-600" : "text-rose-600"
+										className={`tabular-nums font-semibold ${
+											!countedInput ? "text-muted-foreground" : liveDiff === 0 ? "text-emerald-700 dark:text-emerald-400" : "text-destructive"
 										}`}
 									>
 										{countedInput ? (liveDiff >= 0 ? "+" : "") + "Rs. " + liveDiff.toLocaleString() : "Enter count"}
@@ -954,8 +785,8 @@ export function CashRegisterView() {
 								disabled={isClosed}
 								value={closeNotes}
 								onChange={(e) => setCloseNotes(e.target.value)}
-								placeholder="Closing notes (optional)..."
-								className="h-9 text-xs"
+								aria-label="Closing notes" placeholder="Closing notes (optional)"
+								className="h-9"
 							/>
 
 							{isClosed ? (
@@ -964,10 +795,10 @@ export function CashRegisterView() {
 									variant="outline"
 									disabled={isSaving}
 									onClick={() => postAction({ action: "reopen_register" })}
-									className="w-full h-9 text-xs font-bold gap-2 cursor-pointer"
+									className="w-full h-9"
 								>
 									<Unlock className="size-3.5" />
-									Reopen Day-End Register
+									Reopen register
 								</Button>
 							) : (
 								<Button
@@ -981,25 +812,41 @@ export function CashRegisterView() {
 											notes: closeNotes,
 										})
 									}
-									className="w-full h-9 text-xs font-bold gap-2 bg-emerald-600 hover:bg-emerald-700 text-white cursor-pointer"
+									className="w-full h-9"
 								>
 									<Lock className="size-3.5" />
-									Close &amp; Lock Day-End Cash
+									Close and lock register
 								</Button>
 							)}
-						</div>
+						</Card>
 					</div>
 
-					{/* Today's Online Vendor Payments & Bank Adjustments */}
+					{!!data.bankAccounts?.length && (
+						<Card className="gap-0 py-0">
+							<div className="flex flex-wrap items-center justify-between gap-2 border-b px-5 py-4">
+								<h2 className="flex items-center gap-2 text-base font-semibold"><Landmark className="size-4 text-primary" />Bank balances</h2>
+								<span className="font-semibold tabular-nums">Total &middot; Rs. {(summary.totalBankBalance || 0).toLocaleString()}</span>
+							</div>
+							<div className="grid gap-px bg-border @xl:grid-cols-2 @5xl:grid-cols-4">
+								{data.bankAccounts.map(b => (
+									<div key={b.id} className="min-w-0 bg-card px-5 py-4 wrap-anywhere">
+										<p className="font-medium">{b.bankName}</p>
+										<p className="mt-1 text-xs text-muted-foreground">{b.accountTitle} &middot; {b.accountNumber}</p>
+										<p className="mt-2 text-lg font-semibold tabular-nums">Rs. {b.currentBalance.toLocaleString()}</p>
+									</div>
+								))}
+							</div>
+						</Card>
+					)}
 					{((data?.vendorOnlinePayments || []).length > 0 || (data?.bankAdjustments || []).length > 0) && (
 						<div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
 							{(data?.vendorOnlinePayments || []).length > 0 && (
 								<div className="rounded-2xl border bg-card shadow-xs overflow-hidden">
-									<div className="px-4 py-3 border-b bg-sky-500/10 flex items-center justify-between">
-										<h3 className="font-heading font-bold text-xs text-sky-900 dark:text-sky-200">
-											Online / Bank Vendor Payments Today (Not in Drawer)
+									<div className="px-4 py-3 border-b bg-muted/30 flex items-center justify-between">
+										<h3 className="font-semibold text-sm text-foreground">
+											Bank payments to vendors
 										</h3>
-										<span className="font-mono font-bold text-xs text-sky-700 dark:text-sky-300">
+										<span className="tabular-nums font-semibold text-xs text-foreground">
 											Rs. {(summary.vendorOnlinePaid || 0).toLocaleString()}
 										</span>
 									</div>
@@ -1013,7 +860,7 @@ export function CashRegisterView() {
 														{v.paymentMode}{v.referenceNumber ? ` • Ref: ${v.referenceNumber}` : ""}
 													</div>
 												</div>
-												<span className="font-mono font-bold text-sky-700 dark:text-sky-300 shrink-0">
+												<span className="tabular-nums font-semibold text-foreground shrink-0">
 													Rs. {v.amount.toLocaleString()}
 												</span>
 											</div>
@@ -1025,10 +872,10 @@ export function CashRegisterView() {
 							{(data?.bankAdjustments || []).length > 0 && (
 								<div className="rounded-2xl border bg-card shadow-xs overflow-hidden">
 									<div className="px-4 py-3 border-b bg-muted/30 flex items-center justify-between">
-										<h3 className="font-heading font-bold text-xs text-foreground">
-											Bank Expenses / Adjustments Today (Not in Drawer)
+										<h3 className="font-semibold text-sm text-foreground">
+											Bank expenses and adjustments
 										</h3>
-										<span className="font-mono font-bold text-xs text-rose-600">
+										<span className="tabular-nums font-semibold text-xs text-rose-600">
 											-Rs. {(summary.bankExpenses || 0).toLocaleString()}
 										</span>
 									</div>
@@ -1042,7 +889,7 @@ export function CashRegisterView() {
 														{b.bankLabel} • {b.recordedBy}
 													</div>
 												</div>
-												<span className={`font-mono font-bold shrink-0 ${b.inflowAmount > 0 ? "text-emerald-600" : "text-rose-600"}`}>
+												<span className={`tabular-nums font-semibold shrink-0 ${b.inflowAmount > 0 ? "text-emerald-600" : "text-rose-600"}`}>
 													{b.inflowAmount > 0
 														? `+Rs. ${b.inflowAmount.toLocaleString()}`
 														: `-Rs. ${b.outflowAmount.toLocaleString()}`}
@@ -1060,17 +907,17 @@ export function CashRegisterView() {
 					}} />
 					<div className="rounded-2xl border bg-card shadow-xs overflow-hidden">
 						<div className="px-5 py-3.5 border-b bg-muted/20">
-							<h3 className="font-heading font-bold text-sm">Recent Daily Cash Register History</h3>
+							<h3 className="text-base font-semibold">Recent registers</h3>
 						</div>
 						<div className="overflow-x-auto">
-							<table className="w-full text-xs text-left">
-								<thead className="bg-muted/40 text-muted-foreground font-semibold border-b">
+							<table className="w-full text-sm text-left whitespace-nowrap">
+								<thead className="bg-muted/40 text-muted-foreground text-xs border-b [&_th]:font-medium">
 									<tr>
 										<th className="py-2.5 px-4">Date</th>
 										<th className="py-2.5 px-3">Branch</th>
 										<th className="py-2.5 px-3 text-right">Opening Cash</th>
 										<th className="py-2.5 px-3 text-right">Expected</th>
-										<th className="py-2.5 px-3 text-right">Actual Counted</th>
+										<th className="py-2.5 px-3 text-right">Counted</th>
 										<th className="py-2.5 px-3 text-center">Status</th>
 										<th className="py-2.5 px-3 text-right">PDF</th>
 									</tr>
@@ -1079,21 +926,21 @@ export function CashRegisterView() {
 									{(data?.recentSessions || []).length === 0 ? (
 										<tr>
 											<td colSpan={7} className="py-8 text-center text-muted-foreground">
-												No cash register sessions saved yet. Set Opening Cash above to start.
+												No saved registers yet.
 											</td>
 										</tr>
 									) : (
 										data?.recentSessions.map((s) => (
 											<tr key={s.id} className="hover:bg-muted/20">
-												<td className="py-2.5 px-4 font-mono font-bold">{s.registerDate}</td>
+												<td className="py-2.5 px-4 tabular-nums font-semibold">{s.registerDate}</td>
 												<td className="py-2.5 px-3">{s.branchName}</td>
-												<td className="py-2.5 px-3 text-right font-mono">
+												<td className="py-2.5 px-3 text-right tabular-nums">
 													Rs. {s.openingCash.toLocaleString()}
 												</td>
-												<td className="py-2.5 px-3 text-right font-mono">
+												<td className="py-2.5 px-3 text-right tabular-nums">
 													Rs. {s.expectedClosingCash.toLocaleString()}
 												</td>
-												<td className="py-2.5 px-3 text-right font-mono font-bold">
+												<td className="py-2.5 px-3 text-right tabular-nums font-semibold">
 													{s.actualCountedCash !== null ? `Rs. ${s.actualCountedCash.toLocaleString()}` : "-"}
 												</td>
 												<td className="py-2.5 px-3 text-center">

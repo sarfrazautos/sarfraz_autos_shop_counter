@@ -9,6 +9,7 @@ import {
 	DialogTitle,
 	DialogDescription,
 } from "@/components/ui/dialog";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
@@ -101,60 +102,35 @@ export function BankLedgerModal({ account, onClose, onBalanceUpdated }: BankLedg
 
 	return (
 		<Dialog open={!!account} onOpenChange={(open) => !open && onClose()}>
-			<DialogContent className="sm:max-w-[920px] max-h-[90vh] flex flex-col">
-				<DialogHeader>
-					<div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pr-6">
-						<div>
-							<DialogTitle className="text-base font-bold flex items-center gap-2">
-								<Landmark className="size-5 text-primary" />
-								{account?.bankName} — Internal Bank Ledger
-							</DialogTitle>
-							<DialogDescription className="text-xs mt-0.5">
-								{account?.accountTitle} • A/C: <span className="font-mono">{account?.accountNumber}</span>
-							</DialogDescription>
-						</div>
-						<div className="rounded-xl border bg-emerald-500/10 border-emerald-500/30 px-3 py-1.5 text-right">
-							<span className="text-[10px] font-bold uppercase text-emerald-700 dark:text-emerald-300 block">
-								Current Balance
-							</span>
-							<span className="text-base font-black font-mono text-emerald-700 dark:text-emerald-300">
-								Rs. {summary.currentBalance.toLocaleString()}
-							</span>
-						</div>
-					</div>
+			<DialogContent className="sm:max-w-6xl max-h-[90dvh] overflow-y-auto flex flex-col">
+				<DialogHeader className="pr-7">
+					<DialogTitle className="flex items-center gap-2 text-lg wrap-anywhere">
+						<Landmark className="size-5 shrink-0 text-primary" />{account?.bankName} ledger
+					</DialogTitle>
+					<DialogDescription className="wrap-anywhere">{account?.accountTitle} &middot; {account?.accountNumber}</DialogDescription>
 				</DialogHeader>
-
-				{/* Summary + Filter Toolbar */}
-				<div className="space-y-3 border-y py-3">
-					<div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-						<div className="rounded-lg border bg-muted/20 px-3 py-2 flex items-center justify-between">
-							<span className="text-[11px] font-semibold text-muted-foreground flex items-center gap-1">
-								<ArrowDownLeft className="size-3.5 text-emerald-600" />
-								Total Inflows
-							</span>
-							<span className="font-mono text-xs font-bold text-emerald-600">
-								+ Rs. {summary.totalInflow.toLocaleString()}
-							</span>
-						</div>
-						<div className="rounded-lg border bg-muted/20 px-3 py-2 flex items-center justify-between">
-							<span className="text-[11px] font-semibold text-muted-foreground flex items-center gap-1">
-								<ArrowUpRight className="size-3.5 text-rose-600" />
-								Total Outflows
-							</span>
-							<span className="font-mono text-xs font-bold text-rose-600">
-								- Rs. {summary.totalOutflow.toLocaleString()}
-							</span>
-						</div>
-						<div className="flex items-center justify-end gap-2">
+				<div className="space-y-4">
+					<div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-[1fr_1fr_1fr_auto]">
+						{[
+							{ label: "Money in", amount: summary.totalInflow, icon: ArrowDownLeft },
+							{ label: "Money out", amount: summary.totalOutflow, icon: ArrowUpRight },
+							{ label: "Current balance", amount: summary.currentBalance, icon: Landmark },
+						].map(({ label, amount, icon: Icon }) => (
+							<div key={label} className="rounded-lg border px-3 py-2">
+								<div className="flex items-center gap-1.5 text-xs text-muted-foreground"><Icon className="size-4" />{label}</div>
+								<p className="mt-1 font-semibold tabular-nums wrap-anywhere">{query.data ? `Rs. ${amount.toLocaleString()}` : "-"}</p>
+							</div>
+						))}
+						<div className="flex items-center sm:col-span-3 lg:col-span-1">
 							<Button
 								type="button"
 								size="sm"
 								variant={showEntryForm ? "outline" : "default"}
 								onClick={() => setShowEntryForm((v) => !v)}
-								className="h-8 text-xs gap-1 cursor-pointer w-full sm:w-auto"
+								className="h-9 gap-1 cursor-pointer w-full sm:w-auto"
 							>
 								{showEntryForm ? <X className="size-3.5" /> : <Plus className="size-3.5" />}
-								{showEntryForm ? "Close Entry" : "Manual Deposit / Withdrawal"}
+								{showEntryForm ? "Close Entry" : "Deposit / withdrawal"}
 							</Button>
 						</div>
 					</div>
@@ -162,72 +138,73 @@ export function BankLedgerModal({ account, onClose, onBalanceUpdated }: BankLedg
 					{showEntryForm && (
 						<form
 							onSubmit={handleSubmitEntry}
-							className="rounded-xl border bg-muted/30 p-3 grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-end"
+							className="rounded-xl border bg-muted/30 p-3 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 items-end"
 						>
-							<div className="sm:col-span-2 space-y-1">
-								<label className="text-[10px] font-bold uppercase text-muted-foreground">Type</label>
-								<select
-									value={entryType}
-									onChange={(e) => setEntryType(e.target.value as "Deposit" | "Withdrawal")}
-									className="w-full h-8 px-2 rounded-md border text-xs bg-background font-semibold"
-								>
-									<option value="Deposit">Deposit (+)</option>
-									<option value="Withdrawal">Withdrawal (-)</option>
-								</select>
+							<div className="grid min-w-0 gap-1.5">
+								<label htmlFor="bank-entry-type" className="text-sm font-medium">Type</label>
+								<Select value={entryType} onValueChange={value => {
+									if (value === "Deposit" || value === "Withdrawal") setEntryType(value);
+								}}>
+									<SelectTrigger id="bank-entry-type" className="h-9! w-full bg-background"><SelectValue /></SelectTrigger>
+									<SelectContent>
+										<SelectItem value="Deposit">Deposit (+)</SelectItem>
+										<SelectItem value="Withdrawal">Withdrawal (-)</SelectItem>
+									</SelectContent>
+								</Select>
 							</div>
-							<div className="sm:col-span-2 space-y-1">
-								<label className="text-[10px] font-bold uppercase text-muted-foreground">Amount *</label>
+							<div className="grid min-w-0 gap-1.5">
+								<label htmlFor="bank-entry-entryAmount" className="text-sm font-medium">Amount *</label>
 								<Input
 									type="number"
 									step="0.01"
 									min="1"
-									value={entryAmount}
+									id="bank-entry-entryAmount" value={entryAmount}
 									onChange={(e) => setEntryAmount(e.target.value)}
 									placeholder="0.00"
-									className="h-8 text-xs font-mono"
+									className="h-9"
 									required
 								/>
 							</div>
-							<div className="sm:col-span-3 space-y-1">
-								<label className="text-[10px] font-bold uppercase text-muted-foreground">Party / Source</label>
+							<div className="grid min-w-0 gap-1.5">
+								<label htmlFor="bank-entry-entryParty" className="text-sm font-medium">Party / Source</label>
 								<Input
-									value={entryParty}
+									id="bank-entry-entryParty" value={entryParty}
 									onChange={(e) => setEntryParty(e.target.value)}
 									placeholder="e.g. Opening Bal / Owner"
-									className="h-8 text-xs"
+									className="h-9"
 								/>
 							</div>
-							<div className="sm:col-span-3 space-y-1">
-								<label className="text-[10px] font-bold uppercase text-muted-foreground">Bank reference *</label>
-								<Input value={referenceNumber} maxLength={100} placeholder="Transaction ID or voucher #" className="h-8 text-xs"
+							<div className="grid min-w-0 gap-1.5">
+								<label htmlFor="bank-entry-referenceNumber" className="text-sm font-medium">Bank reference *</label>
+								<Input id="bank-entry-referenceNumber" value={referenceNumber} maxLength={100} placeholder="Transaction ID or voucher #" className="h-9"
 									onChange={e => setReferenceNumber(e.target.value)} />
 							</div>
-							<div className="sm:col-span-3 space-y-1">
-								<label className="text-[10px] font-bold uppercase text-muted-foreground">Description *</label>
+							<div className="grid min-w-0 gap-1.5">
+								<label htmlFor="bank-entry-entryDesc" className="text-sm font-medium">Description *</label>
 								<Input
-									value={entryDesc}
+									id="bank-entry-entryDesc" value={entryDesc}
 									onChange={(e) => setEntryDesc(e.target.value)}
 									placeholder="Reason for adjustment..."
-									className="h-8 text-xs"
+									className="h-9"
 									required
 								/>
 							</div>
-							<div className="sm:col-span-2 space-y-1">
-								<label className="text-[10px] font-bold uppercase text-muted-foreground">Date</label>
+							<div className="grid min-w-0 gap-1.5">
+								<label htmlFor="bank-entry-entryDate" className="text-sm font-medium">Date</label>
 								<Input
 									type="date"
-									value={entryDate}
+									id="bank-entry-entryDate" value={entryDate}
 									onChange={(e) => setEntryDate(e.target.value)}
-									className="h-8 text-xs font-mono"
+									className="h-9"
 								/>
 							</div>
-							<div className="sm:col-span-12 flex justify-end">
+							<div className="col-span-full flex flex-wrap items-center justify-end gap-2">
 								{entryIssue && <p role="status" className="text-xs mr-2 text-amber-700">{entryIssue}</p>}
 								<Button
 									type="submit"
 									size="sm"
 									disabled={isSubmitting || !!entryIssue}
-									className="h-8 text-xs font-bold cursor-pointer"
+									className="h-9 font-bold cursor-pointer"
 								>
 									{isSubmitting ? <Loader2 className="size-3.5 animate-spin mr-1" /> : null}
 									Save Bank Entry
@@ -237,27 +214,31 @@ export function BankLedgerModal({ account, onClose, onBalanceUpdated }: BankLedg
 					)}
 
 					<div className="flex flex-wrap items-center gap-2">
-						<Input
+						<label className="flex items-center gap-1.5 text-xs text-muted-foreground">From
+							<Input
 							type="date"
 							value={fromDate}
 							onChange={(e) => setFromDate(e.target.value)}
-							className="h-8 w-36 text-xs font-mono"
+							className="h-9 w-40"
 							title="From date"
 						/>
-						<Input
+						</label>
+						<label className="flex items-center gap-1.5 text-xs text-muted-foreground">To
+							<Input
 							type="date"
 							value={toDate}
 							onChange={(e) => setToDate(e.target.value)}
-							className="h-8 w-36 text-xs font-mono"
+							className="h-9 w-40"
 							title="To date"
 						/>
+						</label>
 						<div className="relative flex-1 min-w-[180px]">
 							<Search className="size-3.5 text-muted-foreground absolute left-2.5 top-1/2 -translate-y-1/2" />
 							<Input
-								value={search}
+								aria-label="Search transactions" value={search}
 								onChange={(e) => setSearch(e.target.value)}
 								placeholder="Search voucher #, party, description..."
-								className="h-8 pl-8 text-xs"
+								className="h-9 pl-8"
 							/>
 						</div>
 						<Button
@@ -265,7 +246,7 @@ export function BankLedgerModal({ account, onClose, onBalanceUpdated }: BankLedg
 							variant="outline"
 							size="sm"
 							onClick={loadLedger}
-							className="h-8 text-xs gap-1 cursor-pointer"
+							className="h-9 gap-1 cursor-pointer"
 						>
 							<RefreshCw className={`size-3.5 ${isLoading ? "animate-spin" : ""}`} />
 							Refresh
@@ -275,7 +256,7 @@ export function BankLedgerModal({ account, onClose, onBalanceUpdated }: BankLedg
 
 				<ReportPager label="Bank ledger" info={query.data?.pagination} onChange={page=>setPosition({key,page})}/>
 				{query.isError && <p role="alert">Unable to load bank ledger</p>}
-				<div className="overflow-y-auto flex-1 min-h-[260px] rounded-xl border">
+				<div className="overflow-auto flex-1 min-h-48 rounded-xl border">
 					{isLoading ? (
 						<div className="py-12 text-center text-xs text-muted-foreground">
 							<Loader2 className="size-5 animate-spin mx-auto mb-2 text-primary" />
@@ -283,50 +264,50 @@ export function BankLedgerModal({ account, onClose, onBalanceUpdated }: BankLedg
 						</div>
 					) : rows.length === 0 ? (
 						<div className="py-12 text-center text-xs text-muted-foreground">
-							No bank transactions recorded yet for this account.
+							No transactions to show.
 						</div>
 					) : (
-						<table className="w-full text-xs text-left">
-							<thead className="bg-muted/50 text-muted-foreground font-semibold border-b sticky top-0">
+						<table className="w-full text-sm text-left tabular-nums">
+							<thead className="bg-muted text-xs text-muted-foreground whitespace-nowrap border-b sticky top-0 [&_th]:font-medium">
 								<tr>
-									<th className="py-2 px-3">Date</th>
-									<th className="py-2 px-3">Source</th>
-									<th className="py-2 px-3">Voucher #</th>
-									<th className="py-2 px-3">Party &amp; Description</th>
-									<th className="py-2 px-3 text-right">Inflow (+)</th>
-									<th className="py-2 px-3 text-right">Outflow (-)</th>
-									<th className="py-2 px-3 text-right">Balance</th>
+									<th className="py-3 px-3">Date</th>
+									<th className="py-3 px-3">Source</th>
+									<th className="py-3 px-3">Voucher #</th>
+									<th className="py-3 px-3">Details</th>
+									<th className="py-3 px-3 text-right">Inflow (Rs.)</th>
+									<th className="py-3 px-3 text-right">Outflow (Rs.)</th>
+									<th className="py-3 px-3 text-right">Balance</th>
 								</tr>
 							</thead>
 							<tbody className="divide-y">
 								{rows.map((tx) => (
 									<tr key={tx.id} className="hover:bg-muted/20">
-										<td className="py-2 px-3 text-muted-foreground whitespace-nowrap">
+										<td className="py-3 px-3 text-muted-foreground whitespace-nowrap">
 											{new Date(tx.transactionDate).toLocaleDateString("en-GB", {
 												day: "2-digit",
 												month: "short",
 												year: "numeric",
 											})}
 										</td>
-										<td className="py-2 px-3">
+										<td className="py-3 px-3">
 											<Badge variant="outline" className="text-[10px]">
 												{tx.sourceType}
 											</Badge>
 										</td>
-										<td className="py-2 px-3 font-mono font-semibold text-primary">
+										<td className="py-3 px-3 font-medium whitespace-nowrap">
 											{tx.voucherNumber || "—"}
 										</td>
-										<td className="py-2 px-3">
+										<td className="py-3 px-3">
 											<div className="font-semibold text-foreground">{tx.partyName || "—"}</div>
 											<div className="text-[10px] text-muted-foreground">{tx.description}</div>
 										</td>
-										<td className="py-2 px-3 text-right font-mono font-bold text-emerald-600">
+										<td className="py-3 px-3 text-right font-medium text-emerald-700 dark:text-emerald-400 whitespace-nowrap">
 											{tx.inflowAmount > 0 ? `+ ${tx.inflowAmount.toLocaleString()}` : "—"}
 										</td>
-										<td className="py-2 px-3 text-right font-mono font-bold text-rose-600">
+										<td className="py-3 px-3 text-right font-medium whitespace-nowrap">
 											{tx.outflowAmount > 0 ? `- ${tx.outflowAmount.toLocaleString()}` : "—"}
 										</td>
-										<td className="py-2 px-3 text-right font-mono font-black text-foreground">
+										<td className="py-3 px-3 text-right font-semibold whitespace-nowrap">
 											Rs. {tx.runningBalance.toLocaleString()}
 										</td>
 									</tr>

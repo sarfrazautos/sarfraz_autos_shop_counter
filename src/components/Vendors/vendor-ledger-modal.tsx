@@ -4,6 +4,8 @@ import { submitOnce } from "@/lib/api/submit-once";
 
 import React, { useState, useEffect } from "react";
 import { Button } from "@/components/ui/button";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 import { BRAND_HEADER_WITH_BRANCH, BRAND_NAME_WITH_BRANCH } from "@/lib/branch-config";
 import { computeFifoAgingBuckets, getDaysAgoInfo } from "@/lib/aging-utils";
@@ -258,18 +260,18 @@ export function VendorLedgerModal({ vendor, isOpen, onClose, onPaymentRecorded }
 			onClick={onClose}
 		>
 			<div
-				className="bg-card border rounded-2xl max-w-5xl w-full max-h-[90vh] shadow-2xl flex flex-col overflow-hidden animate-in zoom-in-95"
+				className="bg-card border rounded-2xl max-w-6xl w-full max-h-[90dvh] shadow-xl flex flex-col overflow-y-auto animate-in zoom-in-95"
 				onClick={(e) => e.stopPropagation()}
 			>
 				{/* Header */}
-				<div className="p-4 border-b flex items-center justify-between bg-muted/30">
+				<div className="p-5 border-b flex items-center justify-between gap-2">
 					<div className="flex items-center gap-3">
 						<div className="size-10 rounded-xl bg-primary/10 flex items-center justify-center text-primary shrink-0">
 							<Building2 className="size-5" />
 						</div>
 						<div>
 							<div className="flex items-center gap-2">
-								<h3 className="font-heading font-bold text-sm text-foreground">
+								<h3 className="text-lg font-semibold tracking-tight wrap-anywhere">
 									{vendor.name}
 								</h3>
 								<span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-muted text-muted-foreground border">
@@ -277,13 +279,13 @@ export function VendorLedgerModal({ vendor, isOpen, onClose, onPaymentRecorded }
 								</span>
 							</div>
 							<p className="text-xs text-muted-foreground">
-								Vendor Khata Ledger • Phone: {vendor.phone} • {vendor.city}
+								Vendor ledger • Phone: {vendor.phone} • {vendor.city}
 							</p>
 						</div>
 					</div>
 					<button
 						type="button"
-						onClick={onClose}
+						aria-label="Close ledger" onClick={onClose}
 						className="size-7 rounded-lg hover:bg-muted text-muted-foreground hover:text-foreground flex items-center justify-center cursor-pointer"
 					>
 						<X className="size-4" />
@@ -294,15 +296,9 @@ export function VendorLedgerModal({ vendor, isOpen, onClose, onPaymentRecorded }
 				<div className="p-4 bg-muted/20 border-b flex items-center justify-between flex-wrap gap-3">
 					<div>
 						<span className="text-xs text-muted-foreground block">
-							Current Outstanding Balance (Payable):
+							Current balance
 						</span>
-						<span
-							className={`font-mono font-black text-xl ${
-								currentBalance > 0
-									? "text-rose-600 dark:text-rose-400"
-									: "text-emerald-600 dark:text-emerald-400"
-							}`}
-						>
+						<span className="text-xl font-semibold tabular-nums">
 							Rs. {currentBalance.toLocaleString()}
 						</span>
 					</div>
@@ -325,7 +321,7 @@ export function VendorLedgerModal({ vendor, isOpen, onClose, onPaymentRecorded }
 							className="gap-1.5 text-xs font-bold cursor-pointer"
 						>
 							<CreditCard className="size-3.5" />
-							{showPaymentForm ? "Cancel Payment" : "+ Record Payment to Vendor"}
+							{showPaymentForm ? "Cancel Payment" : "Pay vendor"}
 						</Button>
 					</div>
 				</div>
@@ -338,11 +334,11 @@ export function VendorLedgerModal({ vendor, isOpen, onClose, onPaymentRecorded }
 					>
 						<h4 className="text-xs font-bold text-foreground flex items-center gap-1.5">
 							<CreditCard className="size-3.5 text-primary" />
-							Record Payment Made to Supplier
+							Payment details
 						</h4>
-						<div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+						<div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-[repeat(auto-fit,minmax(185px,1fr))] gap-3 [&>div]:min-w-0">
 							<div>
-								<label className="text-[11px] font-semibold text-muted-foreground block mb-1">
+								<label htmlFor="vendor-amount" className="mb-1.5 block text-sm font-medium">
 									Payment Amount (Rs.) *
 								</label>
 								<Input
@@ -350,14 +346,14 @@ export function VendorLedgerModal({ vendor, isOpen, onClose, onPaymentRecorded }
 									min="0.01"
 									step="0.01"
 									placeholder="0"
-									value={payAmount || ""}
+									id="vendor-amount" value={payAmount || ""}
 									onChange={(e) => setPayAmount(parseFloat(e.target.value) || 0)}
-									className="h-8 text-xs font-mono font-bold"
+									className="h-9 tabular-nums"
 									required
 								/>
 							</div>
 							<div>
-								<label htmlFor="vendor-pay-date" className="text-[11px] font-semibold text-muted-foreground block mb-1">
+								<label htmlFor="vendor-pay-date" className="mb-1.5 block text-sm font-medium">
 									Payment Date
 								</label>
 								<Input
@@ -365,71 +361,69 @@ export function VendorLedgerModal({ vendor, isOpen, onClose, onPaymentRecorded }
 									type="date"
 									value={paymentDate}
 									onChange={(e) => setPaymentDate(e.target.value)}
-									className="h-8 text-xs font-mono font-semibold"
+									className="h-9"
 								/>
 							</div>
 							<div>
-								<label className="text-[11px] font-semibold text-muted-foreground block mb-1">
+								<label htmlFor="vendor-method" className="mb-1.5 block text-sm font-medium">
 									Payment Method
 								</label>
-								<select
-									value={paymentMode}
-									onChange={(e) => {
-										setPaymentMode(e.target.value);
-										setBankAccountId("");
-										setRefNumber("");
-									}}
-									className="w-full h-8 px-2 rounded-md border text-xs bg-background focus:outline-none"
-								>
-									<option value="Cash">Cash on Hand</option>
-									<option value="Bank Transfer">Bank Online Transfer</option>
-									<option value="Cheque">Cheque</option>
-								</select>
+								<Select value={paymentMode} onValueChange={value => {
+									if (!value || value === paymentMode) return;
+									setPaymentMode(value);
+									setBankAccountId("");
+									setRefNumber("");
+								}}>
+									<SelectTrigger id="vendor-method" className="h-9! w-full bg-background"><SelectValue /></SelectTrigger>
+									<SelectContent>
+										<SelectItem value="Cash">Cash</SelectItem>
+										<SelectItem value="Bank Transfer">Bank Transfer</SelectItem>
+										<SelectItem value="Cheque">Cheque</SelectItem>
+									</SelectContent>
+								</Select>
 							</div>
 							{(paymentMode === "Bank Transfer" || paymentMode === "Cheque") && (
 								<div>
-									<label className="text-[11px] font-semibold text-muted-foreground block mb-1">
+									<label htmlFor="vendor-bank" className="mb-1.5 block text-sm font-medium">
 										Bank Account *
 									</label>
-									<select
-										value={bankAccountId}
-										onChange={(e) => setBankAccountId(e.target.value)}
-										className="w-full h-8 px-2 rounded-md border text-xs bg-background focus:outline-none"
-									>
-										<option value="">Select bank account...</option>
-										{bankAccounts.map((b) => (
-											<option key={b.id} value={b.id}>
-												{b.bankName} — {b.accountNumber}
-											</option>
-										))}
-									</select>
+									<Select value={bankAccountId || null} onValueChange={value => setBankAccountId(value ?? "")}>
+										<SelectTrigger id="vendor-bank" className="h-9! w-full bg-background">
+											<SelectValue className="truncate" placeholder="Select bank account">
+												{bankAccounts.filter(b => b.id === bankAccountId).map(b => b.bankName + " / " + b.accountNumber).join("") || undefined}
+											</SelectValue>
+										</SelectTrigger>
+										<SelectContent>
+											{bankAccounts.map(b => <SelectItem key={b.id} value={b.id}>{b.bankName} / {b.accountNumber}</SelectItem>)}
+										</SelectContent>
+									</Select>
 								</div>
 							)}
 							<div>
-								<label className="text-[11px] font-semibold text-muted-foreground block mb-1">
+								<label htmlFor="vendor-reference" className="mb-1.5 block text-sm font-medium">
 									{paymentMode === "Cheque" ? "Cheque number *" : "Reference"}
 								</label>
 								<Input
 									placeholder="e.g. TR-9821 / CHQ-104"
-									value={refNumber}
+									id="vendor-reference" value={refNumber}
 									onChange={(e) => setRefNumber(e.target.value)}
-									className="h-8 text-xs"
+									className="h-9"
 								/>
 							</div>
 						</div>
 						{paymentIssue && <p role="status" className="text-xs text-amber-700">{paymentIssue}</p>}
 						<div className="flex items-center justify-between gap-2 pt-1">
 							<Input
-								placeholder="Payment remarks or note (optional)..."
+								aria-label="Payment note" placeholder="Note (optional)"
 								value={description}
 								onChange={(e) => setDescription(e.target.value)}
-								className="h-8 text-xs flex-1"
+								className="h-9 flex-1"
 							/>
 							<Button
 								type="submit"
 								size="sm"
 								disabled={isSubmittingPayment || !!paymentIssue}
-								className="h-8 text-xs font-bold gap-1 cursor-pointer bg-emerald-600 hover:bg-emerald-700 text-white shrink-0"
+								className="h-9 font-bold gap-1 cursor-pointer bg-emerald-600 hover:bg-emerald-700 text-white shrink-0"
 							>
 								{isSubmittingPayment && <Loader2 className="size-3 animate-spin" />}
 								Save Payment
@@ -439,7 +433,7 @@ export function VendorLedgerModal({ vendor, isOpen, onClose, onPaymentRecorded }
 				)}
 
 				{/* Transactions Table */}
-				<div className="flex-1 overflow-y-auto p-4">
+				<div className="min-h-48 flex-1 overflow-auto p-4">
 					{isLoading ? (
 						<div className="py-12 flex flex-col items-center justify-center gap-2 text-muted-foreground text-xs">
 							<Loader2 className="size-6 animate-spin text-primary" />
@@ -449,22 +443,20 @@ export function VendorLedgerModal({ vendor, isOpen, onClose, onPaymentRecorded }
 						<div className="py-12 text-center text-muted-foreground text-xs space-y-1">
 							<Receipt className="size-8 mx-auto opacity-30" />
 							<p className="font-medium">{statement.isError ? "Unable to load statement" : "No ledger transactions yet."}</p>
-							<p className="text-[11px]">
-								Purchases recorded for this vendor will automatically appear here.
-							</p>
+
 						</div>
 					) : (
-						<div className="rounded-xl border overflow-hidden">
-							<table className="w-full text-xs text-left">
-								<thead className="bg-muted/40 text-muted-foreground font-semibold border-b">
+						<div className="rounded-xl border overflow-x-auto">
+							<table className="w-full text-sm tabular-nums text-left">
+								<thead className="bg-muted/50 text-muted-foreground text-xs border-b whitespace-nowrap [&_th]:font-medium">
 									<tr>
-										<th className="py-2 px-3">Date</th>
+										<th className="py-3 px-3">Date</th>
 										<th className="py-2 px-2 text-center">Days</th>
-										<th className="py-2 px-3">Type</th>
-										<th className="py-2 px-3">Description</th>
-										<th className="py-2 px-3 text-right">Amount (PKR)</th>
-										<th className="py-2 px-3 text-right">Balance After</th>
-										<th className="py-2 px-3 text-right">Actions</th>
+										<th className="py-3 px-3">Type</th>
+										<th className="py-3 px-3">Description</th>
+										<th className="py-3 px-3 text-right">Amount (PKR)</th>
+										<th className="py-3 px-3 text-right">Balance After</th>
+										<th className="py-3 px-3 text-right">Actions</th>
 									</tr>
 								</thead>
 								<tbody className="divide-y divide-border">
@@ -480,7 +472,7 @@ export function VendorLedgerModal({ vendor, isOpen, onClose, onPaymentRecorded }
 										const daysInfo = getDaysAgoInfo(tx.transactionDate);
 										return (
 											<tr key={tx.id} className="hover:bg-muted/20">
-												<td className="py-2 px-3 font-mono text-[11px] whitespace-nowrap text-muted-foreground">
+												<td className="py-3 px-3 font-mono text-[11px] whitespace-nowrap text-muted-foreground">
 													{dateStr}
 												</td>
 												<td className="py-2 px-2 text-center whitespace-nowrap">
@@ -498,16 +490,8 @@ export function VendorLedgerModal({ vendor, isOpen, onClose, onPaymentRecorded }
 														<span className="text-muted-foreground">—</span>
 													)}
 												</td>
-												<td className="py-2 px-3 whitespace-nowrap">
-													<span
-														className={`inline-flex items-center gap-1 text-[10px] font-bold px-1.5 py-0.5 rounded border ${
-															isOpening
-																? "bg-slate-500/10 border-slate-500/30 text-slate-700 dark:text-slate-300"
-																: isDebit
-																? "bg-rose-500/10 border-rose-500/30 text-rose-700 dark:text-rose-300"
-																: "bg-emerald-500/10 border-emerald-500/30 text-emerald-700 dark:text-emerald-300"
-														}`}
-													>
+												<td className="py-3 px-3 whitespace-nowrap">
+													<Badge variant="secondary">
 														{isOpening ? (
 															"Opening Balance (+)"
 														) : tx.transactionType === "DEBIT_NOTE" ? (
@@ -531,9 +515,9 @@ export function VendorLedgerModal({ vendor, isOpen, onClose, onPaymentRecorded }
 																Payment (-)
 															</>
 														)}
-													</span>
+													</Badge>
 												</td>
-												<td className="py-2 px-3">
+												<td className="py-3 px-3">
 													<div className="font-medium text-foreground text-xs">
 														{tx.description}
 													</div>
@@ -544,16 +528,16 @@ export function VendorLedgerModal({ vendor, isOpen, onClose, onPaymentRecorded }
 													)}
 												</td>
 												<td
-													className={`py-2 px-3 text-right font-mono font-bold whitespace-nowrap ${
-														isDebit ? "text-rose-600 dark:text-rose-400" : "text-emerald-600 dark:text-emerald-400"
+													className={`py-3 px-3 text-right font-semibold whitespace-nowrap ${
+														isDebit ? "text-foreground" : "text-emerald-700 dark:text-emerald-400"
 													}`}
 												>
 													{isDebit ? "+" : "-"} Rs. {tx.amount.toLocaleString()}
 												</td>
-												<td className="py-2 px-3 text-right font-mono font-bold whitespace-nowrap text-foreground">
+												<td className="py-3 px-3 text-right font-semibold whitespace-nowrap text-foreground">
 													Rs. {tx.balanceAfter.toLocaleString()}
 												</td>
-												<td className="py-2 px-3 text-right whitespace-nowrap">
+												<td className="py-3 px-3 text-right whitespace-nowrap">
 													<div className="inline-flex items-center justify-end gap-1">
 														{isBill && tx.purchaseId && (
 															<button
@@ -608,7 +592,7 @@ export function VendorLedgerModal({ vendor, isOpen, onClose, onPaymentRecorded }
 				</div>
 
 				{/* Footer */}
-				<div className="p-3 border-t bg-muted/20 flex items-center justify-between text-xs">
+				<div className="p-3 border-t flex flex-wrap gap-2 items-center justify-between text-sm">
 					<span className="text-muted-foreground text-[11px]">
 						Total Transactions: <strong>{statement.data?.pagination.totalCount ?? 0}</strong>
 					</span>

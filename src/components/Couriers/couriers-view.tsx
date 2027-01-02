@@ -22,6 +22,9 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Card } from "@/components/ui/card";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Skeleton } from "@/components/ui/skeleton";
 import { Badge } from "@/components/ui/badge";
 import {
 	Dialog,
@@ -232,7 +235,7 @@ export function CouriersView() {
 	};
 
 	return (
-		<div className="flex flex-col gap-6 w-full max-w-[1600px] mx-auto pb-16">
+		<div className="@container flex w-full min-w-0 flex-col gap-5 pb-8">
 			{notice && (
 				<div className="rounded-xl border border-emerald-500/40 bg-emerald-500/10 text-emerald-800 dark:text-emerald-300 px-4 py-2.5 text-xs font-semibold flex items-center gap-2 shadow-xs">
 					<CheckCircle2 className="size-4 text-emerald-600" />
@@ -240,171 +243,67 @@ export function CouriersView() {
 				</div>
 			)}
 
-			{/* HEADER */}
-			<div className="rounded-2xl border bg-card p-4 sm:p-5 shadow-xs flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+			<header className="flex flex-wrap items-center justify-between gap-3">
 				<div className="flex items-center gap-3">
-					<div className="size-11 rounded-xl bg-primary/10 text-primary flex items-center justify-center shrink-0">
-						<Truck className="size-6" />
-					</div>
-					<div>
-						<div className="flex items-center gap-2">
-							<h1 className="font-heading text-2xl font-bold tracking-tight text-foreground">
-								Couriers & COD Ledger
-							</h1>
-							<Badge variant="outline" className="text-[10px] py-0 px-2 font-mono">
-								PostEx / COD Tax
-							</Badge>
-						</div>
-						<p className="text-xs text-muted-foreground mt-0.5">
-							Track COD dispatches, automatic 2%–4% tax/fee deductions, pending courier receivables, and bank settlements.
-						</p>
-					</div>
+					<div className="grid size-11 shrink-0 place-items-center rounded-xl bg-primary/10 text-primary"><Truck className="size-6" /></div>
+					<h1 className="text-2xl font-semibold tracking-tight">Couriers &amp; COD ledger</h1>
 				</div>
+				<Button onClick={openAddCourier} className="print:hidden"><Plus />Add courier</Button>
+			</header>
 
-				<Button
-					type="button"
-					size="sm"
-					onClick={openAddCourier}
-					className="h-9 px-4 gap-1.5 text-xs font-bold cursor-pointer shrink-0"
-				>
-					<Plus className="size-4" />
-					+ Add Courier Service
-				</Button>
-			</div>
-
-			{/* 3 KPI CARDS */}
-			<div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-				<div className="rounded-2xl border bg-card p-4 shadow-xs space-y-1">
-					<span className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
-						Total Pending COD Receivable
-					</span>
-					<div className="text-2xl font-mono font-black text-emerald-600 dark:text-emerald-400">
-						Rs. {totalReceivable.toLocaleString()}
-					</div>
-					<p className="text-[11px] text-muted-foreground">Net cash expected from courier partners</p>
-				</div>
-
-				<div className="rounded-2xl border bg-card p-4 shadow-xs space-y-1">
-					<span className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
-						Total Tax & COD Fee Deducted
-					</span>
-					<div className="text-2xl font-mono font-black text-rose-600 dark:text-rose-400">
-						Rs. {totalDeductedAll.toLocaleString()}
-					</div>
-					<p className="text-[11px] text-muted-foreground">Cumulative courier tax/service deductions</p>
-				</div>
-
-				<div className="rounded-2xl border bg-card p-4 shadow-xs space-y-1">
-					<span className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
-						Registered Courier Partners
-					</span>
-					<div className="text-2xl font-mono font-black text-foreground">
-						{data?.pagination.totalCount ?? 0}
-					</div>
-					<p className="text-[11px] text-muted-foreground">Dynamic COD accounts (PostEx, etc.)</p>
-				</div>
-			</div>
-
-			{/* COURIER SELECTOR CARDS */}
-			{isError ? <p role="alert">Unable to load couriers</p> : isLoading ? (
-				<div className="p-8 text-center text-xs text-muted-foreground">Loading couriers...</div>
-			) : couriers.length === 0 ? (
-				<div className="rounded-2xl border bg-card p-10 text-center space-y-3">
-					<Truck className="size-8 mx-auto text-muted-foreground opacity-50" />
-					<p className="text-sm font-bold">No Couriers Added Yet</p>
-					<Button size="sm" onClick={openAddCourier}>
-						+ Add First Courier (e.g. PostEx)
-					</Button>
+			{isError ? <Card role="alert" className="items-center py-10">Unable to load couriers</Card> : isLoading ? (
+				<div role="status" aria-label="Loading couriers" className="space-y-5">
+					<Skeleton className="h-24 w-full" />
+					<Skeleton className="h-80 w-full" />
 				</div>
 			) : (
-				<div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-					{/* Left: Courier List */}
-					<div className="lg:col-span-4 space-y-3">
-						{couriers.map((c) => {
-							const isSelected = activeCourier?.id === c.id;
-							return (
-								<div
-									key={c.id}
-									onClick={() => { setSelectedCourierId(c.id); setPage(1) }}
-									className={`rounded-2xl border p-4 cursor-pointer transition-all space-y-2 ${
-										isSelected
-											? "border-primary bg-primary/5 shadow-xs"
-											: "bg-card hover:bg-muted/30"
-									}`}
-								>
-									<div className="flex items-start justify-between gap-2">
-										<div>
-											<div className="flex items-center gap-2">
-												<span className="font-bold text-sm text-foreground">{c.name}</span>
-												<Badge variant="secondary" className="text-[10px] font-mono">
-													-{c.defaultDeductionPercent}% Fee/Tax
-												</Badge>
-											</div>
-											{c.contactPhone && (
-												<span className="text-[11px] text-muted-foreground block mt-0.5">
-													{c.contactPhone}
-												</span>
-											)}
-										</div>
-										<div className="flex items-center gap-1">
-											<Button
-												type="button"
-												size="icon-xs"
-												variant="ghost"
-												onClick={(e) => {
-													e.stopPropagation();
-													openEditCourier(c);
-												}}
-												className="size-7 cursor-pointer"
-											>
-												<Pencil className="size-3.5" />
-											</Button>
-											<Button
-												type="button"
-												size="icon-xs"
-												variant="ghost"
-												onClick={(e) => {
-													e.stopPropagation();
-													if (confirm(`Delete courier "${c.name}"?`)) {
-														deleteCourierMutation.mutate(c.id);
-													}
-												}}
-												className="size-7 text-rose-600 hover:text-rose-700 cursor-pointer"
-											>
-												<Trash2 className="size-3.5" />
-											</Button>
-										</div>
-									</div>
+				<>
+					<Card className="grid grid-cols-2 gap-px bg-border py-0 @2xl:grid-cols-3 print:hidden">
+						{[
+							{ label: "Total pending COD", amount: totalReceivable, icon: Banknote },
+							{ label: "Total fees and tax", amount: totalDeductedAll, icon: Percent },
+							{ label: "Couriers", amount: data?.pagination.totalCount ?? 0, icon: Truck, count: true },
+						].map(({ label, amount, icon: Icon, count }) => (
+							<div key={label} className={`min-w-0 bg-card px-5 py-4 ${count ? "col-span-2 @2xl:col-span-1" : ""}`}>
+								<p className="flex items-center gap-2 text-sm text-muted-foreground"><Icon className="size-4 shrink-0" />{label}</p>
+								<p className="mt-1.5 text-xl font-semibold tracking-tight tabular-nums wrap-anywhere">
+									{!count && <span className="text-sm font-medium text-muted-foreground">Rs. </span>}{amount.toLocaleString()}
+								</p>
+							</div>
+						))}
+					</Card>
 
-									<div className="flex items-center justify-between pt-2 border-t border-border/50 text-xs">
-										<span className="text-muted-foreground">Pending Receivable:</span>
-										<span className="font-mono font-black text-emerald-600 dark:text-emerald-400 text-sm">
-											Rs. {c.currentBalance.toLocaleString()}
-										</span>
-									</div>
+					{!activeCourier ? (
+						<Card className="items-center gap-3 py-12">
+							<Truck className="size-7 text-muted-foreground" />
+							<h2 className="font-semibold">No couriers on this page</h2>
+							<ReportPager label="Couriers" info={data?.pagination} onChange={p => { setListPage(p); setPage(1) }} />
+						</Card>
+					) : (
+						<Card className="min-w-0 gap-0 py-0 print:overflow-visible">
+							<div className="flex flex-wrap items-center justify-between gap-3 border-b p-4 print:hidden">
+								<div className="flex min-w-0 flex-wrap items-center gap-2">
+									<Select value={activeCourier.id} onValueChange={id => { if (id) { setSelectedCourierId(id); setPage(1); } }}>
+										<SelectTrigger aria-label="Select courier" className="h-9! w-64 max-w-full">
+											<Truck className="size-4 text-muted-foreground" /><SelectValue className="truncate">{activeCourier.name}</SelectValue>
+										</SelectTrigger>
+										<SelectContent className="max-w-[90vw]">
+											{couriers.map(c => (
+												<SelectItem key={c.id} value={c.id}>
+													<span className="grid gap-0.5">
+														<span className="font-medium wrap-anywhere">{c.name}</span>
+														<span className="text-xs text-muted-foreground">Rs. {c.currentBalance.toLocaleString()} pending &middot; {c.defaultDeductionPercent}% fee</span>
+													</span>
+												</SelectItem>
+											))}
+										</SelectContent>
+									</Select>
+									<Button variant="ghost" size="sm" onClick={() => openEditCourier(activeCourier)}><Pencil />Edit</Button>
+									<Button variant="ghost" size="icon-sm" title="Delete courier" aria-label={`Delete ${activeCourier.name}`}
+										className="text-muted-foreground hover:text-destructive" onClick={() => {
+											if (confirm(`Delete courier "${activeCourier.name}"?`)) deleteCourierMutation.mutate(activeCourier.id);
+										}}><Trash2 /></Button>
 								</div>
-							);
-						})}
-						<ReportPager label="Couriers" info={data?.pagination} onChange={p => { setSelectedCourierId(""); setListPage(p); setPage(1) }} />
-					</div>
-
-					{/* Right: Selected Courier Ledger */}
-					{activeCourier && (
-						<div className="lg:col-span-8 rounded-2xl border bg-card shadow-xs overflow-hidden flex flex-col">
-							<div className="p-4 sm:p-5 border-b bg-muted/20 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-								<div>
-									<h2 className="text-base font-bold text-foreground flex items-center gap-2">
-										{activeCourier.name} — COD Ledger
-									</h2>
-									<p className="text-xs text-muted-foreground mt-0.5">
-										Pending Receivable:{" "}
-										<strong className="font-mono text-emerald-600">
-											Rs. {activeCourier.currentBalance.toLocaleString()}
-										</strong>{" "}
-										• Default Deduction: <strong>{activeCourier.defaultDeductionPercent}%</strong>
-									</p>
-								</div>
-
 								<div className="flex items-center gap-2 flex-wrap print:hidden">
 									<Button
 										type="button"
@@ -421,17 +320,17 @@ export function CouriersView() {
 											setParts({}); setLimits({}); setDuePage(1); setSelectedCourierId(activeCourier.id);
 											setIsSettleModalOpen(true);
 										}}
-										className="h-8 px-3 gap-1.5 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+										className="h-9"
 									>
 										<Banknote className="size-3.5" />
-										Record Settlement
+										Record settlement
 									</Button>
 									<Button
 										type="button"
 										size="sm"
 										variant="outline"
 										onClick={handleWhatsAppCourierSummary}
-										className="h-8 px-3 gap-1.5 text-xs font-semibold cursor-pointer"
+										className="h-9"
 									>
 										<MessageCircle className="size-3.5 text-emerald-600" />
 										WhatsApp
@@ -441,24 +340,39 @@ export function CouriersView() {
 										size="sm"
 										variant="outline"
 										onClick={() => window.print()}
-										className="h-8 px-3 gap-1.5 text-xs font-semibold cursor-pointer"
+										className="h-9"
 									>
 										<Printer className="size-3.5" />
 										Print
 									</Button>
 								</div>
 							</div>
-
-							<div className="overflow-x-auto">
-								<table className="w-full text-xs text-left">
-									<thead className="bg-muted/40 text-muted-foreground font-semibold border-b">
+							<ReportPager label="Couriers" info={data?.pagination} onChange={p => { setSelectedCourierId(""); setListPage(p); setPage(1) }} />
+							<div className="flex flex-wrap items-center justify-between gap-3 border-b px-5 py-4">
+								<div className="min-w-0">
+									<div className="flex flex-wrap items-center gap-2">
+										<h2 className="text-lg font-semibold tracking-tight wrap-anywhere">{activeCourier.name}</h2>
+										{history.data && <Badge variant="secondary">{history.data.pagination.totalCount} entries</Badge>}
+									</div>
+									<p className="mt-1 text-sm text-muted-foreground">
+										{activeCourier.contactPhone && <>{activeCourier.contactPhone} &middot; </>}Default deduction {activeCourier.defaultDeductionPercent}%
+									</p>
+								</div>
+								<div className="@xl:text-right">
+									<p className="text-sm text-muted-foreground">Pending balance</p>
+									<p className="text-xl font-semibold tracking-tight tabular-nums"><span className="text-sm font-medium text-muted-foreground">Rs. </span>{activeCourier.currentBalance.toLocaleString()}</p>
+								</div>
+							</div>
+							<div className="overflow-x-auto print:overflow-visible">
+								<table className="w-full text-sm text-left tabular-nums print:text-xs">
+									<thead className="bg-muted/50 text-xs text-muted-foreground whitespace-nowrap border-b [&_th]:font-medium">
 										<tr>
-											<th className="py-2.5 px-3">Date & Ref</th>
-											<th className="py-2.5 px-3">Type & Description</th>
-											<th className="py-2.5 px-3 text-right">Gross Bill</th>
-											<th className="py-2.5 px-3 text-right">Tax/Fee Deducted</th>
-											<th className="py-2.5 px-3 text-right">Net (+/-)</th>
-											<th className="py-2.5 px-3 text-right">Running Bal</th>
+											<th className="py-3 px-4">Reference / date</th>
+											<th className="py-3 px-4">Details</th>
+											<th className="py-3 px-4 text-right">Gross (Rs.)</th>
+											<th className="py-3 px-4 text-right">Tax &amp; fees (Rs.)</th>
+											<th className="py-3 px-4 text-right">Net (Rs.)</th>
+											<th className="py-3 px-4 text-right">Balance (Rs.)</th>
 										</tr>
 									</thead>
 									<tbody className="divide-y divide-border/50">
@@ -473,48 +387,50 @@ export function CouriersView() {
 												const isSettlement = tx.transactionType === "SETTLEMENT";
 												return (
 													<tr key={tx.id} className="hover:bg-muted/20">
-														<td className="py-2.5 px-3 whitespace-nowrap">
-															<div className="font-mono font-bold text-foreground">
+														<td className="py-3 px-4 whitespace-nowrap">
+															<div className="font-medium">
 																{tx.invoiceNumber}
 															</div>
-															<div className="text-[10px] text-muted-foreground">
+															<div className="text-xs text-muted-foreground">
 																{new Date(tx.transactionDate).toLocaleDateString("en-GB")}
 															</div>
 														</td>
-														<td className="py-2.5 px-3">
+														<td className="py-3 px-4">
 															<div className="flex items-center gap-1.5">
 																{isSettlement ? (
 																	<ArrowDownLeft className="size-3.5 text-emerald-600 shrink-0" />
 																) : (
-																	<ArrowUpRight className="size-3.5 text-amber-600 shrink-0" />
+																	<ArrowUpRight className="size-3.5 text-muted-foreground shrink-0" />
 																)}
 																<span className="font-semibold text-foreground">
 																	{isSettlement ? "Settlement Received" : tx.transactionType === "COD_RETURN" ? "Courier return" : "COD Dispatch"}
 																</span>
 															</div>
-															<div className="text-[10.5px] text-muted-foreground mt-0.5">
+															<div className="min-w-48 max-w-lg text-xs text-muted-foreground mt-1 wrap-anywhere">
 																{tx.description}
 																{tx.applied && <div>{tx.applied}</div>}
 																{tx.transactionType === "COD_DISPATCH" && <div>Paid Rs. {tx.paid.toFixed(2)} · Due Rs. {tx.due.toFixed(2)}</div>}
 															</div>
 														</td>
-														<td className="py-2.5 px-3 text-right font-mono">
-															Rs. {tx.grossAmount.toLocaleString()}
+														<td className="py-3 px-4 text-right whitespace-nowrap">
+															{tx.grossAmount.toLocaleString()}
 														</td>
-														<td className="py-2.5 px-3 text-right font-mono text-rose-600">
-															{tx.deductionAmount < 0 ? "Fee reversed Rs. " + Math.abs(tx.deductionAmount).toFixed(2) : tx.deductionAmount > 0
-																? `-Rs. ${tx.deductionAmount.toLocaleString()} (${tx.deductionPercent}%)`
-																: "--"}
+														<td className="py-3 px-4 text-right text-muted-foreground">
+															{tx.deductionAmount < 0 ? (
+																	<span className="text-emerald-700 dark:text-emerald-400">+{Math.abs(tx.deductionAmount).toFixed(2)}<span className="block text-xs">Reversed</span></span>
+																) : tx.deductionAmount > 0 ? (
+																	<>-{tx.deductionAmount.toLocaleString()}<span className="block text-xs">{tx.deductionPercent}%</span></>
+																) : <>&mdash;</>}
 														</td>
 														<td
-															className={`py-2.5 px-3 text-right font-mono font-bold ${
+															className={`py-3 px-4 text-right font-medium whitespace-nowrap ${
 																isSettlement ? "text-emerald-600" : "text-foreground"
 															}`}
 														>
-															{isSettlement || tx.netAmount < 0 ? "-" : "+"}Rs. {Math.abs(tx.netAmount).toLocaleString()}
+															{isSettlement || tx.netAmount < 0 ? "-" : "+"}{Math.abs(tx.netAmount).toLocaleString()}
 														</td>
-														<td className="py-2.5 px-3 text-right font-mono font-black text-foreground">
-															Rs. {tx.runningBalance.toLocaleString()}
+														<td className="py-3 px-4 text-right font-semibold whitespace-nowrap">
+															{tx.runningBalance.toLocaleString()}
 														</td>
 													</tr>
 												);
@@ -524,60 +440,60 @@ export function CouriersView() {
 								</table>
 							</div>
 							<ReportPager label="Courier history" info={history.data?.pagination} onChange={setPage} />
-						</div>
+						</Card>
 					)}
-				</div>
+				</>
 			)}
 
 			{/* ADD / EDIT COURIER MODAL */}
 			<Dialog open={isCourierModalOpen} onOpenChange={setIsCourierModalOpen}>
-				<DialogContent className="sm:max-w-md">
+				<DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-lg">
 					<DialogHeader>
-						<DialogTitle>{editingCourier ? "Edit Courier Service" : "Add New Courier Service"}</DialogTitle>
+						<DialogTitle>{editingCourier ? "Edit courier" : "Add courier"}</DialogTitle>
 						<DialogDescription className="text-xs">
-							Configure courier name and default COD tax/fee deduction percentage (editable per order).
+							You can change the deduction for individual orders.
 						</DialogDescription>
 					</DialogHeader>
-					<div className="space-y-3 py-2">
+					<div className="space-y-4 py-2">
 						<div className="space-y-1">
-							<label className="text-xs font-semibold">Courier Name *</label>
+							<label htmlFor="courierName" className="block text-sm font-medium">Courier Name *</label>
 							<Input
-								value={courierName}
+								id="courierName" value={courierName}
 								onChange={(e) => setCourierName(e.target.value)}
 								placeholder="e.g. PostEx, Leopards, TCS"
-								className="h-9 text-xs"
+								className="h-9"
 							/>
 						</div>
-						<div className="grid grid-cols-2 gap-3">
+						<div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
 							<div className="space-y-1">
-								<label className="text-xs font-semibold">Default Deduction (%) *</label>
+								<label htmlFor="defaultDeduction" className="block text-sm font-medium">Default Deduction (%) *</label>
 								<Input
 									type="number"
 									step="0.1"
 									min={0}
 									max={100}
-									value={defaultDeduction}
+									id="defaultDeduction" value={defaultDeduction}
 									onChange={(e) => setDefaultDeduction(e.target.value)}
-									className="h-9 text-xs font-mono font-bold"
+									className="h-9 font-mono font-bold"
 								/>
 							</div>
 							<div className="space-y-1">
-								<label className="text-xs font-semibold">Contact / Helpline</label>
+								<label htmlFor="courierPhone" className="block text-sm font-medium">Contact / Helpline</label>
 								<Input
-									value={courierPhone}
+									id="courierPhone" value={courierPhone}
 									onChange={(e) => setCourierPhone(e.target.value)}
 									placeholder="042-..."
-									className="h-9 text-xs"
+									className="h-9"
 								/>
 							</div>
 						</div>
 						<div className="space-y-1">
-							<label className="text-xs font-semibold">Notes</label>
+							<label htmlFor="courierNotes" className="block text-sm font-medium">Notes</label>
 							<Input
-								value={courierNotes}
+								id="courierNotes" value={courierNotes}
 								onChange={(e) => setCourierNotes(e.target.value)}
 								placeholder="e.g. 2% Sales Tax + 2% COD Fee"
-								className="h-9 text-xs"
+								className="h-9"
 							/>
 						</div>
 					</div>
@@ -606,49 +522,48 @@ export function CouriersView() {
 
 			{/* SETTLEMENT MODAL */}
 			<Dialog open={isSettleModalOpen} onOpenChange={setIsSettleModalOpen}>
-				<DialogContent className="sm:max-w-md max-h-[90vh] overflow-y-auto">
+				<DialogContent className="sm:max-w-2xl max-h-[90dvh] overflow-y-auto">
 					<DialogHeader>
 						<DialogTitle className="flex items-center gap-2">
-							<Banknote className="size-5 text-emerald-600" />
-							Record Courier Payment
+							<Banknote className="size-5 text-primary" />
+							Record settlement
 						</DialogTitle>
 						<DialogDescription className="text-xs">
-							Record payment received from <strong>{activeCourier?.name}</strong> by invoice. Leave unpaid invoices blank.
+							Match the payment from <strong>{activeCourier?.name}</strong> to invoices. Leave unpaid invoices blank.
 						</DialogDescription>
 					</DialogHeader>
-					<div className="space-y-3 py-2">
+					<div className="space-y-4 py-2">
 						<div className="space-y-1">
-							<label className="text-xs font-semibold flex items-center gap-1">
-								<Landmark className="size-3.5 text-sky-600" />
-								Payment destination
-							</label>
-							<select
-								value={settleBankName}
-								onChange={(e) => setSettleBankName(e.target.value)}
-								className="w-full h-9 px-2.5 text-xs font-semibold rounded-lg border bg-background"
-							>
-								<option value="">Choose deposit destination</option>
-								{bankAccounts.map((b) => {
-									const label = `${b.bankName} - ${b.accountNumber}`;
-									return (
-										<option key={b.id} value={label}>
-											{label} ({b.accountTitle})
-										</option>
-									);
-								})}
-								<option value="Cash on Counter">Cash on Counter</option>
-							</select>
+							<div className="grid gap-4 sm:grid-cols-[1.4fr_1fr]">
+								<div className="min-w-0 space-y-1.5">
+									<label htmlFor="destination" className="block text-sm font-medium">Payment destination</label>
+									<Select value={settleBankName || null} onValueChange={value => setSettleBankName(value ?? "")}>
+										<SelectTrigger id="destination" className="h-9! w-full">
+											<Landmark className="size-4 text-muted-foreground" />
+											<SelectValue className="truncate" placeholder="Select account">{settleBankName || undefined}</SelectValue>
+										</SelectTrigger>
+										<SelectContent className="max-w-[90vw]">
+											{bankAccounts.map(b => (
+												<SelectItem key={b.id} value={`${b.bankName} - ${b.accountNumber}`}>
+													{b.bankName} / {b.accountNumber} ({b.accountTitle})
+												</SelectItem>
+											))}
+											<SelectItem value="Cash on Counter">Cash on Counter</SelectItem>
+										</SelectContent>
+									</Select>
+								</div>
+								<label className="grid gap-1.5 text-sm font-medium">Amount received (Rs.)
+									<Input className="h-9 text-right tabular-nums" type="number" min="0.01" step="0.01" placeholder="0.00" value={received} onChange={e => setReceived(e.target.value)} />
+								</label>
+							</div>
 						</div>
-						<div className="space-y-1">
-							<label className="text-xs font-semibold">Amount received (Rs.)
-								<Input type="number" min="0.01" step="0.01" value={received} onChange={e => setReceived(e.target.value)} />
-							</label>
-							<p className="text-xs font-semibold">Payment by invoice</p>
-							<div className="max-h-44 overflow-auto">
+						<div className="space-y-2">
+							<p className="text-sm font-medium">Payment by invoice</p>
+							<div className="max-h-56 divide-y overflow-auto rounded-lg border">
 								{unpaid.data?.data.map(t => (
-									<label key={t.id} className="flex items-center justify-between gap-2 py-1 text-xs">
+									<label key={t.id} className="flex items-center justify-between gap-2 px-3 py-2 text-sm tabular-nums">
 										<span>{t.invoiceNumber} · Rs. {t.due.toFixed(2)} due</span>
-										<Input type="number" min={0} step="0.01" max={t.due} className="w-28" placeholder="0.00"
+										<Input type="number" min={0} step="0.01" max={t.due} className="w-28 shrink-0 text-right" placeholder="0.00"
 											value={parts[t.id] ?? ""} onChange={e => { setParts({ ...parts, [t.id]: e.target.value }); setLimits({ ...limits, [t.id]: t.due }) }} />
 									</label>
 								))}
@@ -656,24 +571,29 @@ export function CouriersView() {
 							{unpaid.isLoading && <p>Loading invoices...</p>}
 							{unpaid.isError && <p role="alert">Unable to load unpaid invoices</p>}
 							<ReportPager label="Unpaid invoices" info={unpaid.data?.pagination} onChange={setDuePage} />
-							<p className="text-sm font-bold">Assigned Rs. {settleAmount.toFixed(2)} · Remaining Rs. {(Number(received) - settleAmount).toFixed(2)}</p>
+							<p className="flex flex-wrap justify-between gap-2 rounded-lg bg-muted/60 p-3 text-sm tabular-nums" aria-live="polite">
+								<span>Assigned <strong>Rs. {settleAmount.toFixed(2)}</strong></span>
+								<span className={settleAmount > Number(received) ? "text-destructive" : ""}>
+									{settleAmount > Number(received) ? "Over by" : "Remaining"} <strong>Rs. {Math.abs(Number(received) - settleAmount).toFixed(2)}</strong>
+								</span>
+							</p>
 						</div>
 						<div className="space-y-1">
-							<label className="text-xs font-semibold">Reference / IBFT Slip #</label>
+							<label htmlFor="settleRef" className="block text-sm font-medium">Reference / IBFT Slip #</label>
 							<Input
-								value={settleRef}
+								id="settleRef" value={settleRef}
 								onChange={(e) => setSettleRef(e.target.value)}
 								placeholder="e.g. POSTEX-BATCH-04"
-								className="h-9 text-xs"
+								className="h-9"
 							/>
 						</div>
 						<div className="space-y-1">
-							<label className="text-xs font-semibold">Notes</label>
+							<label htmlFor="settleNotes" className="block text-sm font-medium">Notes</label>
 							<Input
-								value={settleNotes}
+								id="settleNotes" value={settleNotes}
 								onChange={(e) => setSettleNotes(e.target.value)}
 								placeholder="e.g. 4-day COD settlement batch"
-								className="h-9 text-xs"
+								className="h-9"
 							/>
 						</div>
 					</div>

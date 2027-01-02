@@ -19,10 +19,10 @@ import {
 	CheckCircle2,
 	Eye,
 	SlidersHorizontal,
-	Store,
 	ArrowLeft,
 	Boxes,
 } from "lucide-react";
+import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
@@ -324,231 +324,35 @@ export function PriceUpdaterView() {
 	}, [products, selectedIds, isPreviewActive, adjustmentDirection, adjustmentType, adjustmentValue]);
 
 	return (
-		<div className="flex flex-col gap-6 w-full max-w-full min-w-0 pb-16">
-			{/* Top Header & Breadcrumb */}
-			<div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 border-b pb-4">
-				<div>
-					<div className="flex items-center gap-2">
-						<h1 className="font-heading text-2xl font-bold tracking-tight text-foreground flex items-center gap-2">
-							<BadgeDollarSign className="size-6 text-primary" />
-							Bulk Price Updater
-						</h1>
-						<Badge variant="outline" className="text-xs font-normal">
-							Pricing Engine
-						</Badge>
+		<div className="@container flex w-full min-w-0 flex-col gap-5 pb-8">
+			<header className="flex flex-wrap items-center justify-between gap-3">
+				<div className="flex items-center gap-3">
+					<div className="grid size-11 place-items-center rounded-xl bg-primary/10 text-primary">
+						<BadgeDollarSign className="size-6" />
 					</div>
-					<p className="text-xs text-muted-foreground mt-1">
-						Filter parts by price bracket, brand, and vehicle model to execute bulk percentage or fixed price adjustments.
-					</p>
+					<h1 className="text-2xl font-semibold tracking-tight">Price updater</h1>
 				</div>
-
-				<div className="flex items-center gap-2">
-					<Button
-						variant="outline"
-						size="sm"
-						className="text-xs gap-1.5"
-						render={<Link href="/dashboard/products" />}
-						nativeButton={false}
-					>
-						<ArrowLeft className="size-3.5" />
-						All Products
-					</Button>
-				</div>
-			</div>
-
-			{/* Success Notification Banner */}
+				<Button variant="outline" render={<Link href="/dashboard/products" />} nativeButton={false}>
+					<ArrowLeft /> Products
+				</Button>
+			</header>
 			{successBanner && (
-				<div className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-4 text-emerald-800 dark:text-emerald-300 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 animate-in fade-in slide-in-from-top-2 duration-300">
-					<div className="flex items-center gap-3">
-						<div className="size-8 rounded-full bg-emerald-500/20 flex items-center justify-center shrink-0">
-							<CheckCircle2 className="size-5 text-emerald-600 dark:text-emerald-400" />
-						</div>
-						<div>
-							<h4 className="font-semibold text-sm">Bulk Prices Updated Successfully!</h4>
-							<p className="text-xs text-emerald-700/80 dark:text-emerald-300/80 mt-0.5">
-								Applied <strong>{successBanner.adjustmentText}</strong> across {successBanner.count} selected spare parts. Prices updated for this shop.
-							</p>
-						</div>
-					</div>
-					<Button
-						size="sm"
-						variant="outline"
-						onClick={() => setSuccessBanner(null)}
-						className="text-xs border-emerald-500/30 bg-background"
-					>
-						Dismiss
-					</Button>
-				</div>
+				<Card role="status" className="flex-row flex-wrap items-center gap-3 p-4">
+					<CheckCircle2 className="size-5 text-emerald-600" />
+					<p className="flex-1">Updated {successBanner.count} products ({successBanner.adjustmentText})</p>
+					<Button size="sm" variant="outline" onClick={() => setSuccessBanner(null)}>Dismiss</Button>
+				</Card>
 			)}
-
-			{/* 1. FILTER SECTION */}
-			<div className="rounded-xl border bg-card p-5 shadow-xs space-y-4">
-				<div className="flex items-center justify-between border-b pb-3">
-					<div className="flex items-center gap-2">
-						<div className="size-7 rounded-lg bg-primary/10 flex items-center justify-center text-primary">
-							<Filter className="size-4" />
-						</div>
-						<div>
-							<h2 className="text-sm font-semibold text-foreground">Filter Products for Price Adjustment</h2>
-							<p className="text-[11px] text-muted-foreground">Select price range (e.g. 100 to 500), category, brand, and bike model</p>
-						</div>
+			<div className="grid gap-4 @5xl:grid-cols-[minmax(0,1.6fr)_minmax(360px,1fr)]">
+				<Card className="min-w-0 gap-4 p-5">
+					<div className="flex items-center justify-between gap-2">
+						<h2 className="flex items-center gap-2 font-semibold"><Filter className="size-4 text-primary" />Product filters</h2>
+						<Button variant="ghost" size="sm" onClick={handleResetFilters}><RotateCcw /> Reset</Button>
 					</div>
-
-					<Button
-						variant="ghost"
-						size="sm"
-						onClick={handleResetFilters}
-						className="text-xs text-muted-foreground hover:text-foreground h-8 gap-1.5"
-					>
-						<RotateCcw className="size-3" />
-						Reset Filters
-					</Button>
-				</div>
-
-				{/* Filter Inputs Grid */}
-				<div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3">
-					{/* Min Price */}
-					<div className="space-y-1">
-						<label className="text-[11px] font-medium text-muted-foreground">Min Price (Rs.)</label>
-						<div className="relative">
-							<span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-xs text-muted-foreground">Rs.</span>
-							<Input
-								type="number"
-								placeholder="e.g. 100"
-								value={minPrice}
-								onChange={(e) => {
-									setMinPrice(e.target.value);
-									setIsPreviewActive(false);
-								}}
-								className="pl-8 h-8 text-xs font-mono"
-							/>
-						</div>
-					</div>
-
-					{/* Max Price */}
-					<div className="space-y-1">
-						<label className="text-[11px] font-medium text-muted-foreground">Max Price (Rs.)</label>
-						<div className="relative">
-							<span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-xs text-muted-foreground">Rs.</span>
-							<Input
-								type="number"
-								placeholder="e.g. 500"
-								value={maxPrice}
-								onChange={(e) => {
-									setMaxPrice(e.target.value);
-									setIsPreviewActive(false);
-								}}
-								className="pl-8 h-8 text-xs font-mono"
-							/>
-						</div>
-					</div>
-
-					{/* Category */}
-					<div className="space-y-1">
-						<label className="text-[11px] font-medium text-muted-foreground">Category</label>
-						<Select
-							value={selectedCategory}
-							onValueChange={(val) => {
-								if (val) {
-									setSelectedCategory(val);
-									setIsPreviewActive(false);
-								}
-							}}
-						>
-							<SelectTrigger className="h-8 text-xs w-full">
-								<SelectValue placeholder="All Categories" />
-							</SelectTrigger>
-							<SelectContent>
-								{dynamicCategories.map((cat) => (
-									<SelectItem key={cat} value={cat} className="text-xs">
-										{cat === "all" ? "All Categories" : cat}
-									</SelectItem>
-								))}
-							</SelectContent>
-						</Select>
-					</div>
-
-					{/* Brand */}
-					<div className="space-y-1">
-						<label className="text-[11px] font-medium text-muted-foreground">Brand</label>
-						<Select
-							value={selectedBrand}
-							onValueChange={(val) => {
-								if (val) {
-									setSelectedBrand(val);
-									setIsPreviewActive(false);
-								}
-							}}
-						>
-							<SelectTrigger className="h-8 text-xs w-full">
-								<SelectValue placeholder="All Brands" />
-							</SelectTrigger>
-							<SelectContent>
-								{BRANDS.map((b) => (
-									<SelectItem key={b} value={b} className="text-xs">
-										{b === "all" ? "All Brands" : b}
-									</SelectItem>
-								))}
-							</SelectContent>
-						</Select>
-					</div>
-
-					{/* Bike Model */}
-					<div className="space-y-1">
-						<label className="text-[11px] font-medium text-muted-foreground">Bike Model</label>
-						<Select
-							value={selectedModel}
-							onValueChange={(val) => {
-								if (val) {
-									setSelectedModel(val);
-									setIsPreviewActive(false);
-								}
-							}}
-						>
-							<SelectTrigger className="h-8 text-xs w-full">
-								<SelectValue placeholder="All Models" />
-							</SelectTrigger>
-							<SelectContent>
-								{dynamicBikeModels.map((m) => (
-									<SelectItem key={m} value={m} className="text-xs">
-										{m === "all" ? "All Models" : m}
-									</SelectItem>
-								))}
-							</SelectContent>
-						</Select>
-					</div>
-
-					{/* Listing Type (Wholesale / Retail / Both) */}
-					<div className="space-y-1">
-						<label className="text-[11px] font-medium text-muted-foreground">Listing Type</label>
-						<Select
-							value={selectedType}
-							onValueChange={(val) => {
-								if (val) {
-									setSelectedType(val);
-									setIsPreviewActive(false);
-								}
-							}}
-						>
-							<SelectTrigger className="h-8 text-xs w-full">
-								<SelectValue placeholder="All Types" />
-							</SelectTrigger>
-							<SelectContent>
-								<SelectItem value="all" className="text-xs">All Types</SelectItem>
-								<SelectItem value="Wholesale" className="text-xs">Wholesale Only</SelectItem>
-								<SelectItem value="Retail" className="text-xs">Retail Only</SelectItem>
-								<SelectItem value="Both" className="text-xs">Both (Universal)</SelectItem>
-							</SelectContent>
-						</Select>
-					</div>
-				</div>
-
-				{/* Search bar inside filter block with Preview Trigger */}
-				<div className="flex items-center gap-2 pt-1">
-					<div className="relative flex-1">
+					<div className="relative">
 						<Search className="absolute left-3 top-1/2 -translate-y-1/2 size-3.5 text-muted-foreground pointer-events-none" />
 						<Input
-							placeholder="Search spare part name, SKU code (e.g. CRN-CD70)..."
+							aria-label="Search products" placeholder="Search by product name or SKU"
 							value={searchQuery}
 							onChange={(e) => {
 								setSearchQuery(e.target.value);
@@ -560,130 +364,172 @@ export function PriceUpdaterView() {
 									handleApplyPreview();
 								}
 							}}
-							className="pl-9 h-8 text-xs bg-background"
+							className="pl-9 h-9"
 						/>
 					</div>
-					<Button
-						type="button"
-						size="sm"
-						onClick={handleApplyPreview}
-						className="h-8 px-3.5 text-xs font-semibold gap-1.5 cursor-pointer bg-primary text-primary-foreground hover:bg-primary/90 shadow-xs shrink-0"
-					>
-						<Eye className="size-3.5" />
-						Preview
-					</Button>
-				</div>
-			</div>
+					<div className="grid grid-cols-1 gap-4 @sm:grid-cols-2 @2xl:grid-cols-3">
 
-			{/* 2. BULK PRICE ADJUSTMENT CONTROL BAR (Top Controls) */}
-			<div className="rounded-xl border border-primary/20 bg-primary/5 p-5 shadow-xs space-y-4">
-				<div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-					<div className="flex items-center gap-2.5">
-						<div className="size-8 rounded-lg bg-primary text-primary-foreground flex items-center justify-center shadow-xs">
-							<SlidersHorizontal className="size-4" />
-						</div>
-						<div>
-							<h3 className="text-sm font-bold text-foreground">Bulk Price Adjustment Tool</h3>
-							<p className="text-xs text-muted-foreground">
-								<strong>{selectedIds.length}</strong> selected across pages. Select all applies to this page.
-							</p>
-						</div>
-					</div>
-
-					{/* Quick Metric Pills */}
-					<div className="flex flex-wrap items-center gap-2 text-xs">
-						<div className="px-3 py-1 rounded-lg border bg-background flex items-center gap-1.5">
-							<span className="text-muted-foreground">Matching:</span>
-							<strong className="font-mono text-foreground">{isPreviewActive ? total : 0} items</strong>
-						</div>
-						<div className="px-3 py-1 rounded-lg border bg-background flex items-center gap-1.5">
-							<span className="text-muted-foreground">Avg Price:</span>
-							<strong className="font-mono text-foreground">Rs. {impactSummary.avgPrice}</strong>
-						</div>
-						{isPreviewActive && (
-							<div className="px-3 py-1 rounded-lg border border-emerald-500/30 bg-emerald-500/10 flex items-center gap-1.5 text-emerald-700 dark:text-emerald-300">
-								<span>New Avg:</span>
-								<strong className="font-mono">Rs. {impactSummary.newAvgPrice}</strong>
-								<span className="text-[10px]">
-									({impactSummary.diffSum >= 0 ? "+" : ""}Rs. {impactSummary.diffSum.toLocaleString()})
-								</span>
+						<div className="min-w-0 space-y-1.5">
+							<label htmlFor="price-min" className="block text-sm font-medium">Min price</label>
+							<div className="relative">
+								<span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-xs text-muted-foreground">Rs.</span>
+								<Input
+									type="number"
+									placeholder="e.g. 100"
+									id="price-min" value={minPrice}
+									onChange={(e) => {
+										setMinPrice(e.target.value);
+										setIsPreviewActive(false);
+									}}
+									className="pl-9 h-9 tabular-nums"
+								/>
 							</div>
-						)}
-					</div>
-				</div>
+						</div>
 
-				{/* Adjustment Inputs Row */}
-				<div className="grid grid-cols-1 md:grid-cols-12 gap-3 pt-1 items-end">
-					{/* Increase vs Decrease Selector */}
-					<div className="md:col-span-3 space-y-1.5">
-						<label className="text-[11px] font-medium text-foreground">Direction</label>
-						<div className="grid grid-cols-2 gap-1.5 p-1 bg-muted rounded-lg border">
-							<button
-								type="button"
-								onClick={() => setAdjustmentDirection("increase")}
-								className={`cursor-pointer py-1 px-2 rounded-md text-xs font-semibold flex items-center justify-center gap-1 transition-all ${
-									adjustmentDirection === "increase"
-										? "bg-emerald-600 text-white shadow-xs"
-										: "text-muted-foreground hover:text-foreground"
-								}`}
+						<div className="min-w-0 space-y-1.5">
+							<label htmlFor="price-max" className="block text-sm font-medium">Max price</label>
+							<div className="relative">
+								<span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-xs text-muted-foreground">Rs.</span>
+								<Input
+									type="number"
+									placeholder="e.g. 500"
+									id="price-max" value={maxPrice}
+									onChange={(e) => {
+										setMaxPrice(e.target.value);
+										setIsPreviewActive(false);
+									}}
+									className="pl-9 h-9 tabular-nums"
+								/>
+							</div>
+						</div>
+
+						<div className="min-w-0 space-y-1.5">
+							<label htmlFor="price-category" className="block text-sm font-medium">Category</label>
+							<Select
+								value={selectedCategory}
+								onValueChange={(val) => {
+									if (val) {
+										setSelectedCategory(val);
+										setIsPreviewActive(false);
+									}
+								}}
 							>
-								<ArrowUpRight className="size-3.5" /> Increase (+)
-							</button>
-							<button
-								type="button"
-								onClick={() => setAdjustmentDirection("decrease")}
-								className={`cursor-pointer py-1 px-2 rounded-md text-xs font-semibold flex items-center justify-center gap-1 transition-all ${
-									adjustmentDirection === "decrease"
-										? "bg-rose-600 text-white shadow-xs"
-										: "text-muted-foreground hover:text-foreground"
-								}`}
+								<SelectTrigger id="price-category" className="h-9! w-full min-w-0">
+									<SelectValue placeholder="All Categories" />
+								</SelectTrigger>
+								<SelectContent>
+									{dynamicCategories.map((cat) => (
+										<SelectItem key={cat} value={cat}>
+											{cat === "all" ? "All Categories" : cat}
+										</SelectItem>
+									))}
+								</SelectContent>
+							</Select>
+						</div>
+
+						<div className="min-w-0 space-y-1.5">
+							<label htmlFor="price-brand" className="block text-sm font-medium">Brand</label>
+							<Select
+								value={selectedBrand}
+								onValueChange={(val) => {
+									if (val) {
+										setSelectedBrand(val);
+										setIsPreviewActive(false);
+									}
+								}}
 							>
-								<ArrowDownRight className="size-3.5" /> Decrease (-)
-							</button>
+								<SelectTrigger id="price-brand" className="h-9! w-full min-w-0">
+									<SelectValue placeholder="All Brands" />
+								</SelectTrigger>
+								<SelectContent>
+									{BRANDS.map((b) => (
+										<SelectItem key={b} value={b}>
+											{b === "all" ? "All Brands" : b}
+										</SelectItem>
+									))}
+								</SelectContent>
+							</Select>
+						</div>
+
+						<div className="min-w-0 space-y-1.5">
+							<label htmlFor="price-model" className="block text-sm font-medium">Bike Model</label>
+							<Select
+								value={selectedModel}
+								onValueChange={(val) => {
+									if (val) {
+										setSelectedModel(val);
+										setIsPreviewActive(false);
+									}
+								}}
+							>
+								<SelectTrigger id="price-model" className="h-9! w-full min-w-0">
+									<SelectValue placeholder="All Models" />
+								</SelectTrigger>
+								<SelectContent>
+									{dynamicBikeModels.map((m) => (
+										<SelectItem key={m} value={m}>
+											{m === "all" ? "All Models" : m}
+										</SelectItem>
+									))}
+								</SelectContent>
+							</Select>
+						</div>
+
+						<div className="min-w-0 space-y-1.5">
+							<label htmlFor="price-type" className="block text-sm font-medium">Listing Type</label>
+							<Select
+								value={selectedType}
+								onValueChange={(val) => {
+									if (val) {
+										setSelectedType(val);
+										setIsPreviewActive(false);
+									}
+								}}
+							>
+								<SelectTrigger id="price-type" className="h-9! w-full min-w-0">
+									<SelectValue placeholder="All Types" />
+								</SelectTrigger>
+								<SelectContent>
+									<SelectItem value="all">All Types</SelectItem>
+									<SelectItem value="Wholesale">Wholesale Only</SelectItem>
+									<SelectItem value="Retail">Retail Only</SelectItem>
+									<SelectItem value="Both">Both (Universal)</SelectItem>
+								</SelectContent>
+							</Select>
 						</div>
 					</div>
-
-					{/* Percentage vs Fixed Selector */}
-					<div className="md:col-span-3 space-y-1.5">
-						<label className="text-[11px] font-medium text-foreground">Adjustment Type</label>
-						<div className="grid grid-cols-2 gap-1.5 p-1 bg-muted rounded-lg border">
-							<button
-								type="button"
-								onClick={() => setAdjustmentType("percentage")}
-								className={`cursor-pointer py-1 px-2 rounded-md text-xs font-semibold flex items-center justify-center gap-1 transition-all ${
-									adjustmentType === "percentage"
-										? "bg-background text-foreground shadow-xs"
-										: "text-muted-foreground hover:text-foreground"
-								}`}
-							>
-								<Percent className="size-3.5" /> Percentage (%)
-							</button>
-							<button
-								type="button"
-								onClick={() => setAdjustmentType("fixed")}
-								className={`cursor-pointer py-1 px-2 rounded-md text-xs font-semibold flex items-center justify-center gap-1 transition-all ${
-									adjustmentType === "fixed"
-										? "bg-background text-foreground shadow-xs"
-										: "text-muted-foreground hover:text-foreground"
-								}`}
-							>
-								<span className="font-mono text-xs">Rs.</span> Fixed Amount
-							</button>
-						</div>
+				</Card>
+				<Card className="min-w-0 gap-4 p-5">
+					<h2 className="flex min-h-8 items-center gap-2 font-semibold"><SlidersHorizontal className="size-4 text-primary" />Price adjustment</h2>
+					<div role="group" aria-label="Direction" className="grid grid-cols-2 gap-1 rounded-xl bg-muted p-1">
+						{(["increase", "decrease"] as const).map(direction => (
+							<Button key={direction} variant="ghost" aria-pressed={adjustmentDirection === direction}
+								className="aria-pressed:bg-background aria-pressed:shadow-sm"
+								onClick={() => setAdjustmentDirection(direction)}>
+								{direction === "increase" ? <><ArrowUpRight /> Increase</> : <><ArrowDownRight /> Decrease</>}
+							</Button>
+						))}
 					</div>
-
-					{/* Adjustment Value Input */}
-					<div className="md:col-span-2 space-y-1.5">
-						<label className="text-[11px] font-medium text-foreground">
-							{adjustmentType === "percentage" ? "Percentage Value" : "Amount (Rs.)"}
-						</label>
+					<div className="grid gap-3 @sm:grid-cols-[1fr_0.8fr]">
+						<div className="space-y-1.5">
+							<label htmlFor="adjust-method" className="block text-sm font-medium">Method</label>
+							<Select value={adjustmentType} onValueChange={v => { if (v === "percentage" || v === "fixed") setAdjustmentType(v) }}>
+								<SelectTrigger id="adjust-method" className="h-9! w-full"><SelectValue>{adjustmentType === "percentage" ? "Percentage" : "Fixed amount"}</SelectValue></SelectTrigger>
+								<SelectContent>
+									<SelectItem value="percentage"><Percent /> Percentage</SelectItem>
+									<SelectItem value="fixed">Fixed amount</SelectItem>
+								</SelectContent>
+							</Select>
+						</div>
+						<div className="space-y-1.5">
+							<label htmlFor="adjust-value" className="block text-sm font-medium">Value</label>
 						<div className="relative">
-							<Input
+							<Input id="adjust-value"
 								type="number"
 								min="1"
 								value={adjustmentValue || ""}
 								onChange={(e) => setAdjustmentValue(Math.max(1, Number(e.target.value)))}
-								className="h-8 font-mono text-xs font-bold pr-8 bg-background"
+								className="h-9 pr-9 tabular-nums"
 							/>
 							<span className="absolute right-2.5 top-1/2 -translate-y-1/2 text-xs text-muted-foreground font-semibold pointer-events-none">
 								{adjustmentType === "percentage" ? "%" : "Rs."}
@@ -691,15 +537,15 @@ export function PriceUpdaterView() {
 						</div>
 					</div>
 
-					{/* Action Buttons: Preview Changes & Save */}
-					<div className="md:col-span-4 flex items-center gap-2 pt-1 md:pt-0">
+					</div>
+					<div className="mt-auto flex flex-wrap gap-2">
 						{!isPreviewActive ? (
 							<Button
 								type="button"
 								onClick={handleApplyPreview}
-								className="flex-1 h-8 text-xs font-semibold gap-1.5 cursor-pointer bg-primary text-primary-foreground hover:bg-primary/90 shadow-xs"
+								className="flex-1 h-9"
 							>
-								<Eye className="size-3.5" /> Preview Price Changes
+								<Eye className="size-3.5" /> Preview changes
 							</Button>
 						) : (
 							<>
@@ -707,15 +553,15 @@ export function PriceUpdaterView() {
 									type="button"
 									variant="outline"
 									onClick={handleCancelPreview}
-									className="h-8 text-xs cursor-pointer"
+									className="h-9"
 								>
-									Reset Preview
+									Close preview
 								</Button>
 								<Button
 									type="button"
 									disabled={isSaving || !selectedIds.length || !preview.data || preview.isError}
 									onClick={handleSavePrices}
-									className="flex-1 h-8 text-xs font-semibold gap-1.5 cursor-pointer bg-emerald-600 hover:bg-emerald-700 text-white shadow-xs"
+									className="flex-1 h-9"
 								>
 									{isSaving ? (
 										<>
@@ -725,73 +571,42 @@ export function PriceUpdaterView() {
 									) : (
 										<>
 											<Check className="size-3.5 stroke-[3]" />
-											<span>Save & Apply ({impactSummary.count})</span>
+											<span>Apply prices ({impactSummary.count})</span>
 										</>
 									)}
 								</Button>
 							</>
 						)}
 					</div>
-				</div>
+				</Card>
 			</div>
-
-			{/* 3. CONDITIONAL RESULTS TABLE (Shown only after clicking Preview) */}
 			{preview.isError || facets.isError ? <p role="alert">Unable to load pricing data</p> : isLoading ? (
-				<div className="rounded-xl border bg-card p-12 text-center flex flex-col items-center justify-center gap-3">
-					<Spinner className="size-6 text-primary animate-spin" />
-					<p className="text-xs text-muted-foreground font-medium">Loading catalog products for pricing engine...</p>
-				</div>
+				<Card role="status" className="items-center p-10"><Spinner />Loading products...</Card>
 			) : !isPreviewActive ? (
-				<div className="rounded-xl border border-dashed bg-card/60 p-10 text-center flex flex-col items-center justify-center gap-3 animate-in fade-in-50 duration-300">
-					<div className="size-12 rounded-full bg-primary/10 text-primary flex items-center justify-center shadow-xs">
-						<Eye className="size-5" />
-					</div>
-					<div className="max-w-md space-y-1">
-						<h3 className="font-heading text-base font-semibold text-foreground">
-							Price Comparison Table Ready
-						</h3>
-						<p className="text-xs text-muted-foreground leading-relaxed">
-							Adjust your filter criteria and click <strong>&ldquo;Preview Price Changes&rdquo;</strong> to load matching products from the catalog and review the updated rates.
-						</p>
-					</div>
-
-					<Button
-						type="button"
-						onClick={handleApplyPreview}
-						className="mt-1 h-8 text-xs font-semibold gap-1.5 cursor-pointer shadow-xs bg-primary text-primary-foreground hover:bg-primary/90"
-					>
-						<Eye className="size-3.5" />
-						Preview Price Changes
-					</Button>
-				</div>
+				<Card className="items-center gap-2 border-dashed px-4 py-10 text-center shadow-none">
+					<Boxes className="mb-1 size-7 text-muted-foreground" />
+					<h2 className="font-semibold">Price comparison</h2>
+					<p className="text-sm text-muted-foreground">Preview changes to compare prices and choose which products to update.</p>
+				</Card>
 			) : (
-				<div className="rounded-xl border bg-card shadow-xs overflow-hidden animate-in fade-in slide-in-from-top-2 duration-300">
-					{/* Table Actions Header */}
-					<div className="p-4 border-b bg-muted/20 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 text-xs">
-						<div className="flex items-center gap-2">
-							<span className="font-semibold text-foreground">
-								Products · Select all on this page ({filteredProducts.length})
-							</span>
-							{selectedIds.length > 0 && (
-								<Badge variant="secondary" className="text-[11px] font-mono">
-									{selectedIds.length} Selected
-								</Badge>
-							)}
-							<Badge className="bg-amber-500/15 text-amber-700 dark:text-amber-400 border-amber-500/20 text-[10px]">
-								Preview Mode Active
-							</Badge>
+				<Card className="min-w-0 gap-0 py-0">
+					<div className="flex flex-wrap items-center justify-between gap-3 border-b p-5">
+						<div>
+							<h2 className="flex items-center gap-2 font-semibold">Price comparison <Badge variant="secondary">{total} matches</Badge></h2>
+							<p className="mt-1 text-sm text-muted-foreground">Select all applies to this page only.</p>
 						</div>
-
-						<div className="text-muted-foreground text-[11px]">
-							Showing {(currentPage - 1) * ITEMS_PER_PAGE + 1} to{" "}
-							{Math.min(currentPage * ITEMS_PER_PAGE, total)} of {total} spare parts
+						<div className="flex flex-wrap items-center gap-3 text-sm tabular-nums">
+							<Badge variant="outline">{selectedIds.length} selected across pages</Badge>
+							{selectedIds.length > 0 && <>
+								<span>Average Rs. {impactSummary.avgPrice.toLocaleString()} &rarr; <strong>Rs. {impactSummary.newAvgPrice.toLocaleString()}</strong></span>
+								<span>Total change {impactSummary.diffSum > 0 ? "+" : ""}Rs. {impactSummary.diffSum.toLocaleString()}</span>
+							</>}
 						</div>
 					</div>
-
 					<div className="overflow-x-auto">
 						<Table className="min-w-[950px]">
 							<TableHeader>
-								<TableRow className="hover:bg-transparent">
+								<TableRow className="bg-muted/50 hover:bg-muted/50">
 									<TableHead className="w-10 px-3 text-center">
 										<Checkbox
 											checked={allSelected}
@@ -800,25 +615,25 @@ export function PriceUpdaterView() {
 											aria-label="Select this page"
 										/>
 									</TableHead>
-									<TableHead className="text-xs uppercase font-semibold text-foreground min-w-[220px]">
-										Product Name & SKU
+									<TableHead className="text-sm font-medium text-muted-foreground min-w-[220px]">
+										Product
 									</TableHead>
-									<TableHead className="text-xs uppercase font-semibold text-foreground min-w-[130px]">
+									<TableHead className="text-sm font-medium text-muted-foreground min-w-[130px]">
 										Category
 									</TableHead>
-									<TableHead className="text-center text-xs uppercase font-semibold text-foreground w-[90px]">
+									<TableHead className="text-center text-sm font-medium text-muted-foreground w-[90px]">
 										Type
 									</TableHead>
-									<TableHead className="text-xs uppercase font-semibold text-foreground min-w-[120px]">
+									<TableHead className="text-sm font-medium text-muted-foreground min-w-[120px]">
 										Bike Model
 									</TableHead>
-									<TableHead className="text-right text-xs uppercase font-semibold text-foreground w-[120px]">
+									<TableHead className="text-right text-sm font-medium text-muted-foreground w-[120px]">
 										Current Price
 									</TableHead>
-									<TableHead className="text-right text-xs uppercase font-semibold text-foreground w-[160px] bg-primary/5">
-										Updated Price
+									<TableHead className="text-right text-sm font-medium text-muted-foreground w-[160px]">
+										Proposed price
 									</TableHead>
-									<TableHead className="text-center text-xs uppercase font-semibold text-foreground w-[100px]">
+									<TableHead className="text-center text-sm font-medium text-muted-foreground w-[100px]">
 										Stock
 									</TableHead>
 								</TableRow>
@@ -835,7 +650,7 @@ export function PriceUpdaterView() {
 											<TableRow
 												key={p.id}
 												className={`transition-colors ${
-													isSelected ? "bg-primary/5 dark:bg-primary/10" : ""
+													isSelected ? "bg-muted/40" : ""
 												}`}
 											>
 												<TableCell className="px-3 text-center">
@@ -858,10 +673,10 @@ export function PriceUpdaterView() {
 															/>
 														</div>
 														<div className="flex flex-col gap-0.5 min-w-0">
-															<span className="font-semibold text-foreground text-xs leading-tight truncate max-w-[240px]">
+															<span className="font-medium whitespace-normal break-words max-w-[240px]">
 																{p.name}
 															</span>
-															<span className="font-mono text-[10px] text-muted-foreground">
+															<span className="text-xs text-muted-foreground">
 																{p.sku}
 															</span>
 														</div>
@@ -873,36 +688,25 @@ export function PriceUpdaterView() {
 												</TableCell>
 
 												<TableCell className="text-center">
-													<Badge
-														variant="outline"
-														className={`text-[10px] rounded-full font-medium ${
-															p.type === "Wholesale"
-																? "bg-blue-50 text-blue-600 border-blue-200 dark:bg-blue-950/40 dark:text-blue-400"
-																: p.type === "Retail"
-																? "bg-purple-50 text-purple-600 border-purple-200 dark:bg-purple-950/40 dark:text-purple-400"
-																: "bg-muted text-muted-foreground"
-														}`}
-													>
-														{p.type}
-													</Badge>
+													<Badge variant="outline">{p.type}</Badge>
 												</TableCell>
 
 												<TableCell className="text-xs font-medium text-foreground">
 													{p.bikeModel}
 												</TableCell>
 
-												<TableCell className="text-right font-mono text-xs font-semibold text-foreground">
+												<TableCell className="text-right tabular-nums">
 													Rs. {p.price.toLocaleString()}
 												</TableCell>
 
 												{/* Updated Price Column */}
-												<TableCell className="text-right bg-primary/5">
+												<TableCell className="text-right tabular-nums">
 													<div className="flex flex-col items-end gap-0.5">
-														<span className="font-mono text-sm font-bold text-foreground">
+														<span className="text-sm font-semibold text-foreground">
 															Rs. {newPrice.toLocaleString()}
 														</span>
 														<span
-															className={`text-[10px] font-mono font-semibold flex items-center gap-0.5 ${
+															className={`text-xs font-medium flex items-center gap-0.5 ${
 																priceDiff > 0
 																	? "text-emerald-600 dark:text-emerald-400"
 																	: priceDiff < 0
@@ -916,7 +720,7 @@ export function PriceUpdaterView() {
 																<ArrowDownRight className="size-3" />
 															) : null}
 															{priceDiff >= 0 ? "+" : ""}
-															Rs. {priceDiff} ({p.price > 0 ? Math.round((priceDiff / p.price) * 100) : 0}%)
+															Rs. {priceDiff.toLocaleString()} ({p.price > 0 ? Math.round((priceDiff / p.price) * 100) : 0}%)
 														</span>
 													</div>
 												</TableCell>
@@ -942,7 +746,7 @@ export function PriceUpdaterView() {
 
 					{/* Pagination Controls (12 per page) */}
 					{totalPages > 1 && (
-						<div className="p-4 border-t flex flex-col sm:flex-row items-center justify-between gap-3">
+						<div className="p-4 border-t flex flex-col @3xl:flex-row items-center justify-between gap-3">
 							<span className="text-xs text-muted-foreground font-medium">
 								Showing <strong className="text-foreground">{(currentPage - 1) * ITEMS_PER_PAGE + 1}</strong> to{" "}
 								<strong className="text-foreground">{Math.min(currentPage * ITEMS_PER_PAGE, total)}</strong> of{" "}
@@ -998,7 +802,7 @@ export function PriceUpdaterView() {
 							</Pagination>
 						</div>
 					)}
-				</div>
+				</Card>
 			)}
 		</div>
 	);
