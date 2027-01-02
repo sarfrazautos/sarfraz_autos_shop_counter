@@ -14,6 +14,7 @@ const OpenSearch = createContext<() => void>(() => {});
 
 const aliases: Record<string, string> = {
 	"/dashboard/counter": "new sale",
+	"/dashboard/product-groups": "products groups page productgroups product-groups group discounts rewards points",
 	"/dashboard/notifications": "stock order alerts",
 	"/dashboard/purchases/new": "excel bill",
 	"/dashboard/orders": "invoices",
