@@ -3,12 +3,13 @@
 import { purchasePages } from "@/lib/api/purchase-pages"
 import { ReportPager } from "@/components/report-pager"
 import { SHOP_LABEL } from "@/lib/branch-config";
-import { useState, useEffect } from "react";
+import { useState } from "react";
 import Link from "next/link";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { queryKeys } from "@/lib/query-keys";
 import {
 	fetchNotifications,
+	type LiveStockAlert,
 	markAllNotificationsRead,
 } from "@/lib/api/notifications/notifications-api";
 import {
@@ -39,22 +40,6 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 import { toast } from "@/components/ui/toast";
-
-interface LiveStockAlert {
-	queued?:boolean;
-	id: string;
-	productId: string;
-	productName: string;
-	sku: string;
-	bikeModel: string;
-	branchId: string;
-	branchName: string;
-	branchShortName: string;
-	stockQuantity: number;
-	lowStockThreshold: number;
-	costPrice: number;
-	unit: string;
-}
 
 interface ReorderQueueItem {
 	id: string;
@@ -102,6 +87,7 @@ const dateFormat = new Intl.DateTimeFormat("en-GB", {
 export function NotificationsView() {
 	const queryClient = useQueryClient();
 	const [selectedTab, setSelectedTab] = useState<Section>("all");
+	const [stockPage, setStockPage] = useState(1);
 	const [page, setPage] = useState(1);
 	const [confirm, setConfirm] = useState<{ title: string; description: string; run: () => Promise<void> } | null>(null);
 	const [busy, setBusy] = useState(false);
@@ -111,6 +97,7 @@ export function NotificationsView() {
 		type: selectedTab === "all" || selectedTab === "unread" || stock || reorder ? undefined : selectedTab,
 		unread: selectedTab === "unread",
 		page,
+		stockPage,
 	};
 	const inbox = useQuery({
 		queryKey: queryKeys.notifications.list(filters),
@@ -131,11 +118,11 @@ export function NotificationsView() {
 	const notifData = inbox.data;
 	const notifications = notifData?.data ?? [];
 	const unreadCount = notifData?.unreadCount;
-	const stockAlerts = (notifData as {stockAlerts?: LiveStockAlert[]} | undefined)?.stockAlerts ?? [];
+	const stockAlerts = notifData?.stockAlerts ?? [];
+	const stockInfo = notifData?.stockPagination;
 	const pages = notifData?.pagination.totalPages;
-	useEffect(() => {
-		if (pages !== undefined && page > Math.max(1, pages)) setPage(Math.max(1, pages));
-	}, [page, pages]);
+	const inboxPage = notifData?.pagination.page ?? page;
+	const firstAlert = stockInfo ? (stockInfo.page - 1) * stockInfo.pageSize + 1 : 1;
 
 	function openSection(section: Section) {
 		setPage(1);
@@ -183,7 +170,7 @@ export function NotificationsView() {
 			if (!res.ok || !json.success) throw Error("Reorder failed");
 			if (res.ok && json.success) {
 				queryClient.invalidateQueries({ queryKey: ["reorder-list"] });
-				void inbox.refetch();
+				void queryClient.invalidateQueries({queryKey:queryKeys.notifications.all});
 				toast.add({
 					title: json.alreadyQueued ? "Already in Reorder List" : "Added to Vendor Reorder",
 					description: json.message,
@@ -204,14 +191,14 @@ export function NotificationsView() {
 		});
 		if (!res.ok) throw Error("Reorder failed");
 		await queryClient.invalidateQueries({ queryKey: ["reorder-list"] });
-		void inbox.refetch();
+		void queryClient.invalidateQueries({queryKey:queryKeys.notifications.all});
 	};
 
 	const handleRemoveReorderItem = async (id: string) => {
 		const res = await fetch(`/api/reorder-list?id=${encodeURIComponent(id)}`, { method: "DELETE" });
 		if (!res.ok) throw Error("Reorder failed");
 		await queryClient.invalidateQueries({ queryKey: ["reorder-list"] });
-		void inbox.refetch();
+		void queryClient.invalidateQueries({queryKey:queryKeys.notifications.all});
 	};
 
 	const handleCopyReorderForVendor = async () => {
@@ -225,11 +212,11 @@ export function NotificationsView() {
 	};
 
 	const counts: Partial<Record<Section, number | undefined>> = {
-		unread: unreadCount, stock: notifData ? stockAlerts.length : undefined, reorder: queue.data?.pagination.totalCount,
+		unread: unreadCount, stock: notifData?.stockAlertCount, reorder: queue.data?.pagination.totalCount,
 	};
 	const active = reorder ? queue : inbox;
 	const empty = reorder ? !reorderList.length : stock ? !stockAlerts.length : !notifications.length;
-	const refresh = () => { void inbox.refetch(); void queue.refetch(); };
+	const refresh = () => { void queryClient.invalidateQueries({queryKey:queryKeys.notifications.all}); void queue.refetch(); };
 
 	return (
 		<main className="@container flex w-full min-w-0 flex-col gap-5 pb-8">
@@ -281,7 +268,7 @@ export function NotificationsView() {
 				</div>}
 				{stock && stockAlerts.length > 0 && <div className="flex flex-wrap items-center justify-between gap-2 border-b p-4">
 					<div><h2 className="font-semibold">Stock alerts</h2>
-						<p className="text-xs text-muted-foreground">Showing up to 60 products at or below their stock threshold.</p></div>
+						<p className="text-xs text-muted-foreground">{stockInfo && <>Showing {firstAlert}–{firstAlert + stockAlerts.length - 1} of {stockInfo.totalCount} products at or below their stock threshold.</>}</p></div>
 					<Button size="sm" variant="outline" onClick={()=>openSection("reorder")}>Review reorder list <ArrowRight /></Button>
 				</div>}
 				{active.isLoading ? <div className="space-y-4 p-5" role="status" aria-label="Loading">
@@ -376,12 +363,13 @@ export function NotificationsView() {
 						})}
 					</ul>
 				)}
+				{stock && <ReportPager label="Stock alerts" info={stockInfo} onChange={setStockPage}/>}
 				{reorder && <ReportPager label="Reorder list" info={queue.data?.pagination} onChange={setQueuePage}/>}
 				{!stock && !reorder && pages != null && pages>1 && <footer className="flex flex-wrap items-center justify-between gap-3 border-t p-4 text-xs text-muted-foreground">
-					<span>Page {page} of {pages} · {notifData?.pagination.totalCount} notifications</span>
+					<span>Page {inboxPage} of {pages} · {notifData?.pagination.totalCount} notifications</span>
 					<div className="flex gap-2">
-						<Button size="sm" variant="outline" disabled={page===1} onClick={()=>setPage(page-1)}>Previous</Button>
-						<Button size="sm" variant="outline" disabled={page>=pages} onClick={()=>setPage(page+1)}>Next</Button>
+						<Button size="sm" variant="outline" disabled={inboxPage===1} onClick={()=>setPage(inboxPage-1)}>Previous</Button>
+						<Button size="sm" variant="outline" disabled={inboxPage>=pages} onClick={()=>setPage(inboxPage+1)}>Next</Button>
 					</div>
 				</footer>}
 			</Card>

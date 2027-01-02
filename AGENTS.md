@@ -9,3 +9,5 @@ This block is written and re-added by `next dev` — verify at `node_modules/nex
 <!-- END:nextjs-agent-rules -->
 
 Don't write the commits inside the code
+
+Read `docs/PROGRESS.md` before resuming work. Update it after each major task with completed work, pending tasks, decisions, changed files, verification and next steps.

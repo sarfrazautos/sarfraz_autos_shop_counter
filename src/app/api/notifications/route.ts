@@ -2,8 +2,9 @@ import { BRANCH_DISPLAY_NAME } from '@/lib/branch-config';
 import { requireAdmin } from '@/lib/session';
 import { NextRequest, NextResponse } from 'next/server';
 import { db } from '@/db';
-import { branches, notifications, products, reorderQueue } from '@/schema';
-import { sql, and, eq, desc, asc, lte } from 'drizzle-orm';
+import { pageNumber, pagination } from '@/lib/report-page';
+import { notifications, products, reorderQueue } from '@/schema';
+import { sql, and, eq, desc } from 'drizzle-orm';
 
 export async function GET(req: NextRequest) {
   try {
@@ -11,9 +12,7 @@ export async function GET(req: NextRequest) {
     if (authCheck.errorResponse) return authCheck.errorResponse;
 
     const { searchParams } = new URL(req.url);
-    const page = Math.max(1, parseInt(searchParams.get('page') || '1', 10) || 1);
-    const pageSize = 12; // STRICT REQUIREMENT: 12 ITEMS PER PAGE
-    const offset = (page - 1) * pageSize;
+    const pageSize = 12;
 
     const type = searchParams.get('type');
     const unreadOnly = searchParams.get('unread') === 'true';
@@ -37,7 +36,8 @@ export async function GET(req: NextRequest) {
       .where(whereClause);
 
     const totalCount = Number(countResult[0]?.count || 0);
-    const totalPages = Math.ceil(totalCount / pageSize);
+    const inbox = pagination(pageNumber(searchParams.get('page')), totalCount, pageSize);
+    const offset = (inbox.page - 1) * pageSize;
 
     // Unread count
     const unreadCountResult = await db
@@ -46,36 +46,38 @@ export async function GET(req: NextRequest) {
       .where(eq(notifications.isRead, false));
     const unreadCount = Number(unreadCountResult[0]?.count || 0);
 
-    // 12 Items + Live Minus / Low-Stock Alerts
-    const [rows, stockAlerts] = await Promise.all([
+    const stockPage = pageNumber(searchParams.get('stockPage'));
+    const stockSize = 25;
+    const [rows, stock] = await Promise.all([
       db
         .select()
         .from(notifications)
         .where(whereClause)
-        .orderBy(desc(notifications.createdAt))
+        .orderBy(desc(notifications.createdAt), notifications.id)
         .limit(pageSize)
         .offset(offset),
-      db
-        .select({
-          id: products.id,
-          productId: products.id,
-          productName: products.name,
-          sku: products.sku,
-          bikeModel: products.bikeModel,
-          branchId: sql<string>`'main'`,
-          branchName: sql<string>`${BRANCH_DISPLAY_NAME}::text`,
-          branchShortName: sql<string>`${BRANCH_DISPLAY_NAME}::text`,
-          queued: sql<boolean>`exists(select 1 from ${reorderQueue} q where q.product_id=${products.id} and q.branch_id='main' and q.status='pending')`,
-          stockQuantity: products.totalStock,
-          lowStockThreshold: products.lowStockThreshold,
-          costPrice: products.costPrice,
-          unit: products.unit,
-        })
-        .from(products)
-        .where(lte(products.totalStock, products.lowStockThreshold))
-        .orderBy(asc(products.totalStock), products.name)
-        .limit(60),
+      db.execute(sql`
+        with totals as (
+          select count(*)::int n from ${products} where total_stock <= low_stock_threshold
+        ), visible as (
+          select id, name, sku, bike_model, total_stock, low_stock_threshold, cost_price, unit
+          from ${products} where total_stock <= low_stock_threshold
+          order by total_stock, name, id
+          limit ${stockSize}
+          offset (select least(${stockPage - 1}, greatest(0, (n-1)/${stockSize}))*${stockSize} from totals)
+        )
+        select n, (
+          select json_agg(json_build_object(
+            'id', v.id, 'productId', v.id, 'productName', v.name, 'sku', v.sku, 'bikeModel', v.bike_model,
+            'branchId', 'main', 'branchName', ${BRANCH_DISPLAY_NAME}::text, 'branchShortName', ${BRANCH_DISPLAY_NAME}::text,
+            'stockQuantity', v.total_stock, 'lowStockThreshold', v.low_stock_threshold,
+            'costPrice', v.cost_price, 'unit', v.unit,
+            'queued', exists(select 1 from ${reorderQueue} q where q.product_id=v.id and q.branch_id='main' and q.status='pending')
+          ) order by v.total_stock, v.name, v.id) from visible v
+        ) items from totals
+      `),
     ]);
+    const stockAlertCount = Number(stock.rows[0].n);
 
     const formatted = rows.map((n) => ({
       id: n.id,
@@ -96,20 +98,11 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({
       success: true,
       data: formatted,
-      stockAlerts: stockAlerts.map((sa) => ({
-        ...sa,
-        costPrice: Number(sa.costPrice || 0),
-      })),
-      stockAlertCount: stockAlerts.length,
+      stockAlerts: stock.rows[0].items ?? [],
+      stockAlertCount,
+      stockPagination: pagination(stockPage, stockAlertCount, stockSize),
       unreadCount,
-      pagination: {
-        page,
-        pageSize,
-        totalCount,
-        totalPages,
-        hasNextPage: page < totalPages,
-        hasPrevPage: page > 1,
-      },
+      pagination: inbox,
     });
   } catch (error) {
     console.error('GET /api/notifications error:', error);

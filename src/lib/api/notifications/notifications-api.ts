@@ -11,7 +11,26 @@ export interface NotificationItem {
   formattedTime: string;
 }
 
+export interface LiveStockAlert {
+  id: string;
+  productId: string;
+  productName: string;
+  sku: string;
+  bikeModel: string;
+  branchId: string;
+  branchName: string;
+  branchShortName: string;
+  stockQuantity: number;
+  lowStockThreshold: number;
+  costPrice: number;
+  unit: string;
+  queued: boolean;
+}
+
 export interface NotificationsResponse {
+  stockAlerts: LiveStockAlert[];
+  stockAlertCount: number;
+  stockPagination: NotificationsResponse["pagination"];
   success: boolean;
   data: NotificationItem[];
   unreadCount: number;
@@ -26,8 +45,9 @@ export interface NotificationsResponse {
   error?: string;
 }
 
-export async function fetchNotifications(params: { page?: number; type?: string; unread?: boolean } = {}): Promise<NotificationsResponse> {
+export async function fetchNotifications(params: { stockPage?: number; page?: number; type?: string; unread?: boolean } = {}): Promise<NotificationsResponse> {
   const query = new URLSearchParams();
+  if (params.stockPage) query.set('stockPage', String(params.stockPage));
   if (params.page) query.set('page', params.page.toString());
   if (params.type && params.type !== 'all') query.set('type', params.type);
   if (params.unread) query.set('unread', 'true');
@@ -75,7 +95,10 @@ export async function markAllNotificationsRead(): Promise<{ success: boolean; me
   return res.json();
 }
 
-export async function createNotification(payload: any): Promise<{ success: boolean; data: any }> {
+export async function createNotification(
+  payload: Pick<NotificationItem, "title" | "description"> &
+    Partial<Pick<NotificationItem, "type" | "isUrgent" | "actionUrl" | "actionLabel">>
+): Promise<{ success: boolean; data: { id: string } }> {
   const res = await fetch('/api/notifications', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },

@@ -1,3 +1,14 @@
+# Shop Counter
+
+## Project documentation
+
+- [Progress, design guidelines and next steps](docs/PROGRESS.md)
+- [Branch setup](docs/MULTI_BRANCH_SETUP.md)
+- [Project review](docs/SHOP_COUNTER_REVIEW.txt)
+- Local handoff notes are in `docs/HANDOFF.md`. Git ignores this file.
+
+## Development
+
 This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
 
 ## Getting Started

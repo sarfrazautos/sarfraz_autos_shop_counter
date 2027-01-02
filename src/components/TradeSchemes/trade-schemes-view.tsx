@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useMemo, useEffect } from "react";
+import { useState, useMemo } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { queryKeys } from "@/lib/query-keys";
 import {
@@ -37,21 +37,13 @@ import {
 	Search,
 	Plus,
 	Gift,
-	Percent,
 	Sparkles,
-	Layers,
-	Bike,
-	Calendar,
 	CheckCircle2,
-	AlertCircle,
 	PauseCircle,
 	PlayCircle,
 	Trash2,
 	Edit3,
 	Tag,
-	ArrowRight,
-	Info,
-	TrendingUp,
 	ShoppingCart,
 	AlertTriangle,
 	Loader2,
@@ -88,13 +80,26 @@ import {
 	AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import {
-	INITIAL_TRADE_SCHEMES,
 	type TradeScheme,
 	type SchemeType,
 } from "./types";
-import { INITIAL_PRODUCTS, type ProductItem } from "@/components/Products/types";
 import { TradeSchemesCardsSkeleton } from "@/components/Skeletons/trade-schemes-skeleton";
+import { Card } from "@/components/ui/card";
 import Link from "next/link";
+
+const dates = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
+function formatDate(value: string) {
+	return Number.isFinite(Date.parse(value)) ? dates.format(new Date(value)) : value;
+}
+
+function schemeDates() {
+	const today = new Date(Date.now() + 5 * 60 * 60 * 1000);
+	const last = new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth() + 1, 0));
+	return {
+		defaultMonthStart: today.toISOString().slice(0, 7) + "-01",
+		defaultMonthEnd: last.toISOString().slice(0, 10),
+	};
+}
 
 export function TradeSchemesView() {
 	const queryClient = useQueryClient();
@@ -123,7 +128,7 @@ export function TradeSchemesView() {
 	};
 
 	// TanStack Query for 12-item paginated trade schemes
-	const { data: schemesData, isLoading: isSchemesLoading, isFetching: isSchemesFetching } = useQuery({
+	const { data: schemesData, isError, refetch, isLoading: isSchemesLoading, isFetching: isSchemesFetching } = useQuery({
 		queryKey: queryKeys.tradeSchemes.list({
 			page: currentPage,
 			search: searchQuery,
@@ -147,11 +152,11 @@ export function TradeSchemesView() {
 		staleTime: 1000 * 60 * 5,
 	});
 
-	const availableProducts = productsData?.data || [];
+	const availableProducts = useMemo(() => productsData?.data ?? [], [productsData]);
 
 	// Mutations
 	const createMutation = useMutation({
-		mutationFn: (payload: any) => createTradeScheme(payload),
+		mutationFn: (payload: Record<string, unknown>) => createTradeScheme(payload),
 		onSuccess: () => {
 			queryClient.invalidateQueries({ queryKey: queryKeys.tradeSchemes.all });
 			queryClient.invalidateQueries({ queryKey: queryKeys.products.all });
@@ -165,7 +170,7 @@ export function TradeSchemesView() {
 	});
 
 	const updateMutation = useMutation({
-		mutationFn: ({ id, payload }: { id: string; payload: any }) => updateTradeScheme(id, payload),
+		mutationFn: ({ id, payload }: { id: string; payload: Record<string, unknown> }) => updateTradeScheme(id, payload),
 		onSuccess: () => {
 			queryClient.invalidateQueries({ queryKey: queryKeys.tradeSchemes.all });
 			queryClient.invalidateQueries({ queryKey: queryKeys.products.all });
@@ -209,19 +214,8 @@ export function TradeSchemesView() {
 	const [applicableTier, setApplicableTier] = useState<
 		"Wholesale Only" | "All Customers" | "Registered Dealers"
 	>("Wholesale Only");
-	const defaultMonthStart = (() => {
-		const pkt = new Date(Date.now() + 5 * 60 * 60 * 1000);
-		return `${pkt.toISOString().slice(0, 7)}-01`;
-	})();
-	const defaultMonthEnd = (() => {
-		const pkt = new Date(Date.now() + 5 * 60 * 60 * 1000);
-		const year = pkt.getUTCFullYear();
-		const month = pkt.getUTCMonth();
-		const lastDay = new Date(Date.UTC(year, month + 1, 0)).getUTCDate();
-		return `${pkt.toISOString().slice(0, 7)}-${String(lastDay).padStart(2, "0")}`;
-	})();
-	const [validFrom, setValidFrom] = useState(defaultMonthStart);
-	const [validTo, setValidTo] = useState(defaultMonthEnd);
+	const [validFrom, setValidFrom] = useState("");
+	const [validTo, setValidTo] = useState("");
 	const [schemeRemarks, setSchemeRemarks] = useState("");
 
 	// Flash notification
@@ -272,10 +266,10 @@ export function TradeSchemesView() {
 		freeQuantity: s.freeQuantity,
 		freeItemName: s.freeQuantity ? `${s.productName} (${s.freeQuantity}x Free)` : undefined,
 		netSchemeRate: s.netSchemeRate || s.regularWholesalePrice,
-		effectiveSavingsPercent: s.type === "buy_x_get_y" 
+		effectiveSavingsPercent: s.type === "buy_x_get_y"
 			? Number(((s.freeQuantity / (s.buyQuantity + s.freeQuantity)) * 100).toFixed(1))
 			: s.netSchemeRate ? Number((((s.regularWholesalePrice - s.netSchemeRate) / s.regularWholesalePrice) * 100).toFixed(1)) : 0,
-		applicableTier: s.applicableTier as any,
+		applicableTier: s.applicableTier as TradeScheme["applicableTier"],
 		validFrom: s.validFrom,
 		validTo: s.validTo,
 		status: s.status,
@@ -309,11 +303,6 @@ export function TradeSchemesView() {
 		return found;
 	})();
 
-	// Metric KPI Calculations
-	const totalActive = useMemo(() => {
-		return filteredSchemes.filter((s) => s.status === "Active").length;
-	}, [filteredSchemes]);
-
 	// Toggle scheme active/pause
 	const handleToggleStatus = (schemeId: string) => {
 		const target = filteredSchemes.find((s) => s.id === schemeId);
@@ -338,6 +327,7 @@ export function TradeSchemesView() {
 
 	// Open Create dialog with fresh defaults
 	const openCreateDialog = () => {
+		const { defaultMonthStart, defaultMonthEnd } = schemeDates();
 		setEditingScheme(null);
 		const firstProd = availableProducts[0];
 		setSelectedProductId(firstProd?.id || "PRD-101");
@@ -363,6 +353,7 @@ export function TradeSchemesView() {
 
 	// Open Edit dialog pre-filled with existing scheme
 	const openEditDialog = (scheme: TradeScheme) => {
+		const { defaultMonthStart, defaultMonthEnd } = schemeDates();
 		setEditingScheme(scheme);
 		setSelectedProductId(scheme.productId);
 		setSelectedProductObj({
@@ -386,6 +377,7 @@ export function TradeSchemesView() {
 
 	// Create or update scheme handler
 	const handleSaveScheme = () => {
+		const { defaultMonthStart, defaultMonthEnd } = schemeDates();
 		if (!activeProduct) return;
 
 		const schemeTitle =
@@ -415,7 +407,7 @@ export function TradeSchemesView() {
 	};
 
 	return (
-		<div className="flex flex-col gap-6 w-full max-w-[1600px] mx-auto pb-16">
+		<div className="@container flex w-full min-w-0 flex-col gap-5 pb-8">
 			{/* NOTICE FLASH */}
 			{notice && (
 				<div className="rounded-xl border border-emerald-500/40 bg-emerald-500/10 text-emerald-800 dark:text-emerald-300 px-4 py-2.5 text-xs font-semibold flex items-center gap-2 shadow-xs animate-in fade-in">
@@ -424,410 +416,124 @@ export function TradeSchemesView() {
 				</div>
 			)}
 
-			{/* HEADER & CREATE BAR */}
-			<div className="rounded-2xl border bg-card p-4 sm:p-5 shadow-xs flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
+			<header className="flex flex-wrap items-center justify-between gap-4">
 				<div className="flex items-center gap-3">
-					<div className="size-11 rounded-xl bg-amber-500/10 text-amber-600 dark:text-amber-400 flex items-center justify-center shrink-0">
-						<BadgePercent className="size-6" />
-					</div>
+					<div className="grid size-11 place-items-center rounded-xl bg-primary/10 text-primary"><BadgePercent className="size-6" /></div>
 					<div>
-						<div className="flex items-center gap-2">
-							<h1 className="font-heading text-2xl font-bold tracking-tight text-foreground">
-								Trade Schemes & Bonus Rules
-							</h1>
-							<Badge
-								variant="outline"
-								className="text-[10px] py-0 px-2 font-mono bg-amber-50 text-amber-700 dark:bg-amber-950/40 dark:text-amber-300"
-							>
-								Wholesale Promos
-							</Badge>
-						</div>
-						<p className="text-xs text-muted-foreground mt-0.5">
-							Configure &ldquo;Buy 20 Get 1 Free&rdquo;, wholesale net scheme rates, and bonus carton allowances for counter POS.
-						</p>
+						<h1 className="text-2xl font-semibold tracking-tight">Trade schemes</h1>
+						<p className="text-sm text-muted-foreground">Free pieces and special wholesale rates</p>
 					</div>
 				</div>
-
-				<div className="flex items-center gap-2.5">
-					<Button
-						size="sm"
-						onClick={openCreateDialog}
-						className="h-9 px-3.5 gap-1.5 bg-primary text-primary-foreground font-bold text-xs cursor-pointer shadow-xs active:scale-98 transition-all"
-					>
-						<Plus className="size-3.5" />
-						Create New Scheme
-					</Button>
-
-					<Button
-						variant="outline"
-						size="sm"
-						className="h-9 px-3 text-xs font-semibold"
-						render={<Link href="/dashboard/counter" />}
-					>
-						<ShoppingCart className="size-3.5 mr-1 text-primary" />
-						Open Counter
-					</Button>
+				<div className="flex flex-wrap gap-2">
+					<Button variant="outline" render={<Link href="/dashboard/counter" />}><ShoppingCart />Open counter</Button>
+					<Button onClick={openCreateDialog}><Plus />New scheme</Button>
 				</div>
-			</div>
+			</header>
 
-			{/* 3 SUMMARY METRIC CARDS */}
-			<div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-				{/* Active Schemes */}
-				<div className="rounded-2xl border bg-card p-4 shadow-xs space-y-1">
-					<span className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground block">
-						Active Trade Schemes
-					</span>
-					<div className="flex items-baseline justify-between">
-						<span className="text-2xl sm:text-3xl font-mono font-black text-foreground">
-							{totalCount} Active
-						</span>
-						<Badge variant="outline" className="text-[10px] bg-emerald-50 text-emerald-700 dark:bg-emerald-950/30">
-							Live on Counter
-						</Badge>
-					</div>
-					<p className="text-[11px] text-muted-foreground">Running promotional auto parts schemes</p>
-				</div>
-
-				{/* Total Products Enrolled */}
-				<div className="rounded-2xl border bg-card p-4 shadow-xs space-y-1">
-					<span className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground block">
-						Products Enrolled
-					</span>
-					<div className="flex items-baseline justify-between">
-						<span className="text-2xl font-mono font-black text-foreground">
-							{totalCount} Parts
-						</span>
-						<Sparkles className="size-4 text-amber-500" />
-					</div>
-					<p className="text-[11px] text-muted-foreground">Crown, Honda OEM & Universal items</p>
-				</div>
-
-				{/* Buy X Get Y Offers Count */}
-				<div className="rounded-2xl border bg-card p-4 shadow-xs space-y-1">
-					<span className="text-[11px] font-bold uppercase tracking-wider text-emerald-700 dark:text-emerald-400 block">
-						Buy X Get Y Schemes
-					</span>
-					<div className="flex items-baseline justify-between">
-						<span className="text-2xl font-mono font-black text-emerald-600 dark:text-emerald-400">
-							{filteredSchemes.filter((s) => s.schemeType === "buy_x_get_y").length} Offers
-						</span>
-						<Gift className="size-4 text-emerald-600" />
-					</div>
-					<p className="text-[11px] text-muted-foreground">Active page free-bonus rules</p>
-				</div>
-			</div>
-
-			{/* FILTERS & SEARCH TOOLBAR */}
-			<div className="rounded-2xl border bg-card p-4 shadow-xs flex flex-wrap items-end justify-between gap-4">
-				<div className="flex flex-wrap items-end gap-3 flex-1 min-w-[280px]">
-					{/* Scheme Format / Type Filter */}
-					<div className="space-y-1 w-full sm:w-72 lg:w-80">
-						<Select
-							value={selectedType}
-							onValueChange={(val) => {
-								if (val) setSelectedType(val);
-							}}
-						>
-							<SelectTrigger className="w-full h-9 text-xs font-semibold bg-background justify-between" aria-label="Scheme Format">
-								<SelectValue placeholder="All Scheme Formats">
-									{selectedType === "All"
-										? "All Scheme Formats"
-										: selectedType === "buy_x_get_y"
-										? "Buy X Get Y Free (Bonus)"
-										: "Net Scheme Rate"}
-								</SelectValue>
-							</SelectTrigger>
-							<SelectContent className="w-full min-w-[300px]">
-								<SelectItem value="All" className="text-xs">
-									All Scheme Formats
-								</SelectItem>
-								<SelectItem value="buy_x_get_y" className="text-xs">
-									Buy X Get Y Free (Bonus)
-								</SelectItem>
-								<SelectItem value="net_rate" className="text-xs">
-									Net Scheme Rate
-								</SelectItem>
-							</SelectContent>
-						</Select>
-					</div>
-
-					{/* Status Filter */}
-					<div className="space-y-1 w-full sm:w-52 lg:w-56">
-						<Select
-							value={selectedStatus}
-							onValueChange={(val) => {
-								if (val) setSelectedStatus(val);
-							}}
-						>
-							<SelectTrigger className="w-full h-9 text-xs font-semibold bg-background justify-between" aria-label="Status">
-								<SelectValue placeholder="All Statuses">
-									{selectedStatus === "All"
-										? "All Statuses"
-										: selectedStatus === "Active"
-										? "Active Only"
-										: "Paused Only"}
-								</SelectValue>
-							</SelectTrigger>
-							<SelectContent className="w-full min-w-[220px]">
-								<SelectItem value="All" className="text-xs">
-									All Statuses
-								</SelectItem>
-								<SelectItem value="Active" className="text-xs">
-									Active Only
-								</SelectItem>
-								<SelectItem value="Paused" className="text-xs">
-									Paused Only
-								</SelectItem>
-							</SelectContent>
-						</Select>
-					</div>
-				</div>
-
-				{/* Search box + Clear */}
-				<div className="flex items-center gap-2 w-full sm:w-auto">
-					<div className="relative flex-1 sm:w-80">
-						<Input
-							value={searchInput}
-							onChange={(e) => setSearchInput(e.target.value)}
-							onKeyDown={(e) => {
-								if (e.key === "Enter") {
-									e.preventDefault();
-									handleSearch();
-								}
-							}}
-							placeholder="Search product, SKU, model..."
-							aria-label="Search Schemes"
-							className="h-9 text-xs bg-background w-full pr-24"
-						/>
-						<Button
-							type="button"
-							size="sm"
-							onClick={handleSearch}
-							disabled={isSchemesFetching}
-							aria-busy={isSchemesFetching}
-							className="absolute right-1 top-1 h-7 px-2.5 text-[11px] gap-1 cursor-pointer active:translate-y-0! disabled:opacity-100!"
-						>
-							{isSchemesFetching ? (
-								<>
-									<Spinner className="size-3" />
-									Searching...
-								</>
-							) : (
-								<>
-									<Search className="size-3" />
-									Search
-								</>
-							)}
+			<Card className="gap-3 p-4">
+				<div className="flex flex-wrap items-center gap-3">
+					<form className="flex min-w-0 flex-[1_1_22rem] gap-2" onSubmit={(event) => { event.preventDefault(); handleSearch(); }}>
+						<Input value={searchInput} onChange={(e) => setSearchInput(e.target.value)}
+							placeholder="Search product, SKU or model" aria-label="Search schemes" className="h-9 min-w-0" />
+						<Button type="submit" variant="secondary" className="h-9" disabled={isSchemesFetching} aria-label="Search">
+							{isSchemesFetching ? <Spinner /> : <Search />}<span className="hidden sm:inline">Search</span>
 						</Button>
+					</form>
+					<div className="flex flex-wrap items-center gap-2">
+						<Select value={selectedType} onValueChange={(val) => { if (val) { setSelectedType(val); setCurrentPage(1); } }}>
+							<SelectTrigger aria-label="Offer type" className="h-9! min-w-32 flex-1">
+								<SelectValue>{selectedType === "All" ? "All offers" : selectedType === "buy_x_get_y" ? "Free pieces" : "Net rate"}</SelectValue>
+							</SelectTrigger>
+							<SelectContent>
+								<SelectItem value="All">All offers</SelectItem>
+								<SelectItem value="buy_x_get_y">Free pieces</SelectItem>
+								<SelectItem value="net_rate">Net rate</SelectItem>
+							</SelectContent>
+						</Select>
+						<Select value={selectedStatus} onValueChange={(val) => { if (val) { setSelectedStatus(val); setCurrentPage(1); } }}>
+							<SelectTrigger aria-label="Status" className="h-9! min-w-32 flex-1">
+								<SelectValue>{selectedStatus === "All" ? "All statuses" : selectedStatus}</SelectValue>
+							</SelectTrigger>
+							<SelectContent>
+								<SelectItem value="All">All statuses</SelectItem>
+								<SelectItem value="Active">Active</SelectItem>
+								<SelectItem value="Paused">Paused</SelectItem>
+								<SelectItem value="Expired">Expired</SelectItem>
+							</SelectContent>
+						</Select>
+						{hasActiveFilters && <Button variant="ghost" onClick={handleClearFilters}><X />Clear</Button>}
 					</div>
-					<Button
-						type="button"
-						variant="outline"
-						size="sm"
-						onClick={handleClearFilters}
-						disabled={!hasActiveFilters}
-						className="h-9 shrink-0 text-xs gap-1.5 cursor-pointer"
-					>
-						<X className="size-3.5" />
-						Clear
-					</Button>
 				</div>
-			</div>
+			</Card>
 
-			{/* SCHEMES GRID / CARDS */}
-			{isSchemesLoading ? (
-				<TradeSchemesCardsSkeleton count={6} />
+			{isSchemesLoading ? <TradeSchemesCardsSkeleton /> : isError ? (
+				<div role="alert" className="space-y-3 py-12 text-center">
+					<p>Could not load trade schemes.</p>
+					<Button variant="outline" onClick={() => refetch()}>Try again</Button>
+				</div>
 			) : filteredSchemes.length === 0 ? (
-				<div className="rounded-2xl border border-dashed bg-card/60 p-12 text-center flex flex-col items-center justify-center gap-3">
-					<div className="size-12 rounded-full bg-amber-500/10 text-amber-600 flex items-center justify-center shadow-xs">
-						<Tag className="size-5" />
-					</div>
-					<div className="max-w-md space-y-1">
-						<h3 className="font-heading text-base font-semibold text-foreground">
-							No Trade Schemes Found
-						</h3>
-						<p className="text-xs text-muted-foreground leading-relaxed">
-							No promotional schemes match your current search or status filter. Try clearing your filters or create a new scheme.
-						</p>
-					</div>
-					<Button
-						size="sm"
-						onClick={handleClearFilters}
-						variant="outline"
-						className="text-xs"
-					>
-						Reset All Filters
-					</Button>
-				</div>
+				<Card className="items-center py-12">
+					<Tag className="size-7 text-muted-foreground" />
+					<h2 className="font-semibold">{hasActiveFilters ? "No matching schemes" : "No schemes to display"}</h2>
+					{hasActiveFilters ? <Button variant="outline" onClick={handleClearFilters}>Clear filters</Button>
+						: <Button onClick={openCreateDialog}><Plus />New scheme</Button>}
+				</Card>
 			) : (
-				<div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-					{filteredSchemes.map((scheme) => {
-						const isBuyXGetY = scheme.schemeType === "buy_x_get_y";
-
-						return (
-							<div
-								key={scheme.id}
-								className={`rounded-2xl border bg-card p-5 shadow-xs flex flex-col justify-between transition-all hover:shadow-md ${
-									scheme.status === "Paused"
-										? "opacity-60 bg-muted/20"
-										: "border-border"
-								}`}
-							>
-								{/* Card Top: Header & Badges */}
-								<div className="space-y-3">
-									<div className="flex items-start justify-between gap-2">
-										<div className="flex items-center gap-2">
-											<div className="size-9 rounded-xl bg-primary/10 text-primary flex items-center justify-center shrink-0">
-												{isBuyXGetY ? (
-													<Gift className="size-4.5 text-amber-600 dark:text-amber-400" />
-												) : (
-													<Tag className="size-4.5 text-primary" />
-												)}
+				<section className="space-y-4">
+					<h2 className="flex items-center gap-2 font-semibold">
+						{searchQuery || selectedType !== "All" || selectedStatus !== "All" ? "Matching schemes" : "All schemes"}
+						<Badge variant="secondary">{totalCount}</Badge>
+					</h2>
+					<div className="grid grid-cols-1 gap-4 @2xl:grid-cols-2 @5xl:grid-cols-3 @7xl:grid-cols-4">
+						{filteredSchemes.map((scheme) => {
+							const bonus = scheme.schemeType === "buy_x_get_y";
+							const active = scheme.status === "Active";
+							return (
+								<Card key={scheme.id} className="min-w-0 gap-0 py-0">
+									<div className="flex flex-1 flex-col gap-4 p-5">
+										<div className="flex items-center justify-between gap-2">
+											<span className="break-all font-mono text-xs text-muted-foreground">{scheme.sku}</span>
+											<Badge variant="secondary" className={active ? "bg-emerald-500/10 text-emerald-700 dark:text-emerald-300" : ""}>
+												<span className="size-1.5 rounded-full bg-current" />{scheme.status}
+											</Badge>
+										</div>
+										<div className="flex-1 wrap-anywhere">
+											<h3 className="text-base leading-snug font-semibold">{scheme.productName}</h3>
+											<p className="mt-1 text-xs text-muted-foreground">{[scheme.bikeModel, scheme.category].filter(Boolean).join(" / ")}</p>
+										</div>
+										<div className="flex items-center gap-3 rounded-lg bg-muted/60 p-3" title={scheme.title}>
+											<div className="grid size-9 shrink-0 place-items-center rounded-lg bg-background text-primary shadow-xs">
+												{bonus ? <Gift className="size-5" /> : <Tag className="size-5" />}
 											</div>
-											<div>
-												<Badge
-													variant="outline"
-													className={`text-[9px] font-mono px-1.5 py-0 ${
-														isBuyXGetY
-															? "bg-amber-50 text-amber-700 border-amber-300 dark:bg-amber-950/40 dark:text-amber-300"
-															: "bg-blue-50 text-blue-700 border-blue-300 dark:bg-blue-950/40 dark:text-blue-300"
-													}`}
-												>
-													{isBuyXGetY ? "Buy X Get Y Free" : "Net Scheme Rate"}
-												</Badge>
-												<span className="text-[10px] text-muted-foreground block font-mono">
-													{scheme.sku}
-												</span>
+											<div className="wrap-anywhere">
+												<p className="text-base font-semibold tabular-nums">
+													{bonus ? `Buy ${scheme.buyQuantity}, get ${scheme.freeQuantity} free` : `Rs. ${scheme.netSchemeRate?.toLocaleString()} per unit`}
+												</p>
+												<p className="text-xs text-muted-foreground">
+													Regular Rs. {scheme.regularPrice.toLocaleString()}
+													{Number.isFinite(scheme.effectiveSavingsPercent) && scheme.effectiveSavingsPercent > 0 && <> &middot; Save {scheme.effectiveSavingsPercent}%</>}
+												</p>
 											</div>
 										</div>
-
-										<Badge
-											variant={scheme.status === "Active" ? "outline" : "secondary"}
-											className={`text-[10px] font-semibold ${
-												scheme.status === "Active"
-													? "border-emerald-500 text-emerald-700 bg-emerald-50 dark:bg-emerald-950/40 dark:text-emerald-300"
-													: "text-muted-foreground"
-											}`}
-										>
-											{scheme.status}
-										</Badge>
+										<dl className="grid grid-cols-[auto_1fr] gap-x-2 gap-y-2 text-sm">
+											<dt className="text-muted-foreground">Customers</dt>
+											<dd className="text-right">{scheme.applicableTier}</dd>
+											<dt className="text-muted-foreground">Valid</dt>
+											<dd className="text-right tabular-nums">{formatDate(scheme.validFrom)} &ndash; {formatDate(scheme.validTo)}</dd>
+										</dl>
 									</div>
-
-									{/* Product Name & Bike Model */}
-									<div>
-										<h3 className="font-heading font-bold text-sm text-foreground line-clamp-1">
-											{scheme.productName}
-										</h3>
-										<span className="text-xs text-muted-foreground flex items-center gap-1 mt-0.5">
-											<Bike className="size-3 text-primary" />
-											{scheme.bikeModel} • {scheme.category}
-										</span>
-									</div>
-
-									{/* SCHEME RULE HIGHLIGHT BOX */}
-									<div className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 space-y-1.5">
-										<div className="text-xs font-bold text-amber-950 dark:text-amber-200">
-											{scheme.title}
-										</div>
-
-										<div className="grid grid-cols-2 gap-2 pt-1 border-t border-amber-500/20 text-xs">
-											<div>
-												<span className="text-[10px] text-amber-800/80 dark:text-amber-300/80 block">
-													Regular Wholesale:
-												</span>
-												<span className="font-mono font-bold line-through text-muted-foreground">
-													Rs. {scheme.regularPrice.toLocaleString()}
-												</span>
-											</div>
-
-											<div>
-												<span className="text-[10px] text-amber-800/80 dark:text-amber-300/80 block font-bold">
-													{isBuyXGetY ? "Min Purchase Qty:" : "Net Scheme Rate:"}
-												</span>
-												<span className="font-mono font-black text-amber-700 dark:text-amber-300">
-													{isBuyXGetY
-														? `${scheme.buyQuantity} Pcs`
-														: `Rs. ${(scheme.netSchemeRate || 0).toLocaleString()}`}
-												</span>
-											</div>
-										</div>
-									</div>
-
-									{/* Bonus & Validity Details */}
-									<div className="text-xs space-y-1 text-muted-foreground pt-1">
-										<div className="flex justify-between items-center text-[11px]">
-											<span>Effective Savings:</span>
-											<strong className="text-emerald-600 font-mono">
-												~{scheme.effectiveSavingsPercent}% Margin
-											</strong>
-										</div>
-										<div className="flex justify-between items-center text-[11px]">
-											<span>Eligible Buyers:</span>
-											<strong className="text-foreground">{scheme.applicableTier}</strong>
-										</div>
-										<div className="flex justify-between items-center text-[11px]">
-											<span>Bonus Ratio:</span>
-											<strong className="font-mono text-foreground">
-												{scheme.schemeType === "buy_x_get_y"
-													? `${scheme.buyQuantity} + ${scheme.freeQuantity} free`
-													: "Net Rate"}
-											</strong>
-										</div>
-										<div className="flex justify-between items-center text-[11px]">
-											<span>Valid Duration:</span>
-											<span>{scheme.validFrom} – {scheme.validTo}</span>
-										</div>
-									</div>
-								</div>
-
-								{/* Card Actions Footer */}
-								<div className="pt-4 border-t mt-4 flex items-center justify-between gap-2">
-									<div className="flex items-center gap-1.5">
-										<Button
-											size="xs"
-											variant="outline"
-											onClick={() => handleToggleStatus(scheme.id)}
-											className="h-7 px-2.5 text-xs font-semibold gap-1 cursor-pointer"
-										>
-											{scheme.status === "Active" ? (
-												<>
-													<PauseCircle className="size-3 text-amber-600" />
-													Pause
-												</>
-											) : (
-												<>
-													<PlayCircle className="size-3 text-emerald-600" />
-													Activate
-												</>
-											)}
+									<div className="flex flex-wrap items-center gap-2 border-t px-5 py-3">
+										<Button size="sm" variant="outline" disabled={updateMutation.isPending} onClick={() => handleToggleStatus(scheme.id)}>
+											{active ? <><PauseCircle />Pause</> : <><PlayCircle />Activate</>}
 										</Button>
-
-										<Button
-											size="xs"
-											variant="outline"
-											onClick={() => openEditDialog(scheme)}
-											className="h-7 px-2.5 text-xs font-semibold gap-1 cursor-pointer"
-											title="Edit trade scheme"
-										>
-											<Edit3 className="size-3 text-primary" />
-											Edit
-										</Button>
+										<Button size="sm" variant="ghost" onClick={() => openEditDialog(scheme)}><Edit3 />Edit</Button>
+										<Button size="icon-sm" variant="ghost" className="ml-auto text-muted-foreground hover:text-destructive" aria-label={`Delete scheme for ${scheme.productName}`} onClick={() => handleDeleteScheme(scheme)}><Trash2 /></Button>
 									</div>
-
-									<Button
-										size="icon-xs"
-										variant="ghost"
-										onClick={() => handleDeleteScheme(scheme)}
-										className="size-7 text-muted-foreground hover:text-rose-600 cursor-pointer"
-										title="Delete scheme"
-									>
-										<Trash2 className="size-3.5" />
-									</Button>
-								</div>
-							</div>
-						);
-					})}
-				</div>
+								</Card>
+							);
+						})}
+					</div>
+				</section>
 			)}
 
 			{/* 12-Item Server Smart Pagination */}
@@ -839,7 +545,7 @@ export function TradeSchemesView() {
 						<strong className="text-foreground">{totalCount}</strong> schemes
 					</p>
 
-					<Pagination className="justify-center sm:justify-end w-auto mx-0">
+					<Pagination className="max-w-full overflow-x-auto justify-start sm:justify-end w-auto mx-0">
 						<PaginationContent className="gap-1">
 							<PaginationItem>
 								<PaginationPrevious
@@ -900,20 +606,16 @@ export function TradeSchemesView() {
 					if (!open) setEditingScheme(null);
 				}}
 			>
-				<DialogContent className="sm:max-w-lg">
+				<DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-lg">
 					<DialogHeader>
 						<DialogTitle className="flex items-center gap-2">
-							<BadgePercent className="size-5 text-amber-600" />
+							<BadgePercent className="size-5 text-primary" />
 							{editingScheme ? "Edit Trade Scheme" : "Create New Trade Scheme"}
 						</DialogTitle>
-						{!editingScheme && (
-							<DialogDescription>
-								Set trade promotional rules, &ldquo;Buy 20 Get 1 Free&rdquo; bonus deals, or net scheme rates for motorcycle parts.
-							</DialogDescription>
-						)}
+						<DialogDescription>Choose the offer, eligible customers and dates.</DialogDescription>
 					</DialogHeader>
 
-					<div className="space-y-4 py-2 text-xs">
+					<div className="space-y-4 py-1 text-sm">
 						{/* Product Picker (Create) or Read-Only Summary (Edit) */}
 						{editingScheme ? (
 							<div className="rounded-xl border bg-muted/40 px-3 py-2.5 flex items-center justify-between gap-2">
@@ -937,8 +639,7 @@ export function TradeSchemesView() {
 						) : (
 							<div className="space-y-1">
 								<div className="flex items-center justify-between text-muted-foreground font-semibold">
-									<span>Select Target Spare Part:</span>
-									<span className="text-[10px] font-normal text-muted-foreground">Type to search 1,000+ parts</span>
+									<span>Product</span>
 								</div>
 								<ProductSearchSelect
 									selectedProductId={selectedProductId}
@@ -966,39 +667,15 @@ export function TradeSchemesView() {
 							</div>
 						)}
 
-						{/* Scheme Format Selection */}
-						<div className="space-y-1">
-							<label className="font-semibold text-muted-foreground">
-								Promotion Scheme Format:
-							</label>
+						<div className="space-y-2">
+							<p className="font-medium">Offer type</p>
 							<div className="grid grid-cols-2 gap-2">
-								<button
-									type="button"
-									onClick={() => setSchemeType("buy_x_get_y")}
-									className={`p-2.5 rounded-xl border text-left transition-all cursor-pointer ${
-										schemeType === "buy_x_get_y"
-											? "border-amber-500 bg-amber-500/10 font-bold text-amber-950 dark:text-amber-200"
-											: "border-border hover:bg-muted/50 text-muted-foreground"
-									}`}
-								>
-									<Gift className="size-4 text-amber-600 mb-1" />
-									<div className="text-xs">Buy X Get Y Free</div>
-									<div className="text-[10px] opacity-80">e.g. Buy 20, Get 1 Free</div>
-								</button>
-
-								<button
-									type="button"
-									onClick={() => setSchemeType("net_rate")}
-									className={`p-2.5 rounded-xl border text-left transition-all cursor-pointer ${
-										schemeType === "net_rate"
-											? "border-primary bg-primary/10 font-bold text-foreground"
-											: "border-border hover:bg-muted/50 text-muted-foreground"
-									}`}
-								>
-									<Tag className="size-4 text-primary mb-1" />
-									<div className="text-xs">Net Scheme Rate</div>
-									<div className="text-[10px] opacity-80">e.g. Special Rs. 1,280 rate</div>
-								</button>
+								<Button variant="outline" aria-pressed={schemeType === "buy_x_get_y"}
+									className="h-10 aria-pressed:border-primary aria-pressed:bg-primary/5 aria-pressed:text-primary"
+									onClick={() => setSchemeType("buy_x_get_y")}><Gift />Free pieces</Button>
+								<Button variant="outline" aria-pressed={schemeType === "net_rate"}
+									className="h-10 aria-pressed:border-primary aria-pressed:bg-primary/5 aria-pressed:text-primary"
+									onClick={() => setSchemeType("net_rate")}><Tag />Net rate</Button>
 							</div>
 						</div>
 
@@ -1006,61 +683,57 @@ export function TradeSchemesView() {
 						{schemeType === "buy_x_get_y" ? (
 							<div className="grid grid-cols-2 gap-3 p-3 bg-muted/40 rounded-xl border">
 								<div className="space-y-1">
-									<label className="text-[11px] font-semibold text-muted-foreground">
-										Required Buy Quantity:
+									<label htmlFor="buyQuantity" className="text-sm font-medium">
+										Buy quantity
 									</label>
-									<Input
+									<Input id="buyQuantity"
 										type="number"
 										min={1}
 										value={buyQuantity}
 										onChange={(e) =>
 											setBuyQuantity(Math.max(1, parseInt(e.target.value) || 1))
 										}
-										className="h-8 font-mono font-bold text-xs"
+										className="h-9 tabular-nums"
 										placeholder="e.g. 20"
 									/>
-									<span className="text-[10px] text-muted-foreground block">
-										Dealer must purchase this qty
-									</span>
+
 								</div>
 
 								<div className="space-y-1">
-									<label className="text-[11px] font-semibold text-emerald-600">
-										Free Bonus Quantity:
+									<label htmlFor="freeQuantity" className="text-sm font-medium">
+										Free pieces
 									</label>
-									<Input
+									<Input id="freeQuantity"
 										type="number"
 										min={1}
 										value={freeQuantity}
 										onChange={(e) =>
 											setFreeQuantity(Math.max(1, parseInt(e.target.value) || 1))
 										}
-										className="h-8 font-mono font-bold text-xs border-emerald-500/40"
+										className="h-9 tabular-nums"
 										placeholder="e.g. 1"
 									/>
-									<span className="text-[10px] text-emerald-600 block">
-										Given at zero charge (Free)
-									</span>
+
 								</div>
 							</div>
 						) : (
 							<div className="p-3 bg-muted/40 rounded-xl border space-y-1">
 								<div className="flex justify-between items-center">
-									<label className="text-[11px] font-semibold text-muted-foreground">
+									<label htmlFor="netSchemeRate" className="text-sm font-medium">
 										Discounted Scheme Rate (PKR):
 									</label>
 									<span className="text-[10px] text-muted-foreground line-through">
 										Regular: Rs. {activeProduct?.price.toLocaleString()}
 									</span>
 								</div>
-								<Input
+								<Input id="netSchemeRate"
 									type="number"
 									min={1}
 									value={netSchemeRate}
 									onChange={(e) =>
 										setNetSchemeRate(Math.max(1, parseInt(e.target.value) || 1))
 									}
-									className="h-8 font-mono font-bold text-xs"
+									className="h-9 tabular-nums"
 								/>
 								<span className="text-[10px] text-emerald-600 block font-medium">
 									Dealer saves Rs. {(activeProduct ? activeProduct.price - netSchemeRate : 0).toLocaleString()} per unit
@@ -1070,19 +743,19 @@ export function TradeSchemesView() {
 
 						{/* Target Buyer Group */}
 						<div className="space-y-1 w-full">
-							<label className="font-semibold text-muted-foreground block text-xs">
-								Target Buyer Eligibility:
+							<label htmlFor="applicableTier" className="font-semibold text-muted-foreground block text-xs">
+								Eligible customers
 							</label>
 							<Select
 								value={applicableTier}
 								onValueChange={(val) => {
-									if (val) setApplicableTier(val as any);
+									if (val) setApplicableTier(val as TradeScheme["applicableTier"]);
 								}}
 							>
-								<SelectTrigger className="w-full h-9 text-xs font-semibold bg-background">
+								<SelectTrigger id="applicableTier" className="w-full h-9 text-xs font-semibold bg-background">
 									<SelectValue />
 								</SelectTrigger>
-								<SelectContent className="w-full min-w-[320px] sm:min-w-[420px]">
+								<SelectContent className="w-full max-w-[90vw]">
 									<SelectItem value="Wholesale Only" className="text-xs">
 										Wholesale Only (Auto Parts Shops)
 									</SelectItem>
@@ -1099,35 +772,35 @@ export function TradeSchemesView() {
 						{/* Valid Date Range */}
 						<div className="grid grid-cols-2 gap-3">
 							<div className="space-y-1">
-								<label className="font-semibold text-muted-foreground">
-									Valid From:
+								<label htmlFor="validFrom" className="font-semibold text-muted-foreground">
+									Start date
 								</label>
-								<Input
+								<Input id="validFrom"
 									type="date"
 									value={validFrom}
 									onChange={(e) => setValidFrom(e.target.value)}
-									className="h-8 text-xs font-mono"
+									className="h-9 min-w-0 text-sm"
 								/>
 							</div>
 							<div className="space-y-1">
-								<label className="font-semibold text-muted-foreground">
-									Valid To:
+								<label htmlFor="validTo" className="font-semibold text-muted-foreground">
+									End date
 								</label>
-								<Input
+								<Input id="validTo"
 									type="date"
 									value={validTo}
 									onChange={(e) => setValidTo(e.target.value)}
-									className="h-8 text-xs font-mono"
+									className="h-9 min-w-0 text-sm"
 								/>
 							</div>
 						</div>
 
 						{/* Scheme Remarks */}
 						<div className="space-y-1">
-							<label className="font-semibold text-muted-foreground">
-								Scheme Notes / Campaign Name:
+							<label htmlFor="schemeRemarks" className="font-semibold text-muted-foreground">
+								Campaign name or notes
 							</label>
-							<Input
+							<Input id="schemeRemarks"
 								value={schemeRemarks}
 								onChange={(e) => setSchemeRemarks(e.target.value)}
 								placeholder="e.g. Official Crown Winter Promo"
@@ -1136,24 +809,24 @@ export function TradeSchemesView() {
 						</div>
 
 						{/* Live Calculation Preview */}
-						<div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/30 flex items-center justify-between text-xs">
+						<div className="p-3 rounded-xl bg-muted/60 border flex items-center justify-between text-xs">
 							<div>
-								<span className="text-[10px] text-amber-900 dark:text-amber-200 uppercase font-bold block">
-									Calculated Dealer Margin Benefit
+								<span className="text-sm font-medium block">
+									Offer preview
 								</span>
-								<span className="text-[11px] text-amber-800 dark:text-amber-300">
+								<span className="text-sm text-muted-foreground">
 									{schemeType === "buy_x_get_y"
 										? `Buy ${buyQuantity} + Get ${freeQuantity} Free`
 										: `Scheme Price Rs. ${netSchemeRate.toLocaleString()}`}
 								</span>
 							</div>
-							<span className="font-mono font-black text-amber-800 dark:text-amber-200 text-base">
+							<span className="font-semibold tabular-nums text-base">
 								~{previewSavings}% Off
 							</span>
 						</div>
 					</div>
 
-					<DialogFooter className="gap-2 sm:gap-0">
+					<DialogFooter className="gap-2">
 						<Button
 							variant="outline"
 							size="sm"

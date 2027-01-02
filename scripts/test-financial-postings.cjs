@@ -53,6 +53,7 @@ const totals = () => get("select (select count(*) from bank_transactions) entrie
 async function run() {
     await setup();
     let checks = 0;
+    await testStockAlerts(check);
     function check(actual, expected) { assert.deepStrictEqual(actual, expected); checks++; }
     async function expectStatus(route, body, code, key) { const [status, reason] = await post(route, body, key); if (status !== code)
         throw Error(route + ": " + status + " " + reason + " expected " + code); checks++; }
@@ -341,6 +342,44 @@ async function run() {
     await testPagination(check);
     console.log(checks + " isolated checks passed");
 }
+async function testStockAlerts(check) {
+    async function alerts(stockPage) {
+        const url = "http://isolated.test/api/notifications?page=2&stockPage="+stockPage;
+        const res = await load("@/app/api/notifications/route").GET({url});
+        assert.equal(res.status,200);
+        return res.json();
+    }
+    const empty = await alerts(99);
+    check([empty.stockAlerts,empty.stockAlertCount,empty.stockPagination.page,empty.stockPagination.totalPages],[[],0,1,0]);
+    await pg.exec(`
+        begin;
+        insert into products(id,sku,name,total_stock,low_stock_threshold,cost_price)
+        select 'alert-'||lpad(i::text,3,'0'),'testsku-'||i,'Same Name',
+            case when i=1 then -2 when i=2 then 0 when i=69 then 11 else 10 end,10,12.50
+        from generate_series(1,69) i;
+        insert into reorder_queue(id,product_id,branch_id,status)
+        values ('testpending','alert-065','main','pending'),('testdone','alert-066','main','ordered');
+        insert into notifications(id,title,description) select 'notice'||i,'Title','Text' from generate_series(1,14)i;
+    `);
+    try {
+        const rows=[];
+        for(let p=1;p<=3;p++) {
+            const result=await alerts(p);
+            check([result.stockAlertCount,result.stockPagination.totalCount,result.stockPagination.totalPages,
+                result.stockPagination.page,result.stockAlerts.length,result.pagination.page,result.data.length],
+                [68,68,3,p,p===3?18:25,2,2]);
+            rows.push(...result.stockAlerts);
+        }
+        check(rows.map(r=>r.id),Array.from({length:68},(_,i)=>"alert-"+String(i+1).padStart(3,"0")));
+        check(rows.filter(r=>r.queued).map(r=>r.id),["alert-065"]);
+        check([rows[0].stockQuantity,rows[1].stockQuantity,rows[67].costPrice],[-2,0,12.5]);
+        check((await alerts(999)).stockAlerts,rows.slice(50));
+        check((await alerts("invalid")).stockAlerts,rows.slice(0,25));
+    } finally {
+        await pg.exec("rollback");
+    }
+}
+
 async function testPagination(check) {
     await pg.exec(`
         insert into customers(id,name,phone,salesman,current_balance,opening_balance)
