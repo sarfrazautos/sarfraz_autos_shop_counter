@@ -1,152 +1,158 @@
 "use client";
 
-import { BRANCH_DISPLAY_NAME } from "@/lib/branch-config";
-import { useState } from "react";
 import Link from "next/link";
-import {
-	Activity, Check, ChevronDown, CircleHelp, Copy, Headphones, MessageCircle,
-	Package, PhoneCall, Printer, Search, Tags, Lightbulb, TriangleAlert,
-} from "lucide-react";
+import { useEffect, useState, useSyncExternalStore } from "react";
+import { ArrowLeft, ArrowRight, ArrowUpRight, BookOpen, Check, Copy, Search, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
-import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
+import { Badge } from "@/components/ui/badge";
 
-const DEVELOPER_PHONE = "03152666263";
-const DEVELOPER_PHONE_FORMATTED = "0315-2666263";
-const DEVELOPER_WHATSAPP_LINK =
-	"https://wa.me/923152666263?text=Salam%20Developer%2C%20I%20am%20contacting%20from%20Sarfraz%20Autos%20Shop%20Counter%20regarding%3A";
+type Guide = { id: string; title: string; group: string; markdown: string; href: string };
 
-const topics = [
-	{
-		icon: Printer,
-		question: "How do I print a receipt or invoice?",
-		answer: "In Orders & Sales, open the invoice and select Print. Choose your printer and match the paper size to the receipt or A4 invoice.",
-	},
-	{
-		icon: Tags,
-		question: "How do I update multiple prices?",
-		answer: "In Price Updater, filter the products and enter the increase or decrease in rupees or percent. Select Preview changes, check the selected products, then choose Apply prices.",
-	},
-	{
-		icon: Package,
-		question: "How do branch transfers affect stock?",
-		answer: "Sending a transfer reduces stock at this shop. Stock at the receiving shop increases when staff import the transfer file there.",
-	},
-	{
-		icon: TriangleAlert,
-		question: "What if I see an error or missing data?",
-		answer: "Note the page, time and last action. If a payment or sale seems missing, check the records before trying again. Send support a screenshot or short video with private details hidden.",
-	},
-	{
-		icon: Lightbulb,
-		question: "How do I request a feature or report?",
-		answer: "Message support with the task you want to complete, the page you use and an example of the result you need.",
-	},
-];
+function subscribe(refresh: () => void) {
+	window.addEventListener("hashchange", refresh);
+	return () => window.removeEventListener("hashchange", refresh);
+}
 
-export function HelpCenterView() {
-	const [search, setSearch] = useState("");
-	const [open, setOpen] = useState<string | null>(topics[0].question);
-	const [copyState, setCopyState] = useState<"idle" | "copied" | "failed">("idle");
-	const query = search.trim().toLowerCase();
-	const matches = topics.filter(({ question, answer }) =>
-		(question + " " + answer).toLowerCase().includes(query)
-	);
+function matches(guide: Guide, query: string) {
+	const text = (guide.group + " " + guide.markdown).toLowerCase();
+	return query.toLowerCase().trim().split(/\s+/).every(word => text.includes(word));
+}
 
-	async function copyNumber() {
+function useGuideCopy() {
+	const [status, setStatus] = useState<"ready" | "copied" | "manual">("ready");
+	useEffect(() => {
+		if (status !== "copied") return;
+		const timer = setTimeout(() => setStatus("ready"), 2200);
+		return () => clearTimeout(timer);
+	}, [status]);
+
+	async function copy(text: string) {
 		try {
-			await navigator.clipboard.writeText(DEVELOPER_PHONE);
-			setCopyState("copied");
+			await navigator.clipboard.writeText(text);
+			setStatus("copied");
 		} catch {
-			setCopyState("failed");
+			setStatus("manual");
 		}
+	}
+	return {status, copy};
+}
+
+function allGuidesText(guides: Guide[]) {
+	return guides.map(guide => guide.markdown).join("\n\n---\n\n");
+}
+
+export function HelpCenterView({ guides }: { guides: Guide[] }) {
+	const all = useGuideCopy();
+	const hash = useSyncExternalStore(subscribe, () => window.location.hash.slice(1), () => "");
+	const [query, setQuery] = useState("");
+	const index = Math.max(0, guides.findIndex(g => g.id === hash));
+	const current = guides[index];
+	const results = guides.filter(g => matches(g, query));
+	const groups = [...new Set(results.map(g => g.group))];
+
+	function open(guide: Guide) {
+		setQuery("");
+		window.location.hash = guide.id;
+		document.getElementById("guide-start")?.scrollIntoView({ block: "start" });
 	}
 
 	return (
-		<div className="@container flex w-full min-w-0 flex-col gap-5 pb-6">
-			<header className="flex flex-wrap items-center justify-between gap-3">
-				<div className="flex items-center gap-3">
-					<div className="grid size-11 place-items-center rounded-xl bg-primary/10 text-primary">
-						<CircleHelp className="size-6" />
-					</div>
-					<h1 className="text-2xl font-semibold tracking-tight">Help center</h1>
+		<div className="@container min-w-0 space-y-5 pb-8">
+			<header className="flex flex-wrap items-center gap-3">
+				<div className="grid size-11 place-items-center rounded-xl bg-primary/10 text-primary"><BookOpen /></div>
+				<div>
+					<h1 className="text-2xl font-semibold tracking-tight">Help Center</h1>
+					<p className="text-sm text-muted-foreground">{guides.length} page guides</p>
 				</div>
-				<Button variant="outline" render={<Link href="/dashboard/system-health" />}>
-					<Activity /> System health
+				<Button variant="outline" onClick={() => all.copy(allGuidesText(guides))} aria-live="polite">
+					{all.status === "copied" ? <><Check />Copied all {guides.length} guides</> : <><Copy />Copy all guides for AI</>}
 				</Button>
+				<div className="flex w-full flex-wrap items-center gap-3 rounded-xl border bg-card px-4 py-3 @2xl:ml-auto @2xl:w-auto">
+					<div className="mr-auto">
+						<p className="text-xs font-medium text-muted-foreground">Shop Counter support</p>
+						<a className="text-xl font-semibold tabular-nums hover:underline" href="tel:03152666263">0315-2666263</a>
+					</div>
+					<Button nativeButton={false} render={<a href="tel:03152666263" />}>Call</Button>
+					<Button variant="outline" nativeButton={false} render={<a href="https://wa.me/923152666263" target="_blank" rel="noreferrer" />}>WhatsApp</Button>
+				</div>
 			</header>
-
-			<div className="grid grid-cols-1 items-start gap-5 @4xl:grid-cols-[minmax(0,1fr)_320px]">
-				<Card className="min-w-0 gap-0 rounded-xl py-0 shadow-none">
-					<div className="space-y-4 border-b p-5">
-						<h2 className="text-base font-semibold">Common questions</h2>
-						<div className="relative">
-							<Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
-							<Input type="search" aria-label="Search questions and answers" placeholder="Search invoices, prices, stock..." className="h-10 pl-9"
-								value={search} onChange={event => setSearch(event.target.value)} />
-						</div>
+			{all.status === "manual" && <label className="block text-sm">Copy all guides manually
+				<textarea readOnly autoFocus onFocus={e => e.target.select()} value={allGuidesText(guides)} className="mt-2 h-40 w-full rounded-lg border p-3" />
+			</label>}
+			<div className="grid items-start gap-5 @3xl:grid-cols-[16rem_minmax(0,1fr)]">
+				<Card className="min-w-0 gap-3 rounded-xl p-3 shadow-none @3xl:sticky @3xl:top-20">
+					<div className="relative">
+						<Search className="absolute left-3 top-3 size-4 text-muted-foreground" />
+						<Input aria-label="Search all guides" placeholder="Search all guides" className="h-10 px-9"
+							value={query} onChange={e => setQuery(e.target.value)}
+							onKeyDown={e => {
+								if (e.key === "Escape") setQuery("");
+								if (e.key === "Enter" && results.length) open(results.find(g => g.title.toLowerCase().includes(query.trim().toLowerCase())) ?? results[0]);
+							}} />
+						{query && <Button size="icon" variant="ghost" className="absolute right-1 top-1 size-8" aria-label="Clear search" onClick={() => setQuery("")}><X /></Button>}
 					</div>
-					<div className="divide-y">
-						{matches.map(({ icon: Icon, question, answer }) => (
-							<Collapsible key={question} open={open === question}
-								onOpenChange={expanded => setOpen(expanded ? question : null)}>
-								<CollapsibleTrigger className="group flex w-full cursor-pointer items-center gap-3 px-5 py-4 text-left text-sm font-medium hover:bg-muted/40 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring">
-									<span className="grid size-8 shrink-0 place-items-center rounded-lg bg-muted text-muted-foreground">
-										<Icon className="size-4" />
-									</span>
-									{question}
-									<ChevronDown className="ml-auto size-4 shrink-0 text-muted-foreground transition-transform group-aria-expanded:rotate-180" />
-								</CollapsibleTrigger>
-								<CollapsibleContent className="max-w-3xl px-5 pb-5 text-sm leading-6 text-muted-foreground @sm:pl-16">
-									{answer}
-								</CollapsibleContent>
-							</Collapsible>
-						))}
-						{!matches.length && (
-							<div className="space-y-3 p-8 text-center">
-								<p role="status" className="text-sm text-muted-foreground">No matching questions</p>
-								<Button variant="outline" size="sm" onClick={() => setSearch("")}>Clear search</Button>
-							</div>
-						)}
-					</div>
+					<nav aria-label="Page guides" className="max-h-60 space-y-4 overflow-y-auto pr-1 @3xl:max-h-[calc(100dvh-15rem)]">
+						{!results.length && <p role="status" className="p-3 text-sm text-muted-foreground">No matches. Try a product, payment or page name.</p>}
+						{groups.map(group => <div key={group}>
+							<h2 className="mb-1 px-3 text-xs font-semibold text-muted-foreground">{group}</h2>
+							{results.filter(g => g.group === group).map(g =>
+								<button key={g.id} onClick={() => open(g)} aria-current={g === current ? "page" : undefined}
+									className="block w-full rounded-lg px-3 py-2 text-left text-sm hover:bg-muted aria-[current=page]:bg-primary/10 aria-[current=page]:font-semibold aria-[current=page]:text-primary">
+									{g.title}
+								</button>)}
+						</div>)}
+					</nav>
 				</Card>
-				<aside className="grid min-w-0 gap-5">
-					<Card className="gap-4 rounded-xl p-5 shadow-none">
-						<h2 className="flex items-center gap-2 text-base font-semibold"><Headphones className="size-5 text-primary" /> Contact support</h2>
-						<div className="flex items-center justify-between rounded-lg bg-muted/60 px-3 py-2">
-							<span className="select-all font-medium tabular-nums">{DEVELOPER_PHONE_FORMATTED}</span>
-							<Button variant="ghost" size="icon-sm" aria-label="Copy support number" onClick={copyNumber}>
-								{copyState === "copied" ? <Check /> : <Copy />}
-							</Button>
-						</div>
-						{copyState !== "idle" && (
-							<p role="status" className="text-xs text-muted-foreground">
-								{copyState === "copied" ? "Number copied" : "Select the number to copy it manually."}
-							</p>
-						)}
-						<div className="flex flex-wrap gap-2">
-							<Button className="flex-1" render={<a href={DEVELOPER_WHATSAPP_LINK} target="_blank" rel="noreferrer" />}>
-								<MessageCircle /> WhatsApp
-							</Button>
-							<Button variant="outline" className="flex-1" render={<a href={"tel:" + DEVELOPER_PHONE} />}>
-								<PhoneCall /> Call
-							</Button>
-						</div>
-					</Card>
-					<Card className="gap-3 rounded-xl p-5 shadow-none">
-						<h2 className="text-base font-semibold">Shop details</h2>
-						<dl className="divide-y text-sm">
-							{[["Branch", BRANCH_DISPLAY_NAME], ["Receipts", "80 mm thermal or A4"], ["Parts warranty", "7-day checking"]].map(([label, value]) => (
-								<div key={label} className="flex flex-wrap justify-between gap-2 py-3 last:pb-0">
-									<dt className="text-muted-foreground">{label}</dt>
-									<dd className="font-medium">{value}</dd>
-								</div>
-							))}
-						</dl>
-					</Card>
-				</aside>
+				<div id="guide-start" className="min-w-0 scroll-mt-20">
+					<Article key={current.id} guide={current} />
+					<nav aria-label="Adjacent guides" className="mt-4 flex justify-between gap-3 text-sm font-medium">
+						{index > 0 && <button className="flex items-center gap-2 text-left hover:text-primary" onClick={() => open(guides[index-1])}><ArrowLeft className="size-4 shrink-0" />{guides[index-1].title}</button>}
+						{index < guides.length-1 && <button className="ml-auto flex items-center gap-2 text-right hover:text-primary" onClick={() => open(guides[index+1])}>{guides[index+1].title}<ArrowRight className="size-4 shrink-0" /></button>}
+					</nav>
+				</div>
 			</div>
 		</div>
 	);
+}
+
+function Article({ guide }: { guide: Guide }) {
+	const {status, copy} = useGuideCopy();
+	const [intro, ...parts] = guide.markdown.split("\n## ");
+	const sections = parts.map(part => {
+		const [heading, ...lines] = part.trim().split("\n");
+		return {heading, lines: lines.filter(Boolean)};
+	});
+
+	return <Card className="gap-6 rounded-xl p-5 shadow-none @3xl:p-7">
+		<div className="flex flex-wrap items-center justify-between gap-3">
+			<Badge variant="secondary">{guide.group}</Badge>
+			<div className="flex flex-wrap gap-2">
+				{guide.href && <Button size="sm" variant="outline" nativeButton={false} render={<Link href={guide.href} />}>Open page <ArrowUpRight /></Button>}
+				<Button size="sm" onClick={() => copy(guide.markdown)} aria-live="polite">{status === "copied" ? <><Check />Copied</> : <><Copy />Copy page for AI</>}</Button>
+			</div>
+		</div>
+		{status === "manual" && <label className="text-sm">Copy this guide manually
+			<textarea readOnly autoFocus onFocus={e => e.target.select()} value={guide.markdown} className="mt-2 h-40 w-full rounded-lg border p-3" />
+		</label>}
+		<div>
+			<h2 className="text-2xl font-semibold tracking-tight">{guide.title}</h2>
+			<p className="mt-2 max-w-prose leading-7 text-muted-foreground">{intro.split("\n").slice(1).join(" ").trim()}</p>
+		</div>
+		<nav aria-label="On this page" className="flex flex-wrap gap-x-5 gap-y-2 border-y py-3 text-sm">
+			{sections.map(({heading},i) => <button key={heading} className="font-medium text-primary hover:underline"
+				onClick={() => document.getElementById("section-"+i)?.scrollIntoView()}>{heading}</button>)}
+		</nav>
+		{sections.map(({heading, lines},i) => <section key={heading} id={"section-"+i}
+			className={"scroll-mt-20 space-y-3 " + (heading === "Example" ? "rounded-xl bg-muted/60 p-4" : "")}>
+			<h3 className="font-semibold">{heading}</h3>
+			{lines[0]?.startsWith("1. ") ? <ol className="space-y-3">
+				{lines.map((line,n) => <li key={line} className="flex gap-3 text-sm leading-6">
+					<span className="grid size-6 shrink-0 place-items-center rounded-full bg-primary/10 text-xs font-semibold text-primary">{n+1}</span>
+					<span className="max-w-prose">{line.replace(/^\d+\. /,"")}</span>
+				</li>)}
+			</ol> : lines.map(line => <p key={line} className="max-w-prose text-sm leading-6">{line}</p>)}
+		</section>)}
+	</Card>;
 }
