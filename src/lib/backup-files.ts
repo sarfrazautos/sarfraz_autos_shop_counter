@@ -12,7 +12,7 @@ export function fileArchive(kind: Archive | "all", refs: string[], signal: Abort
 		const privateFile = isProofPath(url);
 		if (!privateFile && !url.startsWith(prefix)) return [];
 		const key = url.slice(privateFile ? "/api/proofs/".length : prefix.length);
-		if (!/^[a-z-]+\/[a-zA-Z0-9_-]+\.(?:jpg|jpeg|png|webp|pdf)$/i.test(key)) return [];
+		if (!/^[a-z-]+\/[a-zA-Z0-9_-]+(?:\.[a-zA-Z0-9_-]+)*\.(?:jpg|jpeg|png|webp|pdf)$/i.test(key)) return [];
 		const folder = key.split("/")[0];
 		const allowed = kind === "all" ? ["products", "orders", "payment-slips", "slips", "vendors", "general", "bills"] :
 			kind === "images" ? ["products"] :

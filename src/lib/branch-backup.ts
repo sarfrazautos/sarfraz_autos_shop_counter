@@ -2,7 +2,7 @@ import { sql } from "drizzle-orm";
 import * as XLSX from "xlsx";
 import { getTxDb } from "@/db";
 import { BRANCH_DISPLAY_NAME } from "./branch-config";
-import { reports, type Archive, type Report } from "./backup-options";
+import { reports, type Archive, type Report, type Option } from "./backup-options";
 
 const sheets: Record<Report, string[]> = {
 	customers: ["customers", "customer_ledger_transactions"],
@@ -129,6 +129,24 @@ async function linked(tx: Tx, kind: Archive | "all", range: DateRange) {
 
 export function fileReferences(kind: Archive, range: DateRange) {
 	return getTxDb().transaction(tx => linked(tx, kind, range), snapshot);
+}
+
+export function selectedRecords(options: Option[], range: DateRange, signal: AbortSignal) {
+	return getTxDb().transaction(async tx => {
+		const entries = new Map<string, Uint8Array>();
+		const refs = new Set<string>();
+		let columns: Column[] | undefined;
+		for (const kind of options) {
+			signal.throwIfAborted();
+			if (Object.hasOwn(reports, kind)) {
+				columns ??= await schema(tx);
+				entries.set("reports/" + kind + ".xlsx", await readSheets(tx, kind as Report, range, columns));
+			} else {
+				for (const url of await linked(tx, kind as Archive, range)) refs.add(url);
+			}
+		}
+		return { entries, refs: [...refs] };
+	}, snapshot);
 }
 
 export function allRecords(range: DateRange, signal: AbortSignal) {

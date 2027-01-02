@@ -1,40 +1,124 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useSyncExternalStore } from "react";
 import { CalendarDays, Download, FileArchive, FileSpreadsheet, HardDriveDownload, Loader2 } from "lucide-react";
 import { BRANCH_DISPLAY_NAME } from "@/lib/branch-config";
-import { archives, reports, type Download as DownloadKind } from "@/lib/backup-options";
+import { archives, periods, quickDates, reports, validSelection, type Period, type Option, type Download as DownloadKind } from "@/lib/backup-options";
+import { getTodayPktDateString } from "@/lib/date-utils";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
-import { Input } from "@/components/ui/input";
+import { format, parseISO } from "date-fns";
+import { Calendar } from "@/components/ui/calendar";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Label } from "@/components/ui/label";
 
-export function BackupView() {
+const storageKey = "shop-counter:backup-selection:" + BRANCH_DISPLAY_NAME;
+const selectionEvent = "backup-selection-change";
+
+function subscribe(refresh: () => void) {
+	window.addEventListener("storage", refresh);
+	window.addEventListener(selectionEvent, refresh);
+	return () => {
+		window.removeEventListener("storage", refresh);
+		window.removeEventListener(selectionEvent, refresh);
+	};
+}
+
+function readSelection() {
+	try {
+		return localStorage.getItem(storageKey) ?? "[]";
+	} catch {
+		return "[]";
+	}
+}
+
+function parseSelection(raw: string): Option[] {
+	try {
+		const saved: unknown = JSON.parse(raw);
+		return validSelection(saved) ? saved : [];
+	} catch {
+		return [];
+	}
+}
+
+function subscribeDay(refresh: () => void) {
+	const timer = window.setInterval(refresh, 30_000);
+	window.addEventListener("focus", refresh);
+	return () => {
+		window.clearInterval(timer);
+		window.removeEventListener("focus", refresh);
+	};
+}
+
+function ExportDate({ id, value, today, min, max, disabled, onChange }: {
+	id: string; value: string; today: string; min?: string; max?: string;
+	disabled: boolean; onChange: (date: string) => void;
+}) {
+	const [open, setOpen] = useState(false);
+	const selected = value ? parseISO(value) : undefined;
+	return (
+		<Popover open={open} onOpenChange={setOpen}>
+			<PopoverTrigger id={id} disabled={disabled}
+				render={<Button variant="outline" className="w-full justify-between font-normal" />}>
+				{selected ? format(selected, "dd MMM yyyy") : "Select date"}
+				<CalendarDays className="text-muted-foreground" />
+			</PopoverTrigger>
+			<PopoverContent align="start" className="w-auto p-0">
+				<Calendar mode="single" required autoFocus selected={selected}
+					today={parseISO(today)} defaultMonth={selected ?? parseISO(min || max || today)}
+					disabled={min ? { before: parseISO(min) } : max ? { after: parseISO(max) } : undefined}
+					onSelect={day => {
+						onChange(format(day, "yyyy-MM-dd"));
+						setOpen(false);
+					}} />
+			</PopoverContent>
+		</Popover>
+	);
+}
+
+export function BackupView({ initialToday }: { initialToday: string }) {
+	const today = useSyncExternalStore(subscribeDay, getTodayPktDateString, () => initialToday);
+	const saved = useSyncExternalStore(subscribe, readSelection, () => "[]");
+	const [temporary, setTemporary] = useState<Option[] | null>(null);
+	const selected = temporary ?? parseSelection(saved);
+
+	function choose(next: Option[]) {
+		try {
+			localStorage.setItem(storageKey, JSON.stringify(next));
+			window.dispatchEvent(new Event(selectionEvent));
+			setTemporary(null);
+		} catch {
+			setTemporary(next);
+		}
+	}
 	const [busy, setBusy] = useState<DownloadKind | null>(null);
 	const [notice, setNotice] = useState("");
 	const [error, setError] = useState("");
-	const [from, setFrom] = useState("");
-	const [to, setTo] = useState("");
+	const [custom, setCustom] = useState<[string, string]>(["", ""]);
+	const [period, setPeriod] = useState<Period>("Today");
+	const [from, to] = period === "Custom" ? custom : quickDates(period, today);
 	const invalid = from && to && from > to;
-	const ready = (!from && !to) || (from && to && !invalid);
+	const ready = period === "All dates" || (from && to && !invalid);
 
 	function dates(start: string, end: string) {
-		setFrom(start);
-		setTo(end);
+		setPeriod("Custom");
+		setCustom([start, end]);
 		setNotice("");
 		setError("");
 	}
 
 	async function download(kind: DownloadKind) {
-		if (busy || !ready) return;
+		if (busy || !ready || (kind === "selected" && !selected.length)) return;
 		setBusy(kind);
 		setNotice("");
 		setError("");
 		try {
 			const response = await fetch("/api/backup", {
 				method: "POST", headers: { "Content-Type": "application/json" },
-				body: JSON.stringify(from ? { kind, from, to } : { kind }), cache: "no-store", redirect: "error",
+				body: JSON.stringify({ kind, selected: kind === "selected" ? selected : undefined,
+					from: from || undefined, to: to || undefined }), cache: "no-store", redirect: "error",
 			});
 			if (!response.ok) {
 				const message = await response.json().catch(() => null);
@@ -70,11 +154,13 @@ export function BackupView() {
 				</h2>
 				<ul className="divide-y">
 					{Object.entries(items).map(([id, [name, description]]) => (
-						<li key={id} className="flex items-center justify-between gap-3 px-5 py-4">
-							<div>
-								<p className="text-sm font-medium">{name}</p>
-								<p className="mt-1 text-xs text-muted-foreground">{description}</p>
-							</div>
+						<li key={id} className="flex items-center gap-3 px-5 py-4 has-[[aria-checked=true]]:bg-primary/5">
+							<Checkbox id={"backup-" + id} disabled={!!busy} checked={selected.includes(id as Option)}
+								onCheckedChange={checked => choose(checked ? [...selected, id as Option] : selected.filter(item => item !== id))} />
+							<Label htmlFor={"backup-" + id} className="min-w-0 flex-1 cursor-pointer flex-col items-start gap-1">
+								<span className="text-sm font-medium">{name}</span>
+								<span className="text-xs font-normal text-muted-foreground">{description}</span>
+							</Label>
 							<Button size="sm" variant="outline" disabled={!!busy || !ready}
 								aria-label={"Download " + name} onClick={() => download(id as DownloadKind)}>
 								{busy === id ? <Loader2 className="animate-spin" /> : <Download />}
@@ -95,32 +181,52 @@ export function BackupView() {
 				<Badge variant="secondary">{BRANCH_DISPLAY_NAME}</Badge>
 			</header>
 			<Card className="gap-4 rounded-xl p-5">
-				<div className="flex flex-wrap items-center justify-between gap-2">
-					<h2 className="flex items-center gap-2 font-semibold"><CalendarDays className="size-5 text-primary" /> Export period</h2>
-					<Button variant={!from && !to ? "secondary" : "outline"} size="sm" disabled={!!busy}
-						aria-pressed={!from && !to} onClick={() => dates("", "")}>All dates</Button>
+				<h2 className="flex items-center gap-2 font-semibold"><CalendarDays className="size-5 text-primary" /> Export period</h2>
+				<div role="group" aria-label="Quick dates" className="flex flex-wrap gap-2">
+					{periods.map(choice => (
+						<Button key={choice} variant={period === choice ? "default" : "outline"} size="sm"
+							disabled={!!busy} aria-pressed={period === choice}
+							onClick={() => {
+								setPeriod(choice);
+								setNotice("");
+								setError("");
+							}}>
+							{choice}
+						</Button>
+					))}
 				</div>
 				<div className="grid items-end gap-3 @md:grid-cols-2 @3xl:grid-cols-[1fr_1fr_auto]">
 					<div className="grid min-w-0 gap-2">
 						<Label htmlFor="export-from">From</Label>
-						<Input id="export-from" type="date" value={from} max={to || undefined} disabled={!!busy}
-							onChange={e => dates(e.target.value, to)} />
+						<ExportDate id="export-from" today={today} value={from} max={to} disabled={!!busy}
+							onChange={day => dates(day, to)} />
 					</div>
 					<div className="grid min-w-0 gap-2">
 						<Label htmlFor="export-to">To</Label>
-						<Input id="export-to" type="date" value={to} min={from || undefined} disabled={!!busy}
-							onChange={e => dates(from, e.target.value)} />
+						<ExportDate id="export-to" today={today} value={to} min={from} disabled={!!busy}
+							onChange={day => dates(from, day)} />
 					</div>
-					<Button className="@md:col-span-2 @3xl:col-span-1" disabled={!!busy || !ready} onClick={() => download("all")}>
+					<Button variant="outline" className="@md:col-span-2 @3xl:col-span-1" disabled={!!busy || !ready} onClick={() => download("all")}>
 						{busy === "all" ? <Loader2 className="animate-spin" /> : <Download />} Export all (ZIP)
 					</Button>
 				</div>
 				{!ready && <p role="alert" className="text-sm text-destructive">{invalid ? "The end date must be on or after the start date." : "Select both dates or choose All dates."}</p>}
-				<p className="text-sm text-muted-foreground">The period applies to every download, including both dates in Pakistan time. Balances and stock show current values.</p>
-				<p className="border-t pt-3 text-sm">Export all includes shop records, Excel reports and linked files. Login credentials are excluded. Keep these password-free files on a secure drive.</p>
 			</Card>
-			<div className="space-y-1 text-sm">
-				<p role="status" className="break-words">{busy ? "Preparing download. Keep this page open." : notice}</p>
+			<div className="flex flex-wrap items-center justify-between gap-3">
+				<div>
+					<h2 className="font-semibold">Custom download</h2>
+					<p className="text-sm text-muted-foreground">Select the reports or files you want to download.</p>
+				</div>
+				<div className="flex flex-wrap items-center gap-2">
+					<Button variant="ghost" disabled={!!busy || !selected.length} onClick={() => choose([])}>Clear</Button>
+					<Button disabled={!!busy || !ready || !selected.length} onClick={() => download("selected")}>
+						{busy === "selected" ? <Loader2 className="animate-spin" /> : <Download />}
+						Download selected ({selected.length})
+					</Button>
+				</div>
+			</div>
+			<div className="space-y-1 text-sm empty:hidden">
+				{(busy || notice) && <p role="status" className="break-words">{busy ? "Preparing download. Keep this page open." : notice}</p>}
 				{error && <p role="alert" className="text-destructive">{error}</p>}
 			</div>
 			<div className="grid grid-cols-1 items-start gap-5 @4xl:grid-cols-2">

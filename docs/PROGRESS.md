@@ -4,6 +4,37 @@ Read this file and [AGENTS.md](../AGENTS.md) before resuming. Update this file a
 
 ## Current status
 
+### Backup page copy cleanup
+
+- Removed the long technical explanations from the Backup & Export page and replaced the browser-storage notice with concise guidance: “Select the reports or files you want to download.”
+- Updated `src/components/backup-view.tsx`. The date validation, download status and error messages remain available because they help the user complete or troubleshoot an action.
+- TypeScript, targeted ESLint and `git diff --check` passed. No database records, balances or environment files were changed.
+
+### Export defaults and file names
+
+- Today is the default in Pakistan time. The selected period applies to Export all too. Choose All dates for the complete history. Downloads use the configured branch code, Pakistan export timestamp and report type.
+- Updated `src/app/(pages)/dashboard/backup/page.tsx`, `src/components/backup-view.tsx`, `src/app/api/backup/route.ts` and this log.
+- Chrome showed today's dates. Six simulated ZIP and Excel filename checks passed with the three branch settings across midnight. TypeScript and lint passed. No database changes. No pending implementation.
+
+### Quick export dates
+
+- Added Shadcn shortcuts in `src/components/backup-view.tsx` and date calculations in `src/lib/backup-options.ts`. Updated this log. Pakistan dates apply to all download types. Last 7 Days includes today, This Month ends today and Last Month covers the previous calendar month. Custom and All dates remain available.
+- Eight date checks, TypeScript and targeted lint passed. Chrome verified a seven-day range across New Year, incomplete custom dates blocking downloads and All dates restoring them. No live downloads or database changes.
+- No pending implementation. Optional next check is the wrapped layout on mobile.
+
+### Saved custom downloads
+
+- Added Shadcn checkboxes, Clear and Download selected in `src/components/backup-view.tsx`. Browser storage saves only option IDs per branch. Dates still default to all dates. Individual and full exports remain available.
+- Updated `src/lib/backup-options.ts`, `src/lib/branch-backup.ts` and `src/app/api/backup/route.ts` to validate selections and generate one ZIP of chosen reports and linked files using a read-only snapshot. Updated this log.
+- TypeScript and targeted lint passed. Synthetic PGlite tests verified Vendors plus Inventory, mixed files and reports, invalid selections and date handling. Chrome retained two choices after reload and Clear restored the original empty selection. No live export or database changes.
+- No pending implementation. Optional next check is mobile layout on a small device.
+
+### Branch 1 export fix
+
+- Updated `src/lib/backup-files.ts` and this log. Internal dots in filenames are supported while folder, extension and path checks remain in place.
+- Isolated Export All and Product Images tests passed, including unsafe path rejection. Lint passed. In a read-only Branch 1 check, 597 distinct links passed validation with zero skipped. Extracted the affected 67,392-byte WebP from an in-memory ZIP. No database or storage writes.
+- No pending code changes for this issue. Generate a fresh export to replace any previous partial ZIP.
+
 ### Admin Backup & Export (current)
 
 - Updated `src/components/backup-view.tsx`, `src/app/api/backup/route.ts`, `src/lib/branch-backup.ts`, `src/lib/backup-files.ts`, `src/lib/backup-options.ts` and this file. Admin checks, branch isolation and read-only transactions remain in place.
