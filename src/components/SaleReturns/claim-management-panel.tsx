@@ -1,6 +1,7 @@
 "use client";
 
-import React, { useState, useEffect, useCallback, useMemo } from "react";
+import { ReportPager } from "@/components/report-pager"
+import React, { useState, useEffect, useCallback } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
@@ -43,6 +44,7 @@ export interface ClaimItemRecord {
 }
 
 interface ClaimSummary {
+	groups: number;
 	pendingCount: number;
 	pendingQty: number;
 	pendingValue: number;
@@ -76,7 +78,7 @@ interface ClaimManagementPanelProps {
 export function ClaimManagementPanel({ onPendingCountChange }: ClaimManagementPanelProps) {
 	const [claims, setClaims] = useState<ClaimItemRecord[]>([]);
 	const [summary, setSummary] = useState<ClaimSummary>({
-		pendingCount: 0,
+		pendingCount: 0, groups: 0,
 		pendingQty: 0,
 		pendingValue: 0,
 		sentCount: 0,
@@ -93,139 +95,51 @@ export function ClaimManagementPanel({ onPendingCountChange }: ClaimManagementPa
 	const [search, setSearch] = useState<string>("");
 	const [companyNote, setCompanyNote] = useState<string>("");
 	const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+	const [position,setPosition] = useState({key:"",page:1})
+	const [info,setInfo] = useState<{page:number;totalPages:number;totalCount:number}>()
 	const [viewMode, setViewMode] = useState<"summary" | "detailed">("summary");
 
-	const groupedClaims = useMemo<GroupedClaimSummary[]>(() => {
-		const map = new Map<
-			string,
-			Omit<GroupedClaimSummary, "customerNames"> & { customerSet: Set<string> }
-		>();
-
-		for (const item of claims) {
-			const key = item.productId || `${item.sku}:${item.productName}`;
-			const existing = map.get(key);
-			const isSent = item.status === "Sent to Company";
-			if (!existing) {
-				map.set(key, {
-					key,
-					productId: item.productId,
-					productName: item.productName,
-					sku: item.sku,
-					bikeModel: item.bikeModel,
-					totalQty: item.quantity,
-					pendingQty: isSent ? 0 : item.quantity,
-					sentQty: isSent ? item.quantity : 0,
-					totalValue: item.lineTotal,
-					entryCount: 1,
-					allIds: [item.id],
-					pendingIds: isSent ? [] : [item.id],
-					earliestDate: item.claimDate,
-					latestDate: item.claimDate,
-					customerSet: new Set([item.customerName]),
-				});
-			} else {
-				existing.totalQty += item.quantity;
-				if (isSent) {
-					existing.sentQty += item.quantity;
-				} else {
-					existing.pendingQty += item.quantity;
-					existing.pendingIds.push(item.id);
-				}
-				existing.totalValue += item.lineTotal;
-				existing.entryCount += 1;
-				existing.allIds.push(item.id);
-				if (new Date(item.claimDate).getTime() < new Date(existing.earliestDate).getTime()) {
-					existing.earliestDate = item.claimDate;
-				}
-				if (new Date(item.claimDate).getTime() > new Date(existing.latestDate).getTime()) {
-					existing.latestDate = item.claimDate;
-				}
-				existing.customerSet.add(item.customerName);
-			}
-		}
-
-		return Array.from(map.values())
-			.map(({ customerSet, ...rest }) => ({
-				...rest,
-				customerNames: Array.from(customerSet),
-			}))
-			.sort((a, b) => {
-				if (b.pendingQty !== a.pendingQty) return b.pendingQty - a.pendingQty;
-				if (b.totalQty !== a.totalQty) return b.totalQty - a.totalQty;
-				return a.productName.localeCompare(b.productName);
-			});
-	}, [claims]);
-
+	const key = JSON.stringify([viewMode,statusFilter,fromDate,toDate,search])
+	const page = position.key===key ? position.page : 1
+	const [groupedClaims,setGroupedClaims] = useState<GroupedClaimSummary[]>([])
+	const visibleIds = viewMode==="summary" ? groupedClaims.flatMap(g=>g.allIds) : claims.map(c=>c.id)
+	const version = React.useRef(0)
 	const fetchClaims = useCallback(async () => {
-		setIsLoading(true);
+		const current = ++version.current
+		setIsLoading(true)
+		setSelectedIds(new Set())
+		setClaims([])
+		setGroupedClaims([])
+		setInfo(undefined)
 		try {
-			const params = new URLSearchParams();
-			params.set("status", statusFilter);
-			if (fromDate) params.set("fromDate", fromDate);
-			if (toDate) params.set("toDate", toDate);
-			if (search.trim()) params.set("search", search.trim());
-
-			const res = await fetch(`/api/claims?${params.toString()}`);
-			const json = await res.json();
-			if (res.ok && json.success && Array.isArray(json.data)) {
-				setClaims(json.data);
-				if (json.summary) {
-					setSummary(json.summary);
-					if (statusFilter === "Pending" || statusFilter === "all") {
-						onPendingCountChange?.(Number(json.summary.pendingCount || 0));
-					}
-				}
-				setSelectedIds(new Set());
-			} else {
-				toast.error(json.error || "Failed to load claim items");
-			}
+			const params = new URLSearchParams({status:statusFilter,fromDate,toDate,search:search.trim(),page:String(page),view:viewMode})
+			const res = await fetch(`/api/claims?${params}`)
+			const json = await res.json()
+			if (current!==version.current) return
+			if(!res.ok || !json.success) throw Error()
+			setClaims(json.data)
+			setGroupedClaims(json.groups ?? [])
+			setInfo(json.pagination)
+			setSummary(json.summary)
+			if(!search.trim() && !fromDate && !toDate && statusFilter!=="Sent to Company") onPendingCountChange?.(json.summary.pendingCount)
 		} catch {
-			toast.error("Failed to load claim items");
+			if(current===version.current) toast.error("Failed to load claims")
 		} finally {
-			setIsLoading(false);
+			if(current===version.current) setIsLoading(false)
 		}
-	}, [statusFilter, fromDate, toDate, search, onPendingCountChange]);
+	},[statusFilter,fromDate,toDate,search,page,viewMode,onPendingCountChange])
 
-	useEffect(() => {
-		let cancelled = false;
-		const params = new URLSearchParams();
-		params.set("status", statusFilter);
-		if (fromDate) params.set("fromDate", fromDate);
-		if (toDate) params.set("toDate", toDate);
-		if (search.trim()) params.set("search", search.trim());
-
-		fetch(`/api/claims?${params.toString()}`)
-			.then((res) => res.json())
-			.then((json) => {
-				if (cancelled) return;
-				if (json.success && Array.isArray(json.data)) {
-					setClaims(json.data);
-					if (json.summary) {
-						setSummary(json.summary);
-						if (statusFilter === "Pending" || statusFilter === "all") {
-							onPendingCountChange?.(Number(json.summary.pendingCount || 0));
-						}
-					}
-					setSelectedIds(new Set());
-				}
-			})
-			.catch(() => {
-				if (!cancelled) toast.error("Failed to load claim items");
-			})
-			.finally(() => {
-				if (!cancelled) setIsLoading(false);
-			});
-
-		return () => {
-			cancelled = true;
-		};
-	}, [statusFilter, fromDate, toDate, search, onPendingCountChange]);
+	useEffect(()=>{
+		const timer=setTimeout(()=>void fetchClaims(),0)
+		const invalidate = () => {version.current++}
+		return ()=>{ clearTimeout(timer); invalidate() }
+	},[fetchClaims])
 
 	const toggleSelectAll = () => {
-		if (selectedIds.size === claims.length && claims.length > 0) {
+		if (selectedIds.size === visibleIds.length && visibleIds.length > 0) {
 			setSelectedIds(new Set());
 		} else {
-			setSelectedIds(new Set(claims.map((c) => c.id)));
+			setSelectedIds(new Set(visibleIds));
 		}
 	};
 
@@ -262,8 +176,9 @@ export function ClaimManagementPanel({ onPendingCountChange }: ClaimManagementPa
 		const targetIds =
 			selectedIds.size > 0
 				? Array.from(selectedIds)
-				: claims.filter((c) => c.status !== "Sent to Company").map((c) => c.id);
+				: viewMode==="summary" ? groupedClaims.flatMap(g=>g.pendingIds) : claims.filter((c) => c.status !== "Sent to Company").map((c) => c.id);
 
+		if (targetIds.length > 200) return toast.error("Select up to 200 claims at a time using All Entries.")
 		if (targetIds.length === 0) {
 			toast.error("Select at least one Pending claim item to mark as Sent to Company.");
 			return;
@@ -307,7 +222,8 @@ export function ClaimManagementPanel({ onPendingCountChange }: ClaimManagementPa
 		const targetRows =
 			selectedIds.size > 0 ? claims.filter((c) => selectedIds.has(c.id)) : claims;
 
-		if (targetRows.length === 0) {
+		const summaryRows = groupedClaims.filter(g=>!selectedIds.size || g.allIds.every(id=>selectedIds.has(id)))
+		if (!targetRows.length && !summaryRows.length) {
 			toast.error("No claim items to print.");
 			return;
 		}
@@ -318,8 +234,8 @@ export function ClaimManagementPanel({ onPendingCountChange }: ClaimManagementPa
 			return;
 		}
 
-		const totalQty = targetRows.reduce((s, r) => s + r.quantity, 0);
-		const totalAmt = targetRows.reduce((s, r) => s + r.lineTotal, 0);
+		const totalQty = summaryRows.reduce((s,g)=>s+g.totalQty,0) + targetRows.reduce((s, r) => s + r.quantity, 0);
+		const totalAmt = summaryRows.reduce((s,g)=>s+g.totalValue,0) + targetRows.reduce((s, r) => s + r.lineTotal, 0);
 		const rangeLabel =
 			fromDate || toDate
 				? `${fromDate || "Start"} to ${toDate || "Today"}`
@@ -331,39 +247,7 @@ export function ClaimManagementPanel({ onPendingCountChange }: ClaimManagementPa
 		let totalLinesLabel = `${targetRows.length}`;
 
 		if (isSummaryPrint) {
-			const printMap = new Map<
-				string,
-				{
-					sku: string;
-					productName: string;
-					bikeModel: string;
-					entryCount: number;
-					totalQty: number;
-					totalValue: number;
-				}
-			>();
-			for (const item of targetRows) {
-				const key = item.productId || `${item.sku}:${item.productName}`;
-				const existing = printMap.get(key);
-				if (!existing) {
-					printMap.set(key, {
-						sku: item.sku,
-						productName: item.productName,
-						bikeModel: item.bikeModel,
-						entryCount: 1,
-						totalQty: item.quantity,
-						totalValue: item.lineTotal,
-					});
-				} else {
-					existing.entryCount += 1;
-					existing.totalQty += item.quantity;
-					existing.totalValue += item.lineTotal;
-				}
-			}
-			const summaryRows = Array.from(printMap.values()).sort(
-				(a, b) => b.totalQty - a.totalQty || a.productName.localeCompare(b.productName)
-			);
-			totalLinesLabel = `${summaryRows.length} products (${targetRows.length} entries)`;
+			totalLinesLabel = `${summaryRows.length} products (${summaryRows.reduce((s,g)=>s+g.entryCount,0)} entries)`;
 			tableHeadHtml = `
 				<tr>
 					<th style="text-align:center;">Sr.</th>
@@ -525,9 +409,9 @@ export function ClaimManagementPanel({ onPendingCountChange }: ClaimManagementPa
 							Unique Products
 						</div>
 						<div className="text-xl font-black font-mono text-primary mt-1">
-							{groupedClaims.length}{" "}
+							{summary.groups}{" "}
 							<span className="text-xs font-semibold text-muted-foreground">
-								({claims.length} entries)
+								({summary.pendingCount+summary.sentCount} entries)
 							</span>
 						</div>
 						<div className="text-xs font-semibold text-muted-foreground mt-0.5">
@@ -614,7 +498,7 @@ export function ClaimManagementPanel({ onPendingCountChange }: ClaimManagementPa
 								}`}
 							>
 								<Layers className="size-3.5" />
-								Product Summary ({groupedClaims.length})
+								Product Summary ({summary.groups})
 							</button>
 							<button
 								type="button"
@@ -626,7 +510,7 @@ export function ClaimManagementPanel({ onPendingCountChange }: ClaimManagementPa
 								}`}
 							>
 								<List className="size-3.5" />
-								All Entries ({claims.length})
+								All Entries ({summary.pendingCount+summary.sentCount})
 							</button>
 						</div>
 						<Input
@@ -643,12 +527,12 @@ export function ClaimManagementPanel({ onPendingCountChange }: ClaimManagementPa
 							variant="outline"
 							size="sm"
 							onClick={handlePrintCompanyClaimSlip}
-							disabled={claims.length === 0}
+							disabled={visibleIds.length === 0}
 							className="h-9 text-xs gap-1.5 font-semibold cursor-pointer"
 						>
 							<Printer className="size-3.5" />
 							{viewMode === "summary" ? "Print Summary Slip" : "Print Claim Slip"} (
-							{selectedIds.size > 0 ? selectedIds.size : claims.length})
+							{selectedIds.size > 0 ? selectedIds.size : visibleIds.length})
 						</Button>
 
 						{statusFilter !== "Sent to Company" && (
@@ -656,7 +540,7 @@ export function ClaimManagementPanel({ onPendingCountChange }: ClaimManagementPa
 								type="button"
 								size="sm"
 								onClick={handleMarkSentToCompany}
-								disabled={isUpdating || claims.length === 0}
+								disabled={isUpdating || visibleIds.length === 0}
 								className="h-9 text-xs gap-1.5 font-bold cursor-pointer bg-purple-600 hover:bg-purple-700 text-white"
 							>
 								{isUpdating ? (
@@ -671,14 +555,15 @@ export function ClaimManagementPanel({ onPendingCountChange }: ClaimManagementPa
 				</div>
 			</div>
 
-			{/* Claims Table */}
+			<ReportPager label="Claims" info={info} onChange={page=>setPosition({key,page})}/>
+			<p className="text-xs text-muted-foreground">Printing and marking claims applies to the current page or selected entries. Use All Entries for individual claims.</p>
 			<div className="rounded-2xl border bg-card shadow-xs overflow-hidden">
 				{isLoading ? (
 					<div className="py-12 text-center text-xs text-muted-foreground">
 						<Loader2 className="size-5 animate-spin mx-auto mb-2 text-primary" />
 						Loading claim items...
 					</div>
-				) : claims.length === 0 ? (
+				) : visibleIds.length === 0 ? (
 					<div className="py-12 text-center text-xs text-muted-foreground">
 						No claim items found for the selected filters.
 					</div>
@@ -690,7 +575,7 @@ export function ClaimManagementPanel({ onPendingCountChange }: ClaimManagementPa
 									<th className="py-2.5 px-3 w-8">
 										<input
 											type="checkbox"
-											checked={selectedIds.size === claims.length && claims.length > 0}
+											checked={selectedIds.size === visibleIds.length && visibleIds.length > 0}
 											onChange={toggleSelectAll}
 											className="cursor-pointer"
 										/>
@@ -821,7 +706,7 @@ export function ClaimManagementPanel({ onPendingCountChange }: ClaimManagementPa
 									<th className="py-2.5 px-3 w-8">
 										<input
 											type="checkbox"
-											checked={selectedIds.size === claims.length && claims.length > 0}
+											checked={selectedIds.size === visibleIds.length && visibleIds.length > 0}
 											onChange={toggleSelectAll}
 											className="cursor-pointer"
 										/>

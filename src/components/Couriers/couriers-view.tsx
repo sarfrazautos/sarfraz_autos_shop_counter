@@ -2,7 +2,8 @@
 import { correctionFetch } from "@/lib/api/correction";
 import { submitOnce } from "@/lib/api/submit-once";
 
-import { useState, useEffect, useMemo } from "react";
+import { ReportPager } from "@/components/report-pager"
+import { useState, useEffect } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import {
 	Truck,
@@ -59,7 +60,21 @@ export interface CourierItem {
 	currentBalance: number;
 	isActive: boolean;
 	notes: string;
-	transactions: CourierTransaction[];
+
+}
+
+type CourierPage<T> = { data: T[]; pagination: { page: number; totalPages: number; totalCount: number } }
+
+function useHistory(id: string | undefined, page: number, unpaid = false) {
+	return useQuery<CourierPage<CourierTransaction>>({
+		queryKey: ["couriers", "history", id, page, unpaid],
+		enabled: !!id,
+		queryFn: async () => {
+			const res = await fetch(`/api/couriers?courierId=${encodeURIComponent(id!)}&page=${page}&unpaid=${unpaid}`)
+			if (!res.ok) throw Error("Unable to load invoices")
+			return res.json()
+		}
+	})
 }
 
 export function CouriersView() {
@@ -101,42 +116,23 @@ export function CouriersView() {
 			.catch(console.error);
 	}, []);
 
-	const { data, isLoading } = useQuery<{ success: boolean; data: CourierItem[] }>({
-		queryKey: ["couriers"],
+	const [listPage, setListPage] = useState(1)
+	const [page, setPage] = useState(1)
+	const [duePage, setDuePage] = useState(1)
+	const [limits, setLimits] = useState<Record<string, number>>({})
+	const { data, isLoading, isError } = useQuery<CourierPage<CourierItem> & { totalReceivable: number; totalDeductedAll: number }>({
+		queryKey: ["couriers", "list", listPage],
 		queryFn: async () => {
-			const res = await fetch("/api/couriers");
-			if (!res.ok) throw new Error("Failed to fetch couriers");
-			return res.json();
+			const res = await fetch(`/api/couriers?page=${listPage}`)
+			if (!res.ok) throw new Error("Failed to fetch couriers")
+			return res.json()
 		},
-		staleTime: 0,
-	});
-
-	const couriers = useMemo(() => data?.data || [], [data]);
-
-	const activeCourier = useMemo(() => {
-		if (couriers.length === 0) return null;
-		if (selectedCourierId) {
-			const found = couriers.find((c) => c.id === selectedCourierId);
-			if (found) return found;
-		}
-		return couriers[0];
-	}, [couriers, selectedCourierId]);
-
-	const totalReceivable = useMemo(
-		() => couriers.reduce((sum, c) => sum + (c.currentBalance || 0), 0),
-		[couriers]
-	);
-
-	const totalDeductedAll = useMemo(
-		() =>
-			couriers.reduce(
-				(sum, c) =>
-					sum +
-					c.transactions.reduce((tSum, tx) => tSum + (tx.deductionAmount || 0), 0),
-				0
-			),
-		[couriers]
-	);
+	})
+	const couriers = data?.data ?? []
+	const activeCourier = couriers.find(c => c.id === selectedCourierId) ?? couriers[0]
+	const history = useHistory(activeCourier?.id, page)
+	const unpaid = useHistory(isSettleModalOpen ? activeCourier?.id : undefined, duePage, true)
+	const { totalReceivable = 0, totalDeductedAll = 0 } = data ?? {}
 
 	const saveCourierMutation = useMutation({
 		mutationFn: async (payload: any) => {
@@ -303,14 +299,14 @@ export function CouriersView() {
 						Registered Courier Partners
 					</span>
 					<div className="text-2xl font-mono font-black text-foreground">
-						{couriers.length}
+						{data?.pagination.totalCount ?? 0}
 					</div>
 					<p className="text-[11px] text-muted-foreground">Dynamic COD accounts (PostEx, etc.)</p>
 				</div>
 			</div>
 
 			{/* COURIER SELECTOR CARDS */}
-			{isLoading ? (
+			{isError ? <p role="alert">Unable to load couriers</p> : isLoading ? (
 				<div className="p-8 text-center text-xs text-muted-foreground">Loading couriers...</div>
 			) : couriers.length === 0 ? (
 				<div className="rounded-2xl border bg-card p-10 text-center space-y-3">
@@ -329,7 +325,7 @@ export function CouriersView() {
 							return (
 								<div
 									key={c.id}
-									onClick={() => setSelectedCourierId(c.id)}
+									onClick={() => { setSelectedCourierId(c.id); setPage(1) }}
 									className={`rounded-2xl border p-4 cursor-pointer transition-all space-y-2 ${
 										isSelected
 											? "border-primary bg-primary/5 shadow-xs"
@@ -389,6 +385,7 @@ export function CouriersView() {
 								</div>
 							);
 						})}
+						<ReportPager label="Couriers" info={data?.pagination} onChange={p => { setSelectedCourierId(""); setListPage(p); setPage(1) }} />
 					</div>
 
 					{/* Right: Selected Courier Ledger */}
@@ -421,7 +418,7 @@ export function CouriersView() {
 										onClick={() => {
 											setSettleBankName("");
 											setReceived("");
-											setParts({});
+											setParts({}); setLimits({}); setDuePage(1); setSelectedCourierId(activeCourier.id);
 											setIsSettleModalOpen(true);
 										}}
 										className="h-8 px-3 gap-1.5 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
@@ -465,14 +462,14 @@ export function CouriersView() {
 										</tr>
 									</thead>
 									<tbody className="divide-y divide-border/50">
-										{activeCourier.transactions.length === 0 ? (
+										{!history.data?.data.length ? (
 											<tr>
 												<td colSpan={6} className="py-10 text-center text-muted-foreground">
-													No COD dispatches or settlements recorded for {activeCourier.name} yet.
+													{history.isLoading ? "Loading history..." : history.isError ? "Unable to load history" : "No COD entries yet."}
 												</td>
 											</tr>
 										) : (
-											activeCourier.transactions.map((tx) => {
+											history.data.data.map((tx) => {
 												const isSettlement = tx.transactionType === "SETTLEMENT";
 												return (
 													<tr key={tx.id} className="hover:bg-muted/20">
@@ -526,6 +523,7 @@ export function CouriersView() {
 									</tbody>
 								</table>
 							</div>
+							<ReportPager label="Courier history" info={history.data?.pagination} onChange={setPage} />
 						</div>
 					)}
 				</div>
@@ -647,14 +645,17 @@ export function CouriersView() {
 							</label>
 							<p className="text-xs font-semibold">Payment by invoice</p>
 							<div className="max-h-44 overflow-auto">
-								{activeCourier?.transactions.filter(t => t.transactionType === "COD_DISPATCH" && t.due > 0).map(t => (
+								{unpaid.data?.data.map(t => (
 									<label key={t.id} className="flex items-center justify-between gap-2 py-1 text-xs">
 										<span>{t.invoiceNumber} · Rs. {t.due.toFixed(2)} due</span>
 										<Input type="number" min={0} step="0.01" max={t.due} className="w-28" placeholder="0.00"
-											value={parts[t.id] ?? ""} onChange={e => setParts({ ...parts, [t.id]: e.target.value })} />
+											value={parts[t.id] ?? ""} onChange={e => { setParts({ ...parts, [t.id]: e.target.value }); setLimits({ ...limits, [t.id]: t.due }) }} />
 									</label>
 								))}
 							</div>
+							{unpaid.isLoading && <p>Loading invoices...</p>}
+							{unpaid.isError && <p role="alert">Unable to load unpaid invoices</p>}
+							<ReportPager label="Unpaid invoices" info={unpaid.data?.pagination} onChange={setDuePage} />
 							<p className="text-sm font-bold">Assigned Rs. {settleAmount.toFixed(2)} · Remaining Rs. {(Number(received) - settleAmount).toFixed(2)}</p>
 						</div>
 						<div className="space-y-1">
@@ -682,7 +683,7 @@ export function CouriersView() {
 						</Button>
 						<Button
 							size="sm"
-							disabled={settleMutation.isPending || !settleBankName || settleAmount <= 0 || Number(received) !== settleAmount || allocations.some(a => a.amount > (activeCourier?.transactions.find(t => t.id === a.dispatchId)?.due ?? 0))}
+							disabled={settleMutation.isPending || !unpaid.data || activeCourier?.id !== selectedCourierId || !settleBankName || settleAmount <= 0 || Number(received) !== settleAmount || allocations.some(a => a.amount > (limits[a.dispatchId] ?? 0))}
 							onClick={() => {
 								const matchedBank = bankAccounts.find(
 									(b) => `${b.bankName} - ${b.accountNumber}` === settleBankName

@@ -21,14 +21,15 @@ const tone = (n: number) => n < 0 ? "text-rose-600" : "text-emerald-600";
 const day = (date: string) => new Date(date).toLocaleDateString("en-GB", { day:"numeric",month:"short",year:"numeric",timeZone:"UTC" });
 const shift = (date: string, days: number) => new Date(Date.parse(date)+days*86400000).toISOString().slice(0,10);
 
-function useProfit(params: string, enabled = true) {
+type Report = {items:Row[];summary:Row;chart:Pick<Row,"label"|"profit">[];pagination:{page:number;totalPages:number;totalCount:number}}
+function useProfit<T=Row[]>(params: string, enabled = true) {
   const {data} = useQuery({
     queryKey: ["auth","me"],
     queryFn: async () => (await fetch("/api/auth/me")).json(),
     staleTime: 60000
   });
   const admin = data?.user?.userType === "admin";
-  const query = useQuery<Row[]>({
+  const query = useQuery<T>({
     queryKey: ["profit", data?.user?.email, params],
     enabled: admin && enabled,
     queryFn: async () => {
@@ -80,9 +81,9 @@ export function TodayProfit() {
   const q = useProfit("");
   if (!q.admin) return null;
   const row = q.data?.[0];
-  return <Link href="/dashboard/reports/profit" className="print:hidden col-span-full flex items-center gap-3 rounded-xl border bg-card p-4 shadow-sm hover:bg-muted/40">
+  return <Link href="/dashboard/reports/profit" className="print:hidden flex flex-wrap items-center gap-3 rounded-xl border bg-card p-4 shadow-sm hover:bg-muted/40">
     <ChartNoAxesCombined className="size-9 rounded-lg bg-emerald-500/10 text-emerald-600 p-2"/>
-    <div className="flex-1"><p className="text-sm font-semibold">Today&apos;s profit</p>
+    <div className="flex-1 basis-28"><p className="text-sm font-semibold">Today&apos;s profit</p>
     <p className="text-xs text-muted-foreground">{row?.missing ? "Missing product costs" : "After recorded expenses · Admin only"}</p></div>
     <strong className={"tabular-nums "+tone(Number(row?.profit))}>{q.isLoading ? "…" : q.isError || row?.missing ? "Unavailable" : "Rs. "+money(Number(row?.profit ?? 0))}</strong>
     <ArrowUpRight className="size-4"/>
@@ -97,11 +98,11 @@ export function ProfitReport() {
   const [group,setGroup] = useState("daily");
   const [page,setPage] = useState(0);
   const daily = group === "daily";
-  const q = useProfit(new URLSearchParams({from,to}).toString(),valid);
-  const breakdown = useProfit(new URLSearchParams({from,to,group}).toString(),valid && !daily);
+  const q = useProfit<Report>(new URLSearchParams({from,to,page:String(daily?page+1:1)}).toString(),valid);
+  const breakdown = useProfit<Report>(new URLSearchParams({from,to,group,page:String(page+1)}).toString(),valid && !daily);
   if (!q.admin) return null;
-  const rows = q.data ?? [];
-  const sum = (key: Exclude<keyof Row,"label"|"lines">) => rows.reduce((s,r)=>s+Math.round(Number(r[key])*100),0)/100;
+  const rows = q.data?.chart ?? [];
+  const sum = (key: Exclude<keyof Row,"label"|"lines">) => Number(q.data?.summary?.[key] ?? 0);
   const missing = sum("missing");
   const revenue = sum("sales")-sum("refunds");
   const gross = revenue-sum("cost");
@@ -112,12 +113,29 @@ export function ProfitReport() {
     ["Fees & expenses",sum("fees")+sum("expenses"),money(sum("fees"))+" courier · "+money(sum("expenses"))+" shop" ],
     ["Net profit",missing ? null : net, !missing && revenue>0 ? (100*net/revenue).toFixed(1)+"% net margin" : "After recorded expenses"]
   ] as const;
-  const table = daily ? rows : breakdown.data ?? [];
-  const current = Math.min(page,Math.max(0,Math.ceil(table.length/25)-1));
+  const report = daily ? q.data : breakdown.data
+  const table = report?.items ?? []
+  const current = (report?.pagination.page ?? 1)-1
+  const totalPages = report?.pagination.totalPages ?? 0
+  async function exportRows() {
+    const all:Row[]=[]
+    try {
+      for(let p=1;p<=totalPages;p++) {
+        const res=await fetch("/api/reports/profit?"+new URLSearchParams({from,to,group,page:String(p),export:"1"}),{cache:"no-store"})
+        if(!res.ok) throw Error()
+        const part:Report=await res.json()
+        if(part.pagination.page!==p || part.pagination.totalCount!==report?.pagination.totalCount) throw Error()
+        all.push(...part.items)
+      }
+      if(new Set(all.map(r=>daily?r.label:r.code)).size!==report?.pagination.totalCount) throw Error()
+      return all
+    } catch { alert("Could not export the complete report. Refresh and retry.") }
+  }
   const columns = [daily?"Date":group==="product"?"Product":"Customer","Bills","Net sales","Product cost","Courier fees",...(daily?["Expenses","Net profit"]:["Bill profit"])];
   const values = (r:Row) => [r.label,r.bills,Math.round((+r.sales- +r.refunds)*100)/100,r.missing ? null : Number(r.cost),+r.fees,...(daily?[+r.expenses]:[]),r.profit === null ? null : +r.profit];
   const peak = rows.reduce((max,r)=>Math.max(max,Math.abs(Number(r.profit))),1);
   async function pdf() {
+    const table=await exportRows(); if(!table) return
     const {default:PDF} = await import("jspdf");
     const {default:autoTable} = await import("jspdf-autotable");
     const doc = new PDF({orientation:"landscape"});
@@ -130,6 +148,7 @@ export function ProfitReport() {
     doc.save("Profit-"+group+"-"+from+"-"+to+".pdf");
   }
   async function download() {
+    const table=await exportRows(); if(!table) return
     const x = await import("xlsx");
     const book = x.utils.book_new();
     const sheet = x.utils.aoa_to_sheet([columns,...table.map(r=>values(r).map(v=>v??"Unknown"))]);
@@ -148,9 +167,9 @@ export function ProfitReport() {
     </header>
     <div className="flex flex-wrap items-end gap-2">
       {([["Today",today],["Last 7 days",shift(today,-6)],["This month",today.slice(0,8)+"01"]] as const).map(([label,start])=>
-        <Button size="sm" key={label} variant={from===start && to===today?"default":"outline"} onClick={()=>{setFrom(start);setTo(today)}}>{label}</Button>)}
-      <label className="text-xs font-medium sm:ml-auto">From<Input type="date" className="mt-1 h-8" value={from} onChange={e=>setFrom(e.target.value)}/></label>
-      <label className="text-xs font-medium">To<Input type="date" className="mt-1 h-8" value={to} onChange={e=>setTo(e.target.value)}/></label>
+        <Button size="sm" key={label} variant={from===start && to===today?"default":"outline"} onClick={()=>{setPage(0);setFrom(start);setTo(today)}}>{label}</Button>)}
+      <label className="text-xs font-medium sm:ml-auto">From<Input type="date" className="mt-1 h-8" value={from} onChange={e=>{setPage(0);setFrom(e.target.value)}}/></label>
+      <label className="text-xs font-medium">To<Input type="date" className="mt-1 h-8" value={to} onChange={e=>{setPage(0);setTo(e.target.value)}}/></label>
       <Button size="sm" variant="outline" aria-label="Refresh report" disabled={!valid} onClick={()=>{void q.refetch();if(!daily) void breakdown.refetch()}}><RefreshCw className={q.isFetching?"animate-spin":""}/></Button>
     </div>
     {!valid || q.isLoading || q.isError ? <p role="status">{!valid ? "Choose a valid date range." : q.isLoading ? "Loading profit…" : "Unable to load report. Try refreshing."}</p> : <>
@@ -181,13 +200,13 @@ export function ProfitReport() {
       </div>
       {!daily && <p className="text-xs text-muted-foreground px-4 pt-3">Ranked by profit before shop expenses. {group==="product"?"Discounts, delivery and fees are shared by line value.":"Walk-in sales are grouped together."}</p>}
       <Table><TableHeader><TableRow>{columns.map(c=><TableHead key={c} className="text-right first:text-left px-4">{c}</TableHead>)}</TableRow></TableHeader>
-      <TableBody>{table.slice(current*25,current*25+25).map(r=><TableRow key={r.code??r.label}>{values(r).map((value,i)=>
+      <TableBody>{table.map(r=><TableRow key={r.code??r.label}>{values(r).map((value,i)=>
         <TableCell key={i} className={"px-4 text-right first:text-left tabular-nums "+(i===columns.length-1 && value!==null?"font-semibold "+tone(Number(value)):"")}>{typeof value==="string"?(daily?day(value):value):value===null?"Unknown":money(value)}</TableCell>)}</TableRow>)}
       {!table.length && <TableRow><TableCell colSpan={columns.length} className="text-center p-8 text-muted-foreground">{!daily && breakdown.isLoading?"Loading…":!daily && breakdown.isError?"Could not load breakdown.":"No recorded activity for these dates."}</TableCell></TableRow>}</TableBody></Table>
-      {table.length>25 && <div className="border-t flex items-center gap-2 justify-end p-3 text-xs">
-        Page {current+1} of {Math.ceil(table.length/25)}
+      {totalPages>1 && <div className="border-t flex items-center gap-2 justify-end p-3 text-xs">
+        Page {current+1} of {totalPages}
         <Button size="sm" variant="outline" disabled={!current} onClick={()=>setPage(current-1)}>Previous</Button>
-        <Button size="sm" variant="outline" disabled={(current+1)*25>=table.length} onClick={()=>setPage(current+1)}>Next</Button>
+        <Button size="sm" variant="outline" disabled={current+1>=totalPages} onClick={()=>setPage(current+1)}>Next</Button>
       </div>}
     </Card>
     <p className="text-xs leading-relaxed text-muted-foreground">Sales include delivery charges and credit sales after discounts. Free pieces count toward cost. Returns affect the day recorded. Damaged goods do not restore sellable stock. Expenses include shop expenses entered in the register, excluding owner withdrawals. Check individual bills in Orders.</p>

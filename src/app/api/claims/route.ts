@@ -1,7 +1,8 @@
 import { SHOP_LABEL } from '@/lib/branch-config';
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
-import { and, desc, eq, gte, inArray, lte } from 'drizzle-orm';
+import { pageNumber, pagination } from "@/lib/report-page";
+import { sql, and, desc, eq, gte, inArray, lte } from 'drizzle-orm';
 import { db } from '@/db';
 import { claimItems } from '@/schema';
 import { requirePermission } from '@/lib/session';
@@ -45,50 +46,42 @@ export async function GET(req: NextRequest) {
 			}
 		}
 
-		const rows = await db.query.claimItems.findMany({
-			where: conditions.length > 0 ? and(...conditions) : undefined,
-			orderBy: [desc(claimItems.claimDate), desc(claimItems.createdAt)],
-			limit: 300,
-			with: {
-				branch: true,
-			},
-		});
-
-		const filtered = search
-			? rows.filter(
-					(r) =>
-						r.returnNumber.toLowerCase().includes(search) ||
-						r.customerName.toLowerCase().includes(search) ||
-						r.productName.toLowerCase().includes(search) ||
-						r.sku.toLowerCase().includes(search) ||
-						r.bikeModel.toLowerCase().includes(search)
-				)
-			: rows;
-
-		const summary = filtered.reduce(
-			(acc, item) => {
-				const qty = Number(item.quantity || 0);
-				const val = Number(item.lineTotal || 0);
-				if (item.status === 'Sent to Company') {
-					acc.sentCount += 1;
-					acc.sentQty += qty;
-					acc.sentValue = Number((acc.sentValue + val).toFixed(2));
-				} else {
-					acc.pendingCount += 1;
-					acc.pendingQty += qty;
-					acc.pendingValue = Number((acc.pendingValue + val).toFixed(2));
-				}
-				return acc;
-			},
-			{
-				pendingCount: 0,
-				pendingQty: 0,
-				pendingValue: 0,
-				sentCount: 0,
-				sentQty: 0,
-				sentValue: 0,
-			}
-		);
+		if (search) conditions.push(sql`strpos(lower(concat_ws(chr(10),return_number,customer_name,product_name,sku,bike_model)),${search})>0`);
+		const where = and(...conditions);
+		const key = sql`coalesce(nullif(product_id,''),sku||':'||product_name)`;
+		const [totals] = await db.select({
+			groups: sql`count(distinct ${key})`,
+			pendingCount: sql`count(*) filter(where status<>'Sent to Company')`,
+			pendingQty: sql`sum(quantity) filter(where status<>'Sent to Company')`,
+			pendingValue: sql`sum(line_total) filter(where status<>'Sent to Company')`,
+			sentCount: sql`count(*) filter(where status='Sent to Company')`,
+			sentQty: sql`sum(quantity) filter(where status='Sent to Company')`,
+			sentValue: sql`sum(line_total) filter(where status='Sent to Company')`
+		}).from(claimItems).where(where);
+		const summary = Object.fromEntries(Object.entries(totals).map(([k,v]) => [k,Number(v)]));
+		const grouped = searchParams.get("view")==="summary";
+		const info = pagination(pageNumber(searchParams.get("page")), grouped ? summary.groups : summary.pendingCount+summary.sentCount);
+		if (searchParams.get("counts")==="true") return NextResponse.json({success:true,summary});
+		const offset = (info.page-1)*info.pageSize;
+		if (grouped) {
+			const groups = await db.select({
+				key, productId: sql`min(product_id)`, productName: sql`min(product_name)`,
+				sku: sql`min(sku)`, bikeModel: sql`min(bike_model)`,
+				totalQty: sql`sum(quantity)`.mapWith(Number),
+				sentQty: sql`sum(case when status='Sent to Company' then quantity else 0 end)`.mapWith(Number),
+				pendingQty: sql`sum(case when status='Sent to Company' then 0 else quantity end)`.mapWith(Number),
+				totalValue: sql`sum(line_total)`.mapWith(Number), entryCount: sql`count(*)`.mapWith(Number),
+				allIds: sql`json_agg(id)`, pendingIds: sql`coalesce(json_agg(id) filter(where status<>'Sent to Company'),'[]')`,
+				earliestDate: sql`min(claim_date) at time zone 'UTC'`, latestDate: sql`max(claim_date) at time zone 'UTC'`,
+				customerNames: sql`json_agg(distinct customer_name)`,
+			}).from(claimItems).where(where).groupBy(key)
+				.orderBy(sql`sum(case when status='Sent to Company' then 0 else quantity end) desc, sum(quantity) desc,min(product_name),${key}`)
+				.limit(info.pageSize).offset(offset);
+			return NextResponse.json({success:true, data:[], groups, summary, pagination:info});
+		}
+		const filtered = await db.select().from(claimItems).where(where)
+			.orderBy(desc(claimItems.claimDate),desc(claimItems.createdAt),desc(claimItems.id))
+			.limit(info.pageSize).offset(offset);
 
 		const data = filtered.map((r) => ({
 			id: r.id,
@@ -112,7 +105,7 @@ export async function GET(req: NextRequest) {
 			claimDate: r.claimDate.toISOString(),
 		}));
 
-		return NextResponse.json({ success: true, data, summary });
+		return NextResponse.json({ success: true, data, summary, pagination: info });
 	} catch (error) {
 		console.error('GET /api/claims error:', error);
 		return NextResponse.json(

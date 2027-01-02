@@ -3,7 +3,7 @@ import { requireAdmin, requirePermission } from '@/lib/session';
 import { NextRequest, NextResponse } from 'next/server';
 import { db, getTxDb } from '@/db';
 import { products, tradeSchemes } from '@/schema';
-import { sql, and, eq, ilike, desc } from 'drizzle-orm';
+import { inArray, sql, and, eq, ilike, desc } from 'drizzle-orm';
 
 export async function GET(req: NextRequest) {
   try {
@@ -25,7 +25,30 @@ export async function GET(req: NextRequest) {
 
     const conditions = [];
 
-    if (search) {
+    if (isAdmin && searchParams.has('facets')) {
+      const [categories, models] = await Promise.all([
+        db.selectDistinct({ value: products.category }).from(products).orderBy(products.category),
+        db.selectDistinct({ value: products.bikeModel }).from(products).orderBy(products.bikeModel),
+      ]);
+      return NextResponse.json({ categories: categories.map(c => c.value).filter(Boolean), models: models.map(m => m.value).filter(Boolean) });
+    }
+    const ids = searchParams.getAll('id');
+    const skus = searchParams.getAll('sku');
+    if (ids.length) conditions.push(inArray(products.id, ids));
+    if (skus.length) conditions.push(inArray(sql`lower(trim(${products.sku}))`, skus.map(s => s.trim().toLowerCase())));
+    const pricing = isAdmin && searchParams.has("pricing");
+    if (pricing) {
+      const brand = searchParams.get("brand");
+      const type = searchParams.get("type");
+      if (brand && brand !== "all") conditions.push(sql`strpos(lower(${products.name}),lower(${brand}))>0`);
+      if (type && type !== "all") conditions.push(inArray(products.listingType,[type,"Both"]));
+      for (const key of ["min","max"]) {
+        const price = searchParams.get(key);
+        if (price && Number.isFinite(Number(price))) conditions.push(key==="min"
+          ? sql`${products.wholesalePrice} >= ${price}::numeric` : sql`${products.wholesalePrice} <= ${price}::numeric`);
+      }
+      if (search) conditions.push(sql`strpos(lower(concat_ws(chr(10),${products.name},${products.sku},${products.bikeModel},${products.category})),lower(${search}))>0`);
+    } else if (search) {
       const tokens = search.split(/\s+/).filter(Boolean);
       if (tokens.length > 0) {
         const tokenConditions = tokens.map(
@@ -105,7 +128,7 @@ export async function GET(req: NextRequest) {
       where: whereClause,
       limit: pageSize,
       offset: offset,
-      orderBy: searchOrder,
+      orderBy: [...searchOrder, products.id],
       with: {
         tradeSchemes: {
           where: eq(tradeSchemes.status, 'Active'),
@@ -158,7 +181,7 @@ export async function GET(req: NextRequest) {
       data: formatted,
       stats: isAdmin ? stats : { ...stats, totalValue: 0 },
       pagination: {
-        currentPage: page,
+        currentPage: page, page,
         pageSize,
         totalCount,
         totalPages,

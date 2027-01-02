@@ -1,6 +1,8 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { ReportPager } from "@/components/report-pager"
+import { useQuery } from "@tanstack/react-query"
+import { useState } from "react";
 import Link from "next/link";
 import Image from "next/image";
 import {
@@ -62,6 +64,7 @@ interface PurchaseHistoryRow {
 }
 
 interface HistorySummary {
+	latestRate:number;
 	totalSoldQty: number;
 	totalSoldFreeQty: number;
 	totalSalesAmount: number;
@@ -72,29 +75,25 @@ interface HistorySummary {
 	purchasesCount: number;
 }
 
-export function ProductDetailDialog({ product, isOpen, onClose }: ProductDetailDialogProps) {
-	const [activeTab, setActiveTab] = useState<"overview" | "sales" | "purchases">("overview");
-	const [isLoadingHistory, setIsLoadingHistory] = useState(false);
-	const [salesHistory, setSalesHistory] = useState<SalesHistoryRow[]>([]);
-	const [purchaseHistory, setPurchaseHistory] = useState<PurchaseHistoryRow[]>([]);
-	const [historySummary, setHistorySummary] = useState<HistorySummary | null>(null);
+export function ProductDetailDialog(props:ProductDetailDialogProps) {
+	return props.isOpen ? <ProductHistory key={props.product?.id} {...props}/> : null
+}
 
-	useEffect(() => {
-		if (!isOpen || !product?.id) return;
-		setActiveTab("overview");
-		setIsLoadingHistory(true);
-		fetch(`/api/products/${encodeURIComponent(product.id)}`)
-			.then((r) => r.json())
-			.then((res) => {
-				if (res.success && res.data) {
-					setSalesHistory(res.data.salesHistory || []);
-					setPurchaseHistory(res.data.purchaseHistory || []);
-					setHistorySummary(res.data.historySummary || null);
-				}
-			})
-			.catch((err) => console.error("Failed to fetch product history:", err))
-			.finally(() => setIsLoadingHistory(false));
-	}, [isOpen, product?.id]);
+function ProductHistory({ product, isOpen, onClose }: ProductDetailDialogProps) {
+	const [activeTab, setActiveTab] = useState<"overview" | "sales" | "purchases">("overview");
+	type Page = {page:number;totalCount:number;totalPages:number}
+	const [salesPage,setSalesPage] = useState(1)
+	const [purchasePage,setPurchasePage] = useState(1)
+	const {data,isLoading:isLoadingHistory,isError} = useQuery({
+		queryKey:["products","history",product?.id,salesPage,purchasePage],
+		enabled:isOpen && !!product,
+		queryFn:async ():Promise<{salesHistory:SalesHistoryRow[];purchaseHistory:PurchaseHistoryRow[];historySummary:HistorySummary;salesPage:Page;purchasePage:Page}>=>{
+			const res=await fetch(`/api/products/${encodeURIComponent(product!.id)}?salesPage=${salesPage}&purchasePage=${purchasePage}`)
+			if(!res.ok) throw Error("Unable to load history")
+			return (await res.json()).data
+		}
+	})
+	const {salesHistory=[],purchaseHistory=[],historySummary}=data ?? {}
 
 	if (!product) return null;
 
@@ -233,7 +232,7 @@ export function ProductDetailDialog({ product, isOpen, onClose }: ProductDetailD
 				{/* TAB 2: PARTY-WISE SALES HISTORY */}
 				{activeTab === "sales" && (
 					<div className="space-y-3 py-1">
-						{isLoadingHistory ? (
+						{isError ? <p role="alert">Unable to load history</p> : isLoadingHistory ? (
 							<div className="py-12 text-center text-xs text-muted-foreground">
 								<Loader2 className="size-5 animate-spin mx-auto mb-2 text-primary" />
 								Loading party-wise sales history...
@@ -309,6 +308,7 @@ export function ProductDetailDialog({ product, isOpen, onClose }: ProductDetailD
 											)}
 										</tbody>
 									</table>
+								<ReportPager label="sales history" info={data?.salesPage} onChange={setSalesPage}/>
 								</div>
 							</>
 						)}
@@ -318,7 +318,7 @@ export function ProductDetailDialog({ product, isOpen, onClose }: ProductDetailD
 				{/* TAB 3: VENDOR PURCHASE HISTORY */}
 				{activeTab === "purchases" && (
 					<div className="space-y-3 py-1">
-						{isLoadingHistory ? (
+						{isError ? <p role="alert">Unable to load history</p> : isLoadingHistory ? (
 							<div className="py-12 text-center text-xs text-muted-foreground">
 								<Loader2 className="size-5 animate-spin mx-auto mb-2 text-primary" />
 								Loading vendor purchase history...
@@ -338,7 +338,7 @@ export function ProductDetailDialog({ product, isOpen, onClose }: ProductDetailD
 									<div className="p-2.5 rounded-lg border bg-card">
 										<span className="text-[10px] text-muted-foreground uppercase font-bold">Latest Cost Rate</span>
 										<div className="text-sm font-mono font-black text-foreground">
-											Rs. {(purchaseHistory[0]?.purchaseRate ?? product.costPrice).toLocaleString()}
+											Rs. {(historySummary?.latestRate ?? product.costPrice).toLocaleString()}
 										</div>
 									</div>
 									<div className="p-2.5 rounded-lg border bg-card">
@@ -397,6 +397,7 @@ export function ProductDetailDialog({ product, isOpen, onClose }: ProductDetailD
 											)}
 										</tbody>
 									</table>
+								<ReportPager label="purchase history" info={data?.purchasePage} onChange={setPurchasePage}/>
 								</div>
 							</>
 						)}

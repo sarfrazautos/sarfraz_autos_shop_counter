@@ -1,9 +1,10 @@
+import { SHOP_LABEL } from '@/lib/branch-config';
 import { requireAdmin } from '@/lib/session';
 import { NextRequest, NextResponse } from 'next/server';
 import { db } from '@/db';
-import { orders, orderItems } from '@/schema';
-import { SHOP_LABEL } from '@/lib/branch-config';
-import { sql, eq, gte, desc, and, ne } from 'drizzle-orm';
+import { orders, orderItems, products } from '@/schema';
+import { and, desc, eq, gte, lt, ne, sql } from 'drizzle-orm';
+import { getTodayPktDateString, pktStartOfDay } from '@/lib/date-utils';
 
 export async function GET(req: NextRequest) {
   try {
@@ -14,141 +15,69 @@ export async function GET(req: NextRequest) {
     const daysParam = parseInt(searchParams.get('days') || '30', 10) || 30;
     const days = [7, 30, 60].includes(daysParam) ? daysParam : 30;
 
-    const todayPktMs = Date.now() + 5 * 60 * 60 * 1000;
-    const todayPktDate = new Date(todayPktMs).toISOString().split('T')[0];
-    const startPktDate = new Date(todayPktMs - (days - 1) * 24 * 60 * 60 * 1000)
-      .toISOString()
-      .split('T')[0];
-    const startDate = new Date(`${startPktDate}T00:00:00.000+05:00`);
+    const today = getTodayPktDateString();
+    const dayMs = 86400000;
+    const end = new Date(pktStartOfDay(today).getTime() + dayMs);
+    const start = new Date(end.getTime() - days * dayMs);
+    const period = and(gte(orders.createdAt, start), lt(orders.createdAt, end), ne(orders.orderStatus, 'Cancelled'));
+    // created_at stores UTC without a time zone. Group by the shop's calendar day.
+    const localDay = sql<string>`to_char(${orders.createdAt} + interval '5 hours', 'YYYY-MM-DD')`;
+    const units = sql`sum(${orderItems.quantity} + ${orderItems.freeQuantity})`;
+    const [groups, models, recent, [inventory]] = await Promise.all([
+      db.select({
+        date: localDay, type: orders.orderType, count: sql<number>`count(*)::int`,
+        sales: sql<string>`sum(${orders.totalAmount})`,
+      }).from(orders).where(period).groupBy(localDay, orders.orderType),
+      db.select({
+        model: orderItems.bikeModel, units,
+        total: sql`sum(${units}) over ()`,
+      }).from(orderItems).innerJoin(orders, eq(orderItems.orderId, orders.id))
+        .where(period).groupBy(orderItems.bikeModel).orderBy(desc(units), orderItems.bikeModel).limit(5),
+      db.select({
+        invoice: orders.invoiceNumber, customer: orders.customerName, amount: orders.totalAmount,
+        date: orders.createdAt, status: orders.orderStatus,
+      }).from(orders).where(period).orderBy(desc(orders.createdAt), desc(orders.id)).limit(5),
+      db.select({
+        products: sql<number>`count(*)::int`,
+        low: sql<number>`(count(*) filter (where ${products.totalStock} <= ${products.lowStockThreshold}))::int`,
+      }).from(products),
+    ]);
 
-    // 1. Daily Sales Revenue (excluding Cancelled orders, PKT timezone)
-    const dailyRows = await db
-      .select({
-        dayStr: sql<string>`TO_CHAR(${orders.createdAt} AT TIME ZONE 'Asia/Karachi', 'YYYY-MM-DD')`,
-        totalSales: sql<number>`COALESCE(SUM(${orders.totalAmount}::numeric), 0)`,
-      })
-      .from(orders)
-      .where(and(gte(orders.createdAt, startDate), ne(orders.orderStatus, 'Cancelled')))
-      .groupBy(sql`TO_CHAR(${orders.createdAt} AT TIME ZONE 'Asia/Karachi', 'YYYY-MM-DD')`);
-
-    const salesMap = new Map<string, number>();
-    dailyRows.forEach((r) => {
-      salesMap.set(r.dayStr, Number(r.totalSales));
+    const dates = new Map<string, {amount: number; count: number}>();
+    const types = new Map<string, {amount: number; count: number}>();
+    let sales = 0;
+    let totalOrders = 0;
+    for (const row of groups) {
+      const amount = Math.round(Number(row.sales) * 100);
+      sales += amount;
+      totalOrders += row.count;
+      for (const [map, key] of [[dates,row.date],[types,row.type]] as const) {
+        const entry = map.get(key) ?? {amount:0, count:0};
+        entry.amount += amount;
+        entry.count += row.count;
+        map.set(key,entry);
+      }
+    }
+    const dailyRevenue = Array.from({length: days}, (_, i) => {
+      const date = new Date(Date.parse(today) - (days-1-i)*dayMs).toISOString().slice(0,10);
+      const entry = dates.get(date);
+      return {date, salesRevenue: (entry?.amount ?? 0)/100000, rawSalesPKR: (entry?.amount ?? 0)/100, invoices: entry?.count ?? 0};
     });
-
-    // Generate continuous date array for the exact `days` PKT period
-    const dailyRevenue = [];
-    for (let i = days - 1; i >= 0; i--) {
-      const dateKey =
-        i === 0
-          ? todayPktDate
-          : new Date(todayPktMs - i * 24 * 60 * 60 * 1000).toISOString().split('T')[0];
-      const rawSales = salesMap.get(dateKey) || 0;
-      dailyRevenue.push({
-        date: dateKey,
-        salesRevenue: Math.round((rawSales / 1000) * 10) / 10,
-        rawSalesPKR: rawSales,
-      });
-    }
-
-    // 2. Sales by Order Type (excluding Cancelled, scoped to period)
-    const typeRows = await db
-      .select({
-        type: orders.orderType,
-        count: sql<number>`count(*)`,
-        total: sql<number>`COALESCE(SUM(${orders.totalAmount}::numeric), 0)`,
-      })
-      .from(orders)
-      .where(and(gte(orders.createdAt, startDate), ne(orders.orderStatus, 'Cancelled')))
-      .groupBy(orders.orderType);
-
-    const grandTotal = typeRows.reduce((acc, r) => acc + Number(r.total), 0);
-    const totalCount = typeRows.reduce((acc, r) => acc + Number(r.count), 0);
-
-    const typeConfig: Record<string, { name: string; color: string }> = {
-      Wholesale: { name: 'Wholesale Dealers', color: '#10b981' },
-      Retail: { name: 'Retail Walk-in', color: '#0284c7' },
-      Workshop: { name: 'Mechanics / Accounts', color: '#f59e0b' },
-    };
-
-    let salesByOrderType = typeRows.map((r) => {
-      const config = typeConfig[r.type] || { name: r.type, color: '#8b5cf6' };
-      const share = grandTotal > 0 ? Math.round((Number(r.total) / grandTotal) * 100) : 0;
-      return {
-        name: config.name,
-        share,
-        color: config.color,
-        count: Number(r.count),
-        total: Number(r.total),
-      };
-    });
-
-    if (salesByOrderType.length === 0) {
-      salesByOrderType = [
-        { name: 'Wholesale Dealers', share: 0, color: '#10b981', count: 0, total: 0 },
-        { name: 'Retail Walk-in', share: 0, color: '#0284c7', count: 0, total: 0 },
-        { name: 'Mechanics / Accounts', share: 0, color: '#f59e0b', count: 0, total: 0 },
-      ];
-    }
-
-    const branchPerformance = [{
-      branch: SHOP_LABEL,
-      sales: grandTotal / 1000,
-      orders: totalCount,
-    }];
-
-    // 4. Top Bike Models Spare Parts Demand (excluding Cancelled orders, scoped to period)
-    const bikeModelRows = await db
-      .select({
-        bikeModel: orderItems.bikeModel,
-        partsSold: sql<number>`COALESCE(SUM(${orderItems.quantity} + ${orderItems.freeQuantity}), 0)`,
-      })
-      .from(orderItems)
-      .innerJoin(orders, eq(orderItems.orderId, orders.id))
-      .where(and(gte(orders.createdAt, startDate), ne(orders.orderStatus, 'Cancelled')))
-      .groupBy(orderItems.bikeModel)
-      .orderBy(desc(sql`SUM(${orderItems.quantity} + ${orderItems.freeQuantity})`))
-      .limit(5);
-
-    const totalUnitsRows = await db
-      .select({
-        totalUnitsSold: sql<number>`COALESCE(SUM(${orderItems.quantity} + ${orderItems.freeQuantity}), 0)`,
-      })
-      .from(orderItems)
-      .innerJoin(orders, eq(orderItems.orderId, orders.id))
-      .where(and(gte(orders.createdAt, startDate), ne(orders.orderStatus, 'Cancelled')));
-    const totalUnitsSold = Number(totalUnitsRows[0]?.totalUnitsSold || 0);
-
-    let topBikeModels = bikeModelRows.map((bm) => ({
-      model: bm.bikeModel,
-      partsSold: Number(bm.partsSold),
-    }));
-
-    if (topBikeModels.length === 0) {
-      topBikeModels = [
-        { model: 'Honda CD70', partsSold: 0 },
-        { model: 'Honda CG125', partsSold: 0 },
-        { model: 'Crown 70cc', partsSold: 0 },
-        { model: 'Suzuki GS150', partsSold: 0 },
-        { model: 'Yamaha YBR', partsSold: 0 },
-      ];
-    }
+    const salesByOrderType = Array.from(types, ([name, entry]) => ({
+      name, color: name === "Wholesale" ? "#334155" : "#64748b", total: entry.amount/100, count: entry.count,
+      share: sales > 0 ? Math.round(entry.amount*1000/sales)/10 : 0,
+    })).sort((a,b) => b.total-a.total);
 
     return NextResponse.json({
       success: true,
       data: {
-        periodDays: days,
-        dailyRevenue,
-        salesByOrderType,
-        branchPerformance,
-        topBikeModels,
-        summary: {
-          totalSalesPKR: grandTotal,
-          totalOrders: totalCount,
-          totalUnitsSold,
-        },
+        periodDays: days, dailyRevenue, salesByOrderType, inventory,
+        branchPerformance: [{branch:SHOP_LABEL, sales:sales/100000, orders:totalOrders}],
+        recent: recent.map(r => ({...r, amount:Number(r.amount)})),
+        topBikeModels: models.map(r => ({model:r.model || 'Unspecified', partsSold:Number(r.units)})),
+        summary: {totalSalesPKR:sales/100, totalOrders, totalUnitsSold:Number(models[0]?.total ?? 0)},
       },
-    });
+    }, {headers: {'Cache-Control':'private, no-store'}});
   } catch (error) {
     console.error('GET /api/dashboard/analytics error:', error);
     return NextResponse.json(

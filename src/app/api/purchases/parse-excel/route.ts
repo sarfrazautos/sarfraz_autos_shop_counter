@@ -1,3 +1,4 @@
+import { matchImport } from "@/lib/purchases/match-import"
 import { requireAdmin } from '@/lib/session';
 import { NextRequest, NextResponse } from 'next/server';
 import * as XLSX from 'xlsx';
@@ -103,7 +104,7 @@ export async function POST(req: NextRequest) {
 		return NextResponse.json({
 			success: true,
 			fileName: file.name,
-			parsed,
+			parsed, matches: await matchImport(parsed.items),
 		});
 	} catch (err) {
 		console.error('Failed to parse purchase spreadsheet:', err);

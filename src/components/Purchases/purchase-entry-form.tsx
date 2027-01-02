@@ -1,4 +1,8 @@
 "use client";
+import { purchasePages } from "@/lib/api/purchase-pages"
+type QueueRow = {productId:string;productName:string;sku:string;bikeModel:string;costPrice:number;requestedQty:number}
+import { VendorPicker } from "@/components/Vendors/vendor-picker"
+import { useCatalogSearch } from "@/components/Products/catalog-page"
 import { purchasePaymentIssue } from "@/lib/payment-checks";
 import { submitOnce } from "@/lib/api/submit-once";
 
@@ -48,7 +52,7 @@ export function PurchaseEntryForm({ editPurchaseId }: PurchaseEntryFormProps = {
 
 	// Vendors & Products
 	const [vendors, setVendors] = useState<VendorProfile[]>([]);
-	const [productsList, setProductsList] = useState<ProductItem[]>([]);
+	const [editVendorName,setEditVendorName] = useState("")
 	const [isLoadingMeta, setIsLoadingMeta] = useState(true);
 
 	// Manual Entry State
@@ -91,10 +95,7 @@ export function PurchaseEntryForm({ editPurchaseId }: PurchaseEntryFormProps = {
 		const loadData = async () => {
 			setIsLoadingMeta(true);
 			try {
-				const [vRes, pRes] = await Promise.all([
-					fetch("/api/vendors?limit=100"),
-					fetch("/api/products?all=true"),
-				]);
+				const vRes = await fetch("/api/vendors?limit=25")
 				fetchBankAccounts(true)
 					.then((bRes) => {
 						if (bRes.success && Array.isArray(bRes.data)) {
@@ -103,7 +104,7 @@ export function PurchaseEntryForm({ editPurchaseId }: PurchaseEntryFormProps = {
 					})
 					.catch(() => {});
 				const vData = await vRes.json();
-				const pData = await pRes.json();
+
 
 				if (vData.vendors) {
 					setVendors(vData.vendors);
@@ -111,11 +112,6 @@ export function PurchaseEntryForm({ editPurchaseId }: PurchaseEntryFormProps = {
 						setSelectedVendorId(vData.vendors[0].id);
 					}
 				}
-				const loadedProducts = pData.data || pData.products;
-				if (Array.isArray(loadedProducts)) {
-					setProductsList(loadedProducts);
-				}
-
 				if (editPurchaseId) {
 					const editRes = await fetch(`/api/purchases/${encodeURIComponent(editPurchaseId)}`);
 					const editJson = await editRes.json();
@@ -123,6 +119,7 @@ export function PurchaseEntryForm({ editPurchaseId }: PurchaseEntryFormProps = {
 						throw new Error(editJson.error || "Purchase bill not found");
 					}
 					const p = editJson.data;
+					setEditVendorName(p.vendorName || "")
 					setSelectedVendorId(p.vendorId || "");
 					setBillNumber(p.invoiceNumber || "");
 					if (p.purchaseDate) {
@@ -181,9 +178,9 @@ export function PurchaseEntryForm({ editPurchaseId }: PurchaseEntryFormProps = {
 						);
 					}
 				} else if (typeof window !== "undefined" && new URLSearchParams(window.location.search).get("fromReorder") === "true") {
-					const rRes = await fetch("/api/reorder-list");
-					const rData = await rRes.json();
-					if (rRes.ok && rData.success && Array.isArray(rData.data) && rData.data.length > 0) {
+					setActiveTab("manual")
+					const rData = {data:await purchasePages<QueueRow>("/api/reorder-list")}
+					if (rData.data.length) {
 						const mapped: PurchaseItem[] = rData.data.map((it: {
 							productId: string;
 							productName: string;
@@ -214,6 +211,7 @@ export function PurchaseEntryForm({ editPurchaseId }: PurchaseEntryFormProps = {
 					}
 				}
 			} catch (err) {
+				setError("Could not load all purchase details. Refresh and try again.");
 				console.error("Failed to load metadata:", err);
 			} finally {
 				setIsLoadingMeta(false);
@@ -222,35 +220,8 @@ export function PurchaseEntryForm({ editPurchaseId }: PurchaseEntryFormProps = {
 		loadData();
 	}, [editPurchaseId]);
 
-	// Filter products for quick search with multi-token + name/SKU relevance ranking
-	const [searchLimit, setSearchLimit] = useState(15);
-	const trimmedQuery = productSearch.trim().toLowerCase();
-	const searchTokens = trimmedQuery ? trimmedQuery.split(/\s+/).filter(Boolean) : [];
-	const allMatchingProducts = searchTokens.length > 0
-		? productsList
-				.filter((p) => {
-					const name = p.name.toLowerCase();
-					const sku = p.sku.toLowerCase();
-					const bike = p.bikeModel.toLowerCase();
-					const cat = (p.category || "").toLowerCase();
-					return searchTokens.every(
-						(t) => name.includes(t) || sku.includes(t) || bike.includes(t) || cat.includes(t)
-					);
-				})
-				.sort((a, b) => {
-					const score = (p: ProductItem) => {
-						const n = p.name.toLowerCase();
-						const s = p.sku.toLowerCase();
-						if (s === trimmedQuery || n === trimmedQuery) return 0;
-						if (n.startsWith(trimmedQuery) || s.startsWith(trimmedQuery)) return 1;
-						if (n.includes(trimmedQuery) || s.includes(trimmedQuery)) return 2;
-						if (searchTokens.every((t) => n.includes(t) || s.includes(t))) return 3;
-						return 4;
-					};
-					return score(a) - score(b) || a.name.localeCompare(b.name);
-				})
-		: [];
-	const filteredProducts = allMatchingProducts.slice(0, searchLimit);
+	const lookup = useCatalogSearch(productSearch)
+	const filteredProducts = lookup.items
 
 	const handleAddProductToCart = (prod: ProductItem) => {
 		const catalogCost = prod.costPrice ? Number(prod.costPrice) : Number((prod.price * 0.85).toFixed(2));
@@ -378,13 +349,7 @@ export function PurchaseEntryForm({ editPurchaseId }: PurchaseEntryFormProps = {
 		setIsLoadingReorder(true);
 		setError(null);
 		try {
-			const res = await fetch("/api/reorder-list");
-			const data = await res.json();
-			if (!res.ok || !data.success) {
-				setError(data.error || "Failed to load reorder list");
-				return;
-			}
-			const rows = data.data || [];
+			const rows = await purchasePages<QueueRow>("/api/reorder-list")
 			if (rows.length === 0) {
 				setError("Your Vendor Reorder List is currently empty. Add items from Stock Alerts or Counter POS.");
 				return;
@@ -430,36 +395,16 @@ export function PurchaseEntryForm({ editPurchaseId }: PurchaseEntryFormProps = {
 		}
 	};
 
-	// 1-Click Special Entry: Load all Negative / Unpurchased Sold Stock for active branch
+
 	const handleLoadDeficitStock = async () => {
 		setIsLoadingDeficit(true);
 		setError(null);
 		setSuccessMsg(null);
 		try {
-			const res = await fetch(`/api/purchases/deficit-items?branchId=${encodeURIComponent(branchId)}`);
-			const data = await res.json();
-			if (!res.ok || !data.success) {
-				throw new Error(data.error || "Failed to load sold/minus stock items");
-			}
-			const loaded: PurchaseItem[] = (data.items || []).map((it: any) => {
-				const matchedProd = productsList.find((p) => p.id === it.productId);
-				return {
-					productId: it.productId,
-					productName: it.productName,
-					sku: it.sku,
-					bikeModel: it.bikeModel,
-					purchaseRate: Number(it.purchaseRate) || 0,
-					quantity: Number(it.quantity) || 1,
-					freeQuantity: 0,
-					isNetScheme: false,
-					isFixedRate: Boolean(matchedProd?.isFixedRate),
-					schemeNote: it.schemeNote || "Sold / Minus Stock",
-					lineTotal: Number(it.lineTotal) || 0,
-				};
-			});
+			const loaded = await purchasePages<PurchaseItem & {productId:string}>("/api/purchases/deficit-items","items")
 
 			if (loaded.length === 0) {
-				setSuccessMsg("All stock is balanced! No negative or unpurchased sold items found in this branch.");
+				setSuccessMsg("No products have negative stock.");
 				setTimeout(() => setSuccessMsg(null), 4000);
 				return;
 			}
@@ -655,7 +600,7 @@ export function PurchaseEntryForm({ editPurchaseId }: PurchaseEntryFormProps = {
 			{activeTab === "excel" && (
 				<ExcelPurchaseImport
 					vendors={vendors}
-					productsList={productsList}
+
 					onSuccess={() => {
 						router.push("/dashboard/purchases");
 					}}
@@ -768,19 +713,19 @@ export function PurchaseEntryForm({ editPurchaseId }: PurchaseEntryFormProps = {
 								value={productSearch}
 								onChange={(e) => {
 									setProductSearch(e.target.value);
-									setSearchLimit(15);
+
 								}}
 								className="pl-9 h-9 text-xs bg-background"
 							/>
 						</div>
 
-						{/* Search Autocomplete */}
+						{lookup.status}
 						{filteredProducts.length > 0 && (
 							<div className="rounded-xl border bg-popover shadow-md overflow-hidden">
 								<div className="px-3 py-1.5 bg-muted/40 border-b flex items-center justify-between text-[11px] text-muted-foreground font-medium">
 									<span>
 										Showing <strong>{filteredProducts.length}</strong> of{" "}
-										<strong>{allMatchingProducts.length}</strong> matching items
+										<strong>{lookup.total}</strong> matching items
 									</span>
 									<span>Scroll or Load More</span>
 								</div>
@@ -810,19 +755,7 @@ export function PurchaseEntryForm({ editPurchaseId }: PurchaseEntryFormProps = {
 										</div>
 									))}
 								</div>
-								{allMatchingProducts.length > filteredProducts.length && (
-									<div className="p-2 border-t bg-muted/20 text-center">
-										<Button
-											type="button"
-											variant="outline"
-											size="xs"
-											onClick={() => setSearchLimit((prev) => prev + 15)}
-											className="h-7 px-4 text-xs font-semibold cursor-pointer"
-										>
-											Load More ({allMatchingProducts.length - filteredProducts.length} more)
-										</Button>
-									</div>
-								)}
+								{lookup.pager}
 							</div>
 						)}
 					</div>
@@ -1049,17 +982,8 @@ export function PurchaseEntryForm({ editPurchaseId }: PurchaseEntryFormProps = {
 								<div className="space-y-2.5">
 									<div className="space-y-1">
 										<label className="text-[11px] font-semibold text-foreground">Supplier / Vendor *</label>
-										<select
-											value={selectedVendorId}
-											onChange={e => { setBankAccountId(""); setSelectedVendorId(e.target.value); }}
-											className="w-full h-9 px-2 rounded-lg border text-xs bg-background focus:outline-none focus:ring-1 focus:ring-primary"
-										>
-											{vendors.map((v) => (
-												<option key={v.id} value={v.id}>
-													{v.name} ({v.city})
-												</option>
-											))}
-										</select>
+										<VendorPicker id={selectedVendorId} name={vendors.find(v=>v.id===selectedVendorId)?.name || editVendorName}
+											onSelect={v=>{setBankAccountId("");setSelectedVendorId(v.id);setVendors([v])}}/>
 									</div>
 									<div className="grid grid-cols-2 gap-2">
 										<div className="space-y-1">

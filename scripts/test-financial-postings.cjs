@@ -25,7 +25,7 @@ const get = async (sql) => (await pg.query(sql)).rows;
 // Minimal table fixtures derived from the application schema, with synthetic opening balances.
 async function setup() {
     const dialect = new PgDialect();
-    for (const name of ["couriers", "closingHistory", "staffAccounts", "teamMembers", "bankAccounts", "bankTransactions", "cashRegisterSessions", "cashRegisterEntries", "paymentClaims", "idempotencyKeys", "customerLedgerTransactions", "customers", "orders", "orderItems", "branches", "products", "notifications", "tradeSchemes", "saleReturns", "saleReturnItems", "financialAuditLogs", "vendors", "vendorLedgerTransactions"]) {
+    for (const name of ["reorderQueue","purchases","purchaseItems","stockTransfers","stockTransferItems","claimItems", "couriers", "courierLedgerTransactions", "courierPaymentAllocations", "closingHistory", "staffAccounts", "teamMembers", "bankAccounts", "bankTransactions", "cashRegisterSessions", "cashRegisterEntries", "paymentClaims", "idempotencyKeys", "customerLedgerTransactions", "customers", "orders", "orderItems", "branches", "products", "notifications", "tradeSchemes", "saleReturns", "saleReturnItems", "financialAuditLogs", "vendors", "vendorLedgerTransactions"]) {
         const t = getTableConfig(schema[name]);
         const cols = t.columns.map(c => {
             let d = c.default;
@@ -313,6 +313,220 @@ async function run() {
     check(afterPages.totalCustomersCount,beforePages.totalCustomersCount+53);
     check(afterPages.totalVendorsCount,beforePages.totalVendorsCount+27);
     check(afterPages.netPosition,beforePages.netPosition+520+30-130-15);
+    const analytics = async days => {
+        const res = await load("@/app/api/dashboard/analytics/route").GET({url:"http://isolated.test/?days="+days});
+        check(res.status,200);
+        return (await res.json()).data;
+    };
+    const today = load("@/lib/date-utils").getTodayPktDateString();
+    const start = Date.parse(today+"T00:00:00+05:00");
+    const demoDate = ms => new Date(start+ms).toISOString().slice(0,23);
+    await pg.exec("update orders set created_at='2000-01-01'");
+    const emptyPeriod = await analytics(7);
+    check([emptyPeriod.dailyRevenue.length,emptyPeriod.topBikeModels,emptyPeriod.salesByOrderType],[7,[],[]]);
+    for(const [id,ms,amount,status] of [["a",0,100.25,"Completed"],["b",-1000,250.5,"Completed"],["c",0,999,"Cancelled"],["d",-7*86400000,10,"Completed"],["e",86400000,1000,"Completed"]]) {
+        await pg.query("insert into orders(id,invoice_number,created_at,total_amount,order_type,order_status) values ($1,$1,$2,$3,'Retail',$4)",[id,demoDate(ms),amount,status]);
+        await pg.query("insert into order_items(id,order_id,bike_model,quantity,free_quantity) values ($1,$1,'Demo',10,2)",[id]);
+    }
+    const week = await analytics(7);
+    check(week.dailyRevenue.slice(-2).map(d=>[d.rawSalesPKR,d.invoices]),[[250.5,1],[100.25,1]]);
+    check(week.summary,{totalSalesPKR:350.75,totalOrders:2,totalUnitsSold:24});
+    check(week.topBikeModels,[{model:"Demo",partsSold:24}]);
+    check(week.recent.map(r=>r.invoice),["a","b"]);
+    check(week.salesByOrderType[0].share,100);
+    for(const days of [30,60]){
+        const period=await analytics(days);
+        check([period.dailyRevenue.length,period.summary.totalSalesPKR],[days,360.75]);
+    }
+    await testPagination(check);
     console.log(checks + " isolated checks passed");
+}
+async function testPagination(check) {
+    await pg.exec(`
+        insert into customers(id,name,phone,salesman,current_balance,opening_balance)
+        select 'pc'||i,'Pager '||i,'tel'||i,'Pager',100,10 from generate_series(1,27) i;
+        insert into vendors(id,name,phone,current_balance,opening_balance)
+        select 'pv'||i,'Pager '||i,'vtel'||i,100,10 from generate_series(1,27) i;
+        insert into customer_ledger_transactions(id,customer_id,voucher_number,transaction_type,description,debit_amount,transaction_date)
+        select 'p'||i,'pc1','pager'||i,'Sale Invoice','line '||i,10,now()-i*interval '1 day' from generate_series(1,30) i;
+        insert into customer_ledger_transactions(id,customer_id,voucher_number,transaction_type,credit_amount)
+        values ('pmt','pc1','pagerpayment','Cash Recovery',225);
+        insert into orders(id,customer_id,invoice_number,total_amount,cash_received)
+        values ('missing','pc1','missing',20,15),('linked','pc1','pager1',10,0);
+        insert into vendor_ledger_transactions(id,vendor_id,transaction_type,amount,transaction_date)
+        select 'v'||i,'pv1','BILL',10,now()-i*interval '1 day' from generate_series(1,30) i;
+        insert into vendor_ledger_transactions(id,vendor_id,transaction_type,amount) values ('vpmt','pv1','PAYMENT',210);
+        insert into couriers(id,name,current_balance) select 'service'||i,'Service '||i,100 from generate_series(1,27) i;
+        insert into courier_ledger_transactions(id,courier_id,invoice_number,transaction_type,net_amount,deduction_amount,transaction_date)
+        select 'dispatch'||i,'service1','i'||i,'COD_DISPATCH',100,4,now()-i*interval '1 day' from generate_series(1,30) i;
+        insert into courier_ledger_transactions(id,courier_id,invoice_number,transaction_type,net_amount,original_transaction_id)
+        values ('ret','service1','ret','COD_RETURN',-25,'dispatch30'),('pay','service1','pay','SETTLEMENT',-120,null);
+        insert into courier_payment_allocations(settlement_id,dispatch_id,amount)
+        values ('pay','dispatch30',20),('pay','dispatch1',100);
+        insert into products(id,sku,name,category,bike_model,listing_type,wholesale_price)
+        select 'testprod'||i,'batch'||i,'Demo Widget '||i,'Parts','Roadster','Both',i from generate_series(1,52)i;
+        insert into claim_items(id,product_id,sku,product_name,quantity,line_total,return_number,claim_date)
+        select 'claim'||i,'part'||(i%27),'batch'||(i%27),'Widget '||(i%27),2,15,'testclaim'||i,now()-i*interval '1 minute' from generate_series(1,305)i;
+        insert into bank_transactions(id,bank_account_id,description,inflow_amount,outflow_amount,transaction_date)
+        select 'banktest'||i,'bank','DemoBank '||i,10,2,now()-i*interval '1 minute' from generate_series(1,305)i;
+        insert into customer_ledger_transactions(id,customer_id,voucher_number,transaction_type,description,credit_amount)
+        select 'rc'||i,'pc2','DemoReceipt'||i,'Cash Recovery','DemoReceipt',20 from generate_series(1,27)i;
+        insert into vendor_ledger_transactions(id,vendor_id,transaction_type,amount,description)
+        select 'rv'||i,'pv2','PAYMENT',30,'DemoReceipt' from generate_series(1,26)i;
+        insert into stock_transfers(id,transfer_number) select 'tr'||i,'transfer'||i from generate_series(1,28)i;
+        insert into sale_returns(id,return_number,customer_id) select 'testret'||i,'returnfixture'||i,'pc27' from generate_series(1,28)i;
+        insert into products(id,sku,name,total_stock,cost_price) select 'short'||i,'minus'||i,'Negative '||i,-3,12 from generate_series(1,29)i;
+        insert into reorder_queue(id,product_id,branch_id) select 'rq'||i,'short'||i,'main' from generate_series(1,29)i;
+        insert into orders(id,invoice_number,customer_id,total_amount,order_status,created_at)
+        select 'hist'||i,'historical'||i,'contact'||i,50,case when i=108 then 'Cancelled' else 'Completed' end,
+        '2040-01-01'::timestamp+i*interval '1 day' from generate_series(1,108)i;
+        insert into order_items(id,order_id,product_id,quantity,free_quantity,line_total,sale_unit_cost)
+        select 'hi'||i,'hist'||i,'short1',2,1,50,10 from generate_series(1,108)i;
+        insert into purchases(id,invoice_number,purchase_date) select 'po'||i,'ph'||i,'2040-01-01'::timestamp+i*interval '1 day' from generate_series(1,107)i;
+        insert into purchase_items(id,purchase_id,product_id,quantity,free_quantity,line_total,purchase_rate)
+        select 'pi'||i,'po'||i,'short1',4,2,40,i from generate_series(1,107)i;
+        insert into cash_register_sessions(id,branch_id,register_date,status,actual_counted_cash)
+        select 'day'||i,'main',('2021-01-01'::date+i)::text,case when i=1 then 'Closed' else 'Open' end,750 from generate_series(1,34)i where i<>2;
+        insert into cash_register_entries(id,session_id,entry_type,amount)
+        select 'ent'||i,'day3','CASH_IN',10 from generate_series(1,32)i;
+        insert into cash_register_closing_history(session_id,register_date,event,snapshot)
+        select 'day1','2021-01-02','Closed',jsonb_build_object('entries',jsonb_agg(jsonb_build_object('id',i) order by i),
+        'cashOrders','[]'::jsonb,'cashRecoveries','[]'::jsonb,'bankAdjustments','[]'::jsonb,'vendorOnlinePayments','[]'::jsonb,
+        'summary',jsonb_build_object('expectedClosingCash',750)) from generate_series(1,31)i;
+        insert into bank_transactions(id,bank_account_id,source_type,description,outflow_amount,transaction_date)
+        select 'badj'||i,'bank','Manual Adjustment','Test',5,'2021-01-04' from generate_series(1,30)i;
+        insert into vendor_ledger_transactions(id,vendor_id,transaction_type,payment_mode,description,amount,transaction_date)
+        select 'online'||i,'pv3','PAYMENT','Bank Transfer','Test',10,'2021-01-04' from generate_series(1,31)i;
+        begin read only;
+    `);
+    async function readPage(route, query, id="pv1") {
+        const nextUrl = new URL("http://test.invalid/api/"+route+"?"+query);
+        const res = await load("@/app/api/"+route+"/route").GET({url: nextUrl.href,nextUrl}, {params:Promise.resolve({id})});
+        assert.equal(res.status,200,route);
+        return res.json();
+    }
+    const historyPage = (await readPage("products/[id]","salesPage=5&purchasePage=5","short1")).data;
+    check([historyPage.salesHistory.length,historyPage.purchaseHistory.length],[7,7]);
+    check(historyPage.historySummary,{totalSoldQty:214,totalSoldFreeQty:107,totalSalesAmount:5350,salesCount:107,
+        latestRate:107,totalPurchasedQty:428,totalPurchasedFreeQty:214,totalPurchaseAmount:4280,purchasesCount:107});
+    const deficit = await readPage("purchases/deficit-items","page=1");
+    check([deficit.items.length,deficit.items.find(r=>r.productId==="short1").totalSold],[25,321]);
+    check((await readPage("purchases/deficit-items","page=2")).items.length,deficit.count-25);
+    check((await readPage("reorder-list","page=2")).data.length,4);
+    const range="from=2040-01-01&to=2040-12-31&page=5";
+    const daily=await readPage("reports/profit",range);
+    check([daily.items.length,daily.summary.bills,daily.summary.sales,daily.summary.profit,daily.chart.length],[7,107,5350,2140,107]);
+    check((await readPage("reports/profit",range+"&group=customer")).items.length,7);
+    check(+(await readPage("reports/profit",range+"&group=product")).items[0].profit,2140);
+    const open=(await readPage("cash-register","date=2021-01-04&entries=2&sessions=2")).data;
+    check([open.entries.length,open.summary.manualCashIn,open.summary.expectedClosingCash,open.pagination.sessions.page],[7,320,320,2]);
+    check((await readPage("cash-register","date=2021-01-03")).data.suggestedOpeningCash,750);
+    const secondPage=(await readPage("cash-register","date=2021-01-04&online=2&bank=2")).data;
+    check([secondPage.vendorOnlinePayments.length,secondPage.bankAdjustments.length,secondPage.summary.bankExpenses,secondPage.summary.vendorOnlinePaid],[6,5,150,310]);
+    const exported=(await readPage("cash-register","date=2021-01-04&export=1")).data;
+    check([exported.entries.length,exported.bankAdjustments.length,exported.vendorOnlinePayments.length],[32,30,31]);
+    check(secondPage.summary,exported.summary);
+    const closed=(await readPage("cash-register","date=2021-01-02&entries=2")).data;
+    check([closed.entries.length,closed.entries[0].id,closed.summary.expectedClosingCash],[6,26,750]);
+    check((await readPage("cash-register","date=2021-01-02&export=1")).data.entries.length,31);
+    const transfers = await readPage("branch-transfers","page=2");
+    check([transfers.data.length,transfers.pagination.totalCount],[3,28]);
+    const returns = await readPage("sale-returns","search=returnfixture&page=2");
+    check([returns.data.length,returns.data[0].customerPhone],[3,"tel27"]);
+    const customers = await readPage("customers","search=Pager&page=2&limit=25");
+    check(customers.data.length,2);
+    const bankPage = await readPage("bank-accounts/[id]/ledger","search=DemoBank&page=13","bank");
+    check([bankPage.data.length,bankPage.summary.totalInflow,bankPage.summary.totalOutflow],[5,3050,610]);
+    check((await readPage("bank-accounts/[id]/ledger","search=DemoBank%20305","bank")).data[0].id,"banktest305");
+    const receiptPages = [];
+    for(let page=1;page<=3;page++) {
+        const response = await readPage("cash-receiving","search=DemoReceipt&page="+page);
+        check([response.pagination.totalCount,response.data.length],[53,page===3?3:25]);
+        receiptPages.push(...response.data);
+    }
+    check([new Set(receiptPages.map(r=>r.id)).size,receiptPages.filter(r=>r.partyType==="Vendor").length],[53,26]);
+    const claims = await readPage("claims","status=Pending&page=13");
+    check([claims.data.length,claims.summary.pendingQty,claims.summary.pendingValue],[5,610,4575]);
+    check((await readPage("claims","search=testclaim305")).data[0].id,"claim305");
+    const groups = await readPage("claims","view=summary&page=2");
+    check([groups.pagination.totalCount,new Set(groups.groups.map(r=>r.productId)).size],[27,2]);
+    check(groups.groups.every(g=>g.allIds.length===g.entryCount && g.totalQty===2*g.entryCount),true);
+    const matches = await load("@/lib/purchases/match-import").matchImport([
+        {productName:"Demo Widget 1",sku:"Batch52"},{productName:"Demo Widget 45"},{productName:"UnknownUnique"}
+    ]);
+    check(matches.map(m=>m?.id),["testprod52","testprod45",undefined]);
+    const productPage = await readPage("products","search=Demo+Roadster&limit=25&page=3");
+    check([productPage.data.length,productPage.pagination.totalCount],[2,52]);
+    const pricePage = await readPage("products","pricing=1&brand=Demo&min=20&max=48&type=Retail&bikeModel=Roadster&page=2&limit=25");
+    check([pricePage.data.length,pricePage.pagination.totalCount],[4,29]);
+    check((await readPage("products","sku=BATCH52&sku=batch41")).data.length,2);
+    check((await readPage("products","id=testprod51")).data[0].sku,"batch51");
+    const directory = (await readPage("ledger","scope=accounts&salesman=Pager&accountPage=2&customerId=pc1")).data;
+    check([directory.accounts.length,directory.selected.id,directory.teamBalance],[2,"pc1",2700]);
+    const first = (await readPage("ledger","customerId=pc1")).data;
+    const second = (await readPage("ledger","scope=statement&customerId=pc1&page=2")).data;
+    check([first.transactions.length,second.transactions.length,first.totalDebits,second.totalCredits],[25,7,320,240]);
+    check(new Set([...first.transactions,...second.transactions].map(t=>t.id)).size,32);
+    check([first.transactions[0].balance,second.transactions.at(-1).balance],[90,20]);
+    const filtered = (await readPage("ledger","customerId=pc1&filter=pager29&page=6")).data;
+    check([filtered.pagination.page,filtered.transactions[0].balance],[1,30]);
+    const vendorList = await readPage("vendors","search=Pager&limit=25&page=2");
+    check([vendorList.vendors.length,vendorList.pagination.totalCount,vendorList.totalPayable],[2,27,2700]);
+    const found = (await readPage("ledger","scope=accounts&search=tel27")).data;
+    check(found.accounts.map(a=>a.id),["pc27"]);
+    const emptyStatement = (await readPage("ledger","customerId=pc1&from=2099-01-01")).data;
+    check([emptyStatement.transactions.length,emptyStatement.totalCredits],[0,240]);
+    const vendorPage = await readPage("vendors/[id]/ledger","page=2");
+    check([vendorPage.transactions.length,vendorPage.vendor.currentBalance,vendorPage.totalBilled,vendorPage.totalPaid],[7,100,300,210]);
+    check([vendorPage.transactions[0].balanceAfter,vendorPage.transactions.at(-1).transactionType],[70,"OPENING"]);
+    const vendorEmpty = await readPage("vendors/[id]/ledger","from=2099-01-01");
+    check([vendorEmpty.transactions.length,vendorEmpty.vendor.currentBalance],[0,100]);
+    for(const route of ["reports/aging","reports/aging/vendors"]) {
+        const one = await readPage(route,"search=Pager");
+        const two = await readPage(route,"search=Pager&page=2");
+        const last = await readPage(route,"search=Pager&page=99");
+        check([one.data.length,two.data.length,last.data.length,last.pagination.page],[12,12,3,3]);
+        check(one.summary,two.summary);
+        check(one.summary.totalPayables ?? one.summary.totalReceivables,2700);
+        const empty = await readPage(route,"search=Pager&minDays=28%2B");
+        check([empty.data.length,empty.summary.totalOverdue,empty.pagination.page],[0,0,1]);
+        const all = [...one.data,...two.data,...last.data];
+        check(new Set(all.map(r=>r.id)).size,27);
+        check(all.every(r=>r.bucket0To7+r.bucket8To15+r.bucket16To22+r.bucket23To28+r.bucketAbove28===100),true);
+        const old = await readPage(route,"search=Pager&minDays=7%2B");
+        check(old.pagination.totalCount,1);
+        check(old.summary.totalOverdue,route.endsWith("vendors")?20:5);
+    }
+    const services = await readPage("couriers","page=2");
+    check([services.data.length,services.totalReceivable,services.totalDeductedAll],[2,2700,120]);
+    const history = await readPage("couriers","courierId=service1");
+    check([history.data.length,history.pagination.totalCount,history.data.find(t=>t.id==="pay").applied.includes("i30")],[25,32,true]);
+    const due = await readPage("couriers","courierId=service1&unpaid=true&page=2");
+    check([due.data.length,due.pagination.totalCount,due.data.at(-1).due,due.data.at(-1).paid],[4,29,55,20]);
+    const choices = await readPage("couriers","active=true");
+    check(choices.data.every(c=>!("transactions" in c || "currentBalance" in c)),true);
+    const blockNetwork = global.fetch;
+    try {
+        global.fetch = async url => {
+            const { pathname, search } = new URL(url,"http://test.invalid");
+            let data;
+            if (pathname === "/api/reorder-list" || pathname === "/api/purchases/deficit-items") data = await readPage(pathname.slice(5),search.slice(1));
+            else if (pathname === "/api/ledger") data = await readPage("ledger",search.slice(1));
+            else if (pathname === "/api/vendors/pv1/ledger") data = await readPage("vendors/[id]/ledger",search.slice(1));
+            else throw Error("Unexpected request in export test");
+            return Response.json(data);
+        };
+        const {purchasePages}=load("@/lib/api/purchase-pages");
+        check((await purchasePages("/api/reorder-list")).length,29);
+        check((await purchasePages("/api/purchases/deficit-items","items")).length,deficit.count);
+        const client = load("@/lib/api/ledger/ledger-api");
+        check((await client.exportCustomers("Pager")).length,27);
+        check((await client.exportTransactions("pc1")).length,32);
+        const vendorClient = load("@/components/Vendors/use-vendor-statement");
+        check((await vendorClient.vendorExport("pv1")).length,32);
+    } finally {
+        global.fetch = blockNetwork;
+        await pg.exec("rollback");
+    }
 }
 run().catch(error => { console.error(error); process.exitCode = 1; }).finally(() => pg.close());

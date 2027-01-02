@@ -2,7 +2,7 @@
 import { supplierPaymentIssue } from "@/lib/payment-checks";
 import { submitOnce } from "@/lib/api/submit-once";
 
-import React, { useState, useEffect, useMemo } from "react";
+import React, { useState, useEffect } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
@@ -23,7 +23,9 @@ import {
 	CheckCircle2,
 } from "lucide-react";
 import { toast } from "sonner";
-import type { VendorProfile, VendorTransaction } from "./types";
+import { ReportPager } from "@/components/report-pager"
+import { useVendorList, useVendorStatement, vendorExport } from "./use-vendor-statement"
+import type { VendorTransaction } from "./types";
 import type { PurchaseRecord } from "@/components/Purchases/types";
 import { PurchaseBillSheet } from "@/components/Purchases/purchase-bill-sheet";
 import { fetchBankAccounts, type BankAccountItem } from "@/lib/api/bank-accounts/bank-accounts-api";
@@ -35,14 +37,9 @@ function formatWaPhone(phone?: string | null): string {
 }
 
 export function VendorLedgerView() {
-	const [vendors, setVendors] = useState<VendorProfile[]>([]);
-	const [selectedVendorId, setSelectedVendorId] = useState<string>("");
+	const [listPage, setListPage] = useState(1);
+	const [choice, setSelectedVendorId] = useState("");
 	const [vendorSearch, setVendorSearch] = useState<string>("");
-	const [transactions, setTransactions] = useState<VendorTransaction[]>([]);
-	const [isLoadingVendors, setIsLoadingVendors] = useState(true);
-	const [isLoadingLedger, setIsLoadingLedger] = useState(false);
-
-	// Payment form
 	const [showPayForm, setShowPayForm] = useState(false);
 	const [payAmount, setPayAmount] = useState<number>(0);
 	const [paymentDate, setPaymentDate] = useState<string>("");
@@ -79,19 +76,6 @@ export function VendorLedgerView() {
 		const todayPkt = new Date(Date.now() + 5 * 60 * 60 * 1000).toISOString().split("T")[0];
 		setPaymentDate(todayPkt);
 
-		fetch("/api/vendors?limit=200")
-			.then((r) => r.json())
-			.then((data) => {
-				if (Array.isArray(data.vendors)) {
-					setVendors(data.vendors);
-					if (data.vendors.length > 0) {
-						setSelectedVendorId(data.vendors[0].id);
-					}
-				}
-			})
-			.catch((err) => console.error("Failed to load vendors:", err))
-			.finally(() => setIsLoadingVendors(false));
-
 		fetchBankAccounts(true)
 			.then((res) => {
 				if (res.success && Array.isArray(res.data)) {
@@ -101,51 +85,15 @@ export function VendorLedgerView() {
 			.catch(() => {});
 	}, []);
 
-	const selectedVendor = useMemo(
-		() => vendors.find((v) => v.id === selectedVendorId) || null,
-		[vendors, selectedVendorId]
-	);
-
-	const filteredVendors = useMemo(() => {
-		const term = vendorSearch.trim().toLowerCase();
-		if (!term) return vendors;
-		return vendors.filter(
-			(v) =>
-				v.name.toLowerCase().includes(term) ||
-				(v.city || "").toLowerCase().includes(term) ||
-				(v.phone || "").toLowerCase().includes(term)
-		);
-	}, [vendors, vendorSearch]);
-
-	const fetchVendorLedger = async (vendorId: string) => {
-		if (!vendorId) return;
-		setIsLoadingLedger(true);
-		try {
-			const res = await fetch(`/api/vendors/${vendorId}/ledger`);
-			const data = await res.json();
-			if (Array.isArray(data.transactions)) {
-				setTransactions(data.transactions);
-			}
-			if (data.vendor) {
-				setVendors((prev) =>
-					prev.map((v) =>
-						v.id === vendorId
-							? {
-									...v,
-									openingBalance: data.vendor.openingBalance,
-									currentBalance: data.vendor.currentBalance,
-								}
-							: v
-					)
-				);
-			}
-		} catch (err) {
-			console.error("Failed to fetch vendor ledger:", err);
-			toast.error("Failed to load vendor ledger.");
-		} finally {
-			setIsLoadingLedger(false);
-		}
-	};
+	const list = useVendorList(vendorSearch, listPage)
+	const filteredVendors = list.data?.vendors ?? []
+	const selectedVendorId = choice || filteredVendors[0]?.id || ""
+	const statement = useVendorStatement(selectedVendorId, fromDate, toDate)
+	const isLoadingVendors = list.isLoading
+	const isLoadingLedger = statement.isLoading
+	const selectedVendor = statement.data?.vendor
+	const filteredVendorTransactions = statement.data?.transactions ?? []
+	const { totalBilled = 0, totalPaid = 0 } = statement.data ?? {}
 
 	useEffect(() => {
 		setBankAccountId("");
@@ -154,19 +102,9 @@ export function VendorLedgerView() {
 		setDescription("");
 		if (selectedVendorId) {
 			setLastPayment(null);
-			fetchVendorLedger(selectedVendorId);
+			setShowPayForm(false);
 		}
 	}, [selectedVendorId]);
-
-	const totalBilled = useMemo(
-		() => transactions.filter((t) => t.transactionType === "BILL").reduce((s, t) => s + t.amount, 0),
-		[transactions]
-	);
-	const totalPaid = useMemo(
-		() =>
-			transactions.filter((t) => t.transactionType === "PAYMENT").reduce((s, t) => s + t.amount, 0),
-		[transactions]
-	);
 
 	const needsBank = paymentMode === "Bank Transfer" || paymentMode === "Cheque";
 	const paymentIssue = supplierPaymentIssue(payAmount, paymentMode,
@@ -214,7 +152,7 @@ export function VendorLedgerView() {
 			setRefNumber("");
 			setDescription("");
 			setShowPayForm(false);
-			fetchVendorLedger(selectedVendor.id);
+			statement.reload();
 		} catch (err: any) {
 			toast.error(err?.message || "Failed to record payment");
 		} finally {
@@ -243,19 +181,14 @@ export function VendorLedgerView() {
 		}
 	};
 
-	const filteredVendorTransactions = useMemo(() => {
-		return transactions.filter((tx) => {
-			const txDate = new Date(new Date(tx.transactionDate).getTime() + 5 * 60 * 60 * 1000)
-				.toISOString()
-				.slice(0, 10);
-			const matchesFrom = !fromDate || txDate >= fromDate;
-			const matchesTo = !toDate || txDate <= toDate;
-			return matchesFrom && matchesTo;
-		});
-	}, [transactions, fromDate, toDate]);
-
 	const handleDownloadPdf = async () => {
 		if (!selectedVendor) return;
+		const transactions = await vendorExport(selectedVendor.id).catch(() => null)
+		if (!transactions) return toast.error("Unable to download complete statement")
+		const filteredVendorTransactions = transactions.filter(tx => {
+			const day = new Date(new Date(tx.transactionDate).getTime() + 18000000).toISOString().slice(0, 10)
+			return (!fromDate || day >= fromDate) && (!toDate || day <= toDate)
+		})
 		const { jsPDF } = await import("jspdf");
 		const autoTable = (await import("jspdf-autotable")).default;
 
@@ -400,7 +333,7 @@ export function VendorLedgerView() {
 						<Input
 							placeholder="Search vendor by name, city, phone..."
 							value={vendorSearch}
-							onChange={(e) => setVendorSearch(e.target.value)}
+							onChange={(e) => { setVendorSearch(e.target.value); setListPage(1); setSelectedVendorId("") }}
 							className="pl-8 h-9 text-xs"
 						/>
 					</div>
@@ -417,6 +350,8 @@ export function VendorLedgerView() {
 							</option>
 						))}
 					</select>
+					<ReportPager label="Vendors" info={list.data?.pagination} onChange={p => { setListPage(p); setSelectedVendorId("") }} />
+					{list.isError && <span role="alert">Unable to load vendors</span>}
 				</div>
 
 				{selectedVendor && (
@@ -628,7 +563,7 @@ export function VendorLedgerView() {
 				<div className="p-3.5 border-b bg-muted/20 flex flex-wrap items-center justify-between gap-2">
 					<div className="flex items-center gap-2">
 						<span className="font-heading font-bold text-xs text-foreground">
-							Vendor Statement ({filteredVendorTransactions.length} entries)
+							Vendor Statement ({statement.data?.pagination.totalCount ?? 0} entries)
 						</span>
 						{todayLabel && (
 							<span className="text-[11px] font-mono px-2 py-0.5 rounded border bg-background text-muted-foreground">
@@ -696,7 +631,7 @@ export function VendorLedgerView() {
 							) : filteredVendorTransactions.length === 0 ? (
 								<tr>
 									<td colSpan={8} className="py-12 text-center text-muted-foreground">
-										No transactions recorded for this vendor yet.
+										{statement.isError ? "Unable to load statement" : "No matching transactions."}
 									</td>
 								</tr>
 							) : (
@@ -815,6 +750,7 @@ export function VendorLedgerView() {
 						</tbody>
 					</table>
 				</div>
+				<ReportPager label="Vendor statement" info={statement.data?.pagination} onChange={statement.change} />
 			</div>
 
 			<PurchaseBillSheet purchase={activeBill} onClose={() => setActiveBill(null)} />

@@ -1,11 +1,12 @@
 "use client";
 
-import { useState, useMemo, useEffect } from "react";
+import { useState, useMemo } from "react";
 import Link from "next/link";
 import Image from "next/image";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { queryKeys } from "@/lib/query-keys";
-import { fetchProducts, bulkUpdatePrices } from "@/lib/api/products/products-api";
+import { catalogPage } from "./catalog-page"
+import { bulkUpdatePrices } from "@/lib/api/products/products-api";
 import {
 	BadgeDollarSign,
 	Search,
@@ -57,7 +58,7 @@ import {
 	type ProductType,
 } from "./types";
 
-const ITEMS_PER_PAGE = 12;
+const ITEMS_PER_PAGE = 25;
 
 function getPaginationItems(currentPage: number, totalPages: number): (number | "ellipsis")[] {
 	if (totalPages <= 7) {
@@ -105,22 +106,6 @@ const BIKE_MODELS = [
 export function PriceUpdaterView() {
 	const queryClient = useQueryClient();
 
-	// Main Products state
-	const [products, setProducts] = useState<ProductItem[]>([]);
-
-	// Fetch all database products for pricing engine operations
-	const { data: dbProductsData, isLoading } = useQuery({
-		queryKey: ["products", "price-updater-all"],
-		queryFn: () => fetchProducts({ all: true }),
-		staleTime: 1000 * 60 * 5,
-	});
-
-	useEffect(() => {
-		if (dbProductsData?.data) {
-			setProducts(dbProductsData.data);
-		}
-	}, [dbProductsData]);
-
 	// Draft Filter states (user inputs - typing here does NOT re-render the table)
 	const [searchQuery, setSearchQuery] = useState("");
 	const [minPrice, setMinPrice] = useState<string>("");
@@ -144,22 +129,16 @@ export function PriceUpdaterView() {
 	// Pagination
 	const [currentPage, setCurrentPage] = useState(1);
 
-	// Dynamic categories & bike models derived from loaded catalog
-	const dynamicCategories = useMemo(() => {
-		const set = new Set<string>();
-		products.forEach((p) => {
-			if (p.category) set.add(p.category);
-		});
-		return ["all", ...Array.from(set).sort()];
-	}, [products]);
-
-	const dynamicBikeModels = useMemo(() => {
-		const set = new Set<string>();
-		products.forEach((p) => {
-			if (p.bikeModel) set.add(p.bikeModel);
-		});
-		return ["all", ...Array.from(set).sort()];
-	}, [products]);
+	const facets = useQuery({
+		queryKey:["products","price-filters"],
+		queryFn:async ():Promise<{categories:string[];models:string[]}>=>{
+			const res=await fetch("/api/products?facets=1")
+			if(!res.ok) throw Error("Unable to load filters")
+			return res.json()
+		}
+	})
+	const dynamicCategories = ["all", ...facets.data?.categories ?? []]
+	const dynamicBikeModels = ["all", ...facets.data?.models ?? []]
 
 	// Multi-select for price update targeting
 	const [selectedIds, setSelectedIds] = useState<string[]>([]);
@@ -178,53 +157,24 @@ export function PriceUpdaterView() {
 		adjustmentText: string;
 	} | null>(null);
 
-	// Filter logic: computes ONLY on appliedFilters when preview is active
-	const filteredProducts = useMemo(() => {
-		if (!isPreviewActive) return [];
-
-		return products.filter((p) => {
-			// Price range check
-			const min = appliedFilters.minPrice ? Number(appliedFilters.minPrice) : 0;
-			const max = appliedFilters.maxPrice ? Number(appliedFilters.maxPrice) : Infinity;
-			if (p.price < min || p.price > max) return false;
-
-			// Category check
-			if (appliedFilters.selectedCategory !== "all" && p.category !== appliedFilters.selectedCategory) return false;
-
-			// Bike model check
-			if (appliedFilters.selectedModel !== "all" && p.bikeModel !== appliedFilters.selectedModel) return false;
-
-			// Type check (Wholesale / Retail / Both)
-			if (appliedFilters.selectedType !== "all") {
-				if (appliedFilters.selectedType === "Both" && p.type !== "Both") return false;
-				if (appliedFilters.selectedType === "Retail" && p.type !== "Retail" && p.type !== "Both") return false;
-				if (appliedFilters.selectedType === "Wholesale" && p.type !== "Wholesale" && p.type !== "Both") return false;
-			}
-
-			// Brand check
-			if (appliedFilters.selectedBrand !== "all") {
-				const brandMatch = p.name.toLowerCase().includes(appliedFilters.selectedBrand.toLowerCase());
-				if (!brandMatch) return false;
-			}
-
-			// Search text query
-			if (appliedFilters.searchQuery.trim()) {
-				const q = appliedFilters.searchQuery.toLowerCase().trim();
-				const matches =
-					p.name.toLowerCase().includes(q) ||
-					p.sku.toLowerCase().includes(q) ||
-					p.category.toLowerCase().includes(q) ||
-					p.bikeModel.toLowerCase().includes(q);
-				if (!matches) return false;
-			}
-
-			return true;
-		});
-	}, [
-		products,
-		appliedFilters,
-		isPreviewActive,
-	]);
+	const preview = useQuery({
+		queryKey:["products","pricing",appliedFilters,currentPage],
+		enabled:isPreviewActive,
+		queryFn:({signal})=>catalogPage(new URLSearchParams({
+			pricing:"1",page:String(currentPage),search:appliedFilters.searchQuery,
+			min:appliedFilters.minPrice,max:appliedFilters.maxPrice,category:appliedFilters.selectedCategory,
+			bikeModel:appliedFilters.selectedModel,type:appliedFilters.selectedType,brand:appliedFilters.selectedBrand
+		}),signal)
+	})
+	const isLoading = preview.isLoading
+	const filteredProducts = useMemo(()=>isPreviewActive ? preview.data?.data ?? [] : [],[isPreviewActive,preview.data])
+	const total = preview.data?.pagination.totalCount ?? 0
+	const [savedRows,saveRows] = useState<ProductItem[]>([])
+	const products = useMemo(()=>[...filteredProducts,...savedRows.filter(row=>!filteredProducts.some(p=>p.id===row.id))],[filteredProducts,savedRows])
+	const changePage = (page:number)=>{
+		saveRows(products.filter(p=>selectedIds.includes(p.id)))
+		setCurrentPage(page)
+	}
 
 	// Auto-select all filtered items when filtered list changes if desired
 	const filteredIds = useMemo(() => filteredProducts.map((p) => p.id), [filteredProducts]);
@@ -274,7 +224,7 @@ export function PriceUpdaterView() {
 		});
 		setCurrentPage(1);
 		setIsPreviewActive(false);
-		setSelectedIds([]);
+		setSelectedIds([]); saveRows([]);
 	};
 
 	// Calculate adjusted price for a single product
@@ -300,7 +250,7 @@ export function PriceUpdaterView() {
 		setCurrentPage(1);
 		setIsPreviewActive(true);
 		setSuccessBanner(null);
-		setSelectedIds([]);
+		setSelectedIds([]); saveRows([]);
 	};
 
 	// Reset preview
@@ -310,7 +260,8 @@ export function PriceUpdaterView() {
 
 	// Save and commit updated prices
 	const handleSavePrices = async () => {
-		const targetIds = filteredIds.filter(id => selectedIds.includes(id));
+		const targetIds = products.filter(p=>selectedIds.includes(p.id)).map(p=>p.id);
+		if (targetIds.length !== selectedIds.length) return alert("Refresh the preview and check your selection.")
 		if (!targetIds.length || !window.confirm("Apply these prices to " + targetIds.length + " selected products?")) return;
 		setIsSaving(true);
 
@@ -331,24 +282,12 @@ export function PriceUpdaterView() {
 			await bulkUpdatePrices(updates);
 			queryClient.invalidateQueries({ queryKey: queryKeys.products.all });
 
-			setProducts((prev) =>
-				prev.map((p) => {
-					if (!targetIds.includes(p.id)) return p;
-					const newPrice = calculateNewPrice(p.price);
-					return {
-						...p,
-						price: newPrice,
-						updatedAt: "Just now",
-					};
-				})
-			);
-
 			const adjLabel = `${adjustmentDirection === "increase" ? "+" : "-"}${adjustmentValue}${
 				adjustmentType === "percentage" ? "%" : " Rs."
 			}`;
 
 			setIsPreviewActive(false);
-			setSelectedIds([]);
+			setSelectedIds([]); saveRows([]);
 			setSuccessBanner({
 				count: targetIds.length,
 				adjustmentText: adjLabel,
@@ -362,16 +301,12 @@ export function PriceUpdaterView() {
 		}
 	};
 
-	// Pagination slicing
-	const totalPages = Math.ceil(filteredProducts.length / ITEMS_PER_PAGE) || 1;
-	const paginatedProducts = useMemo(() => {
-		const start = (currentPage - 1) * ITEMS_PER_PAGE;
-		return filteredProducts.slice(start, start + ITEMS_PER_PAGE);
-	}, [filteredProducts, currentPage]);
+	const totalPages = preview.data?.pagination.totalPages || 1
+	const paginatedProducts = filteredProducts
 
 	// Total stock value impact calculation
 	const impactSummary = useMemo(() => {
-		const targetProducts = filteredProducts.filter(p => selectedIds.includes(p.id));
+		const targetProducts = products.filter(p => selectedIds.includes(p.id));
 
 		const currentSum = targetProducts.reduce((sum, p) => sum + p.price, 0);
 		const avgPrice = targetProducts.length ? Number((currentSum / targetProducts.length).toFixed(2)) : 0;
@@ -386,7 +321,7 @@ export function PriceUpdaterView() {
 			newAvgPrice,
 			diffSum,
 		};
-	}, [filteredProducts, selectedIds, isPreviewActive, adjustmentDirection, adjustmentType, adjustmentValue]);
+	}, [products, selectedIds, isPreviewActive, adjustmentDirection, adjustmentType, adjustmentValue]);
 
 	return (
 		<div className="flex flex-col gap-6 w-full max-w-full min-w-0 pb-16">
@@ -650,7 +585,7 @@ export function PriceUpdaterView() {
 						<div>
 							<h3 className="text-sm font-bold text-foreground">Bulk Price Adjustment Tool</h3>
 							<p className="text-xs text-muted-foreground">
-								Targeting <strong>{filteredProducts.length}</strong> matching spare parts currently displayed
+								<strong>{selectedIds.length}</strong> selected across pages. Select all applies to this page.
 							</p>
 						</div>
 					</div>
@@ -659,7 +594,7 @@ export function PriceUpdaterView() {
 					<div className="flex flex-wrap items-center gap-2 text-xs">
 						<div className="px-3 py-1 rounded-lg border bg-background flex items-center gap-1.5">
 							<span className="text-muted-foreground">Matching:</span>
-							<strong className="font-mono text-foreground">{filteredProducts.length} items</strong>
+							<strong className="font-mono text-foreground">{isPreviewActive ? total : 0} items</strong>
 						</div>
 						<div className="px-3 py-1 rounded-lg border bg-background flex items-center gap-1.5">
 							<span className="text-muted-foreground">Avg Price:</span>
@@ -778,7 +713,7 @@ export function PriceUpdaterView() {
 								</Button>
 								<Button
 									type="button"
-									disabled={isSaving || !selectedIds.length}
+									disabled={isSaving || !selectedIds.length || !preview.data || preview.isError}
 									onClick={handleSavePrices}
 									className="flex-1 h-8 text-xs font-semibold gap-1.5 cursor-pointer bg-emerald-600 hover:bg-emerald-700 text-white shadow-xs"
 								>
@@ -801,7 +736,7 @@ export function PriceUpdaterView() {
 			</div>
 
 			{/* 3. CONDITIONAL RESULTS TABLE (Shown only after clicking Preview) */}
-			{isLoading && products.length === 0 ? (
+			{preview.isError || facets.isError ? <p role="alert">Unable to load pricing data</p> : isLoading ? (
 				<div className="rounded-xl border bg-card p-12 text-center flex flex-col items-center justify-center gap-3">
 					<Spinner className="size-6 text-primary animate-spin" />
 					<p className="text-xs text-muted-foreground font-medium">Loading catalog products for pricing engine...</p>
@@ -835,7 +770,7 @@ export function PriceUpdaterView() {
 					<div className="p-4 border-b bg-muted/20 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 text-xs">
 						<div className="flex items-center gap-2">
 							<span className="font-semibold text-foreground">
-								Filtered Products List ({filteredProducts.length} items)
+								Products · Select all on this page ({filteredProducts.length})
 							</span>
 							{selectedIds.length > 0 && (
 								<Badge variant="secondary" className="text-[11px] font-mono">
@@ -849,7 +784,7 @@ export function PriceUpdaterView() {
 
 						<div className="text-muted-foreground text-[11px]">
 							Showing {(currentPage - 1) * ITEMS_PER_PAGE + 1} to{" "}
-							{Math.min(currentPage * ITEMS_PER_PAGE, filteredProducts.length)} of {filteredProducts.length} spare parts
+							{Math.min(currentPage * ITEMS_PER_PAGE, total)} of {total} spare parts
 						</div>
 					</div>
 
@@ -862,7 +797,7 @@ export function PriceUpdaterView() {
 											checked={allSelected}
 											indeterminate={someSelected}
 											onCheckedChange={handleToggleSelectAll}
-											aria-label="Select all products"
+											aria-label="Select this page"
 										/>
 									</TableHead>
 									<TableHead className="text-xs uppercase font-semibold text-foreground min-w-[220px]">
@@ -1010,8 +945,8 @@ export function PriceUpdaterView() {
 						<div className="p-4 border-t flex flex-col sm:flex-row items-center justify-between gap-3">
 							<span className="text-xs text-muted-foreground font-medium">
 								Showing <strong className="text-foreground">{(currentPage - 1) * ITEMS_PER_PAGE + 1}</strong> to{" "}
-								<strong className="text-foreground">{Math.min(currentPage * ITEMS_PER_PAGE, filteredProducts.length)}</strong> of{" "}
-								<strong className="text-foreground">{filteredProducts.length}</strong> products
+								<strong className="text-foreground">{Math.min(currentPage * ITEMS_PER_PAGE, total)}</strong> of{" "}
+								<strong className="text-foreground">{total}</strong> products
 							</span>
 							<Pagination className="justify-center sm:justify-end w-auto mx-0">
 								<PaginationContent className="gap-1">
@@ -1020,7 +955,7 @@ export function PriceUpdaterView() {
 											href="#"
 											onClick={(e) => {
 												e.preventDefault();
-												setCurrentPage((p) => Math.max(1, p - 1));
+												changePage(Math.max(1,currentPage-1));
 											}}
 											className={currentPage === 1 ? "pointer-events-none opacity-50" : "cursor-pointer"}
 										/>
@@ -1039,7 +974,7 @@ export function PriceUpdaterView() {
 													href="#"
 													onClick={(e) => {
 														e.preventDefault();
-														setCurrentPage(item);
+														changePage(item);
 													}}
 													isActive={currentPage === item}
 													className="cursor-pointer size-8 text-xs font-semibold"
@@ -1054,7 +989,7 @@ export function PriceUpdaterView() {
 											href="#"
 											onClick={(e) => {
 												e.preventDefault();
-												setCurrentPage((p) => Math.min(totalPages, p + 1));
+												changePage(Math.min(totalPages,currentPage+1));
 											}}
 											className={currentPage === totalPages ? "pointer-events-none opacity-50" : "cursor-pointer"}
 										/>

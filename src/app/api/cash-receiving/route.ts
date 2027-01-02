@@ -8,7 +8,8 @@ import {
   vendorLedgerTransactions,
   vendors,
 } from '@/schema';
-import { and, desc, eq, gte, ilike, inArray, lte, or } from 'drizzle-orm';
+import { pageNumber, pagination } from '@/lib/report-page';
+import { and, sql, eq, gte, ilike, inArray, lte, or } from 'drizzle-orm';
 import {
   isOutflowType,
   modeFromReceiptType,
@@ -25,10 +26,6 @@ export async function GET(req: NextRequest) {
     const search = searchParams.get('search')?.trim();
     const startDate = searchParams.get('startDate')?.trim();
     const endDate = searchParams.get('endDate')?.trim();
-    const hasFilter = Boolean(search || startDate || endDate);
-    const rowLimit = hasFilter ? 100 : 30;
-    const vendLimit = hasFilter ? 100 : 20;
-
     const custConditions = [
       inArray(customerLedgerTransactions.transactionType, [
         'Cash Recovery',
@@ -76,6 +73,22 @@ export async function GET(req: NextRequest) {
       }
     }
 
+    const page = pageNumber(searchParams.get('page'));
+    const { rows: [result] } = await db.execute(sql`
+      with matching as (
+        select customer_ledger_transactions.id,transaction_date,0 kind from customer_ledger_transactions
+        join customers on customers.id=customer_ledger_transactions.customer_id where ${and(...custConditions)}
+        union all
+        select vendor_ledger_transactions.id,transaction_date,1 kind from vendor_ledger_transactions
+        join vendors on vendors.id=vendor_ledger_transactions.vendor_id where ${and(...vendConditions)}
+      ), visible as (
+        select * from matching order by transaction_date desc,kind,id desc limit 25
+          offset (select least(${page-1},greatest(0,(count(*)-1)/25))*25 from matching)
+      )
+      select (select count(*) from matching) n, (select json_agg(v) from visible v) items
+    `);
+    const keys = (result.items ?? []) as {id:string; kind:number}[];
+    const ids = (kind:number) => keys.filter(k => k.kind===kind).map(k => k.id);
     const [custRows, vendRows] = await Promise.all([
       db
         .select({
@@ -97,9 +110,7 @@ export async function GET(req: NextRequest) {
         })
         .from(customerLedgerTransactions)
         .innerJoin(customers, eq(customerLedgerTransactions.customerId, customers.id))
-        .where(and(...custConditions))
-        .orderBy(desc(customerLedgerTransactions.transactionDate))
-        .limit(rowLimit),
+        .where(inArray(customerLedgerTransactions.id, ids(0))),
       db
         .select({
           id: vendorLedgerTransactions.id,
@@ -118,9 +129,7 @@ export async function GET(req: NextRequest) {
         })
         .from(vendorLedgerTransactions)
         .innerJoin(vendors, eq(vendorLedgerTransactions.vendorId, vendors.id))
-        .where(and(...vendConditions))
-        .orderBy(desc(vendorLedgerTransactions.transactionDate))
-        .limit(vendLimit),
+        .where(inArray(vendorLedgerTransactions.id, ids(1))),
     ]);
 
     const receiptIds = [...custRows.map((r) => r.id), ...vendRows.map((v) => v.id)];
@@ -200,13 +209,11 @@ export async function GET(req: NextRequest) {
       };
     });
 
-    const combined = [...mappedCust, ...mappedVend]
-      .sort((a, b) => new Date(b.transactionDate).getTime() - new Date(a.transactionDate).getTime())
-      .slice(0, 40);
+    const combined = keys.map(k => (k.kind ? mappedVend : mappedCust).find(r => r.id === k.id)).filter(Boolean);
 
     return NextResponse.json({
       success: true,
-      data: combined,
+      data: combined, pagination: pagination(page, Number(result.n)),
     });
   } catch (error: unknown) {
     console.error('GET /api/cash-receiving error:', error);

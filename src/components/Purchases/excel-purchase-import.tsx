@@ -1,4 +1,5 @@
 "use client";
+import { VendorPicker } from "@/components/Vendors/vendor-picker"
 import { purchasePaymentIssue } from "@/lib/payment-checks";
 import { submitOnce } from "@/lib/api/submit-once";
 
@@ -25,55 +26,19 @@ import {
 import { toast } from "sonner";
 import type { ExcelImportRow } from "./types";
 import type { VendorProfile } from "@/components/Vendors/types";
-import type { ProductItem } from "@/components/Products/types";
+import type { ImportProduct } from "@/lib/purchases/match-import"
+import { useCatalogSearch } from "@/components/Products/catalog-page"
 import { BRANCHES, type BranchId } from "@/components/Counter/types";
 import { fetchBankAccounts, type BankAccountItem } from "@/lib/api/bank-accounts/bank-accounts-api";
 import type { ParsedBillResult } from "@/lib/purchases/bill-parser";
 
 interface ExcelPurchaseImportProps {
 	vendors: VendorProfile[];
-	productsList?: ProductItem[];
 	onSuccess: () => void;
 }
 
 // Words that appear on almost every spare-part line, so they must not decide a match
 // (otherwise "Clutch Plate" would happily match "Pressure Plate").
-const MATCH_STOP_WORDS = new Set([
-	"crown",
-	"set",
-	"kit",
-	"pcs",
-	"pc",
-	"with",
-	"for",
-	"and",
-	"the",
-	"of",
-	"new",
-	"honda",
-	"yamaha",
-	"suzuki",
-	"tvs",
-	"universal",
-	"uni",
-	"type",
-	"model",
-	"auto",
-	"parts",
-	"spare",
-	"genuine",
-	"oem",
-	"no",
-	"crlf",
-]);
-
-function normalizePartName(value: string): string {
-	return value
-		.toLowerCase()
-		.replace(/[^a-z0-9]+/g, " ")
-		.trim();
-}
-
 /**
  * Vendor bills are often bilingual: the English part name on the first line and an
  * Urdu translation below it (sometimes just "-"). Keep the English part so the
@@ -90,71 +55,13 @@ function cleanBillName(value: string): string {
 	return best.replace(/\s+/g, " ").trim();
 }
 
-function significantTokens(value: string): string[] {
-	return normalizePartName(value)
-		.split(" ")
-		.filter((t) => t.length >= 2 && !MATCH_STOP_WORDS.has(t));
-}
-
-/**
- * Match a bill line to a catalog product.
- *
- * Only exact SKU / exact name, or a *full* token containment in one direction is accepted.
- * This stops two different parts (e.g. clutch plate vs pressure plate) from silently
- * being linked to the same catalog product - which used to overwrite one cost price with
- * the other item's rate.
- */
-function matchCatalogProduct(
-	item: { productName: string; sku?: string; bikeModel?: string },
-	catalog: ProductItem[]
-): ProductItem | undefined {
-	if (!catalog || catalog.length === 0) return undefined;
-	const skuClean = (item.sku || "").trim().toLowerCase();
-	if (skuClean) {
-		const bySku = catalog.find((p) => p.sku.toLowerCase() === skuClean);
-		if (bySku) return bySku;
-	}
-
-	const nameClean = normalizePartName(item.productName || "");
-	if (!nameClean) return undefined;
-
-	const exactName = catalog.find((p) => normalizePartName(p.name) === nameClean);
-	if (exactName) return exactName;
-
-	const itemTokens = significantTokens(item.productName || "");
-	if (itemTokens.length === 0) return undefined;
-
-	let bestMatch: ProductItem | undefined;
-	let bestScore = 0;
-
-	for (const p of catalog) {
-		const productTokens = significantTokens(`${p.name} ${p.bikeModel || ""}`);
-		if (productTokens.length === 0) continue;
-
-		const everyItemWordOnProduct = itemTokens.every((t) => productTokens.includes(t));
-		const everyProductWordOnBill =
-			productTokens.length >= 2 && productTokens.every((t) => itemTokens.includes(t));
-
-		if (!everyItemWordOnProduct && !everyProductWordOnBill) continue;
-
-		const score = itemTokens.filter((t) => productTokens.includes(t)).length;
-		if (score > bestScore) {
-			bestScore = score;
-			bestMatch = p;
-		}
-	}
-
-	return bestScore > 0 ? bestMatch : undefined;
-}
-
 export function ExcelPurchaseImport({
 	vendors,
-	productsList: propProducts,
 	onSuccess,
 }: ExcelPurchaseImportProps) {
 	const fileInputRef = useRef<HTMLInputElement | null>(null);
 
-	const [catalogProducts, setCatalogProducts] = useState<ProductItem[]>(propProducts || []);
+
 	const [tradeSchemesMap, setTradeSchemesMap] = useState<
 		Map<string, { schemeType: string; buyQuantity: number; freeQuantity: number; netSchemeRate: number }>
 	>(new Map());
@@ -178,6 +85,7 @@ export function ExcelPurchaseImport({
 	} | null>(null);
 
 	// Purchase metadata
+	const [chosen,setChosen] = useState<VendorProfile>()
 	const [selectedVendorId, setSelectedVendorId] = useState<string>(vendors[0]?.id || "");
 	const [invoiceNumber, setInvoiceNumber] = useState<string>("");
 	const [purchaseDate, setPurchaseDate] = useState<string>("");
@@ -192,8 +100,9 @@ export function ExcelPurchaseImport({
 	const [billTotals, setBillTotals] = useState<{ gross?: number; discount?: number; net?: number }>({});
 	const [editingPickerRowId, setEditingPickerRowId] = useState<string | null>(null);
 	const [pickerSearch, setPickerSearch] = useState<string>("");
-	const [pickerResults, setPickerResults] = useState<ProductItem[] | null>(null);
-	const [isSearchingPicker, setIsSearchingPicker] = useState<boolean>(false);
+	const picker = useCatalogSearch(editingPickerRowId ? pickerSearch : "")
+	const pickerResults = pickerSearch.trim() ? picker.items : null
+
 
 	useEffect(() => {
 		const todayPkt = new Date(Date.now() + 5 * 60 * 60 * 1000).toISOString().split("T")[0];
@@ -208,19 +117,6 @@ export function ExcelPurchaseImport({
 	}, []);
 
 	useEffect(() => {
-		if (propProducts && propProducts.length > 0) {
-			setCatalogProducts(propProducts);
-		} else {
-			fetch("/api/products?all=true")
-				.then((r) => r.json())
-				.then((d) => {
-					const list = d.data || d.products;
-					if (Array.isArray(list)) setCatalogProducts(list);
-				})
-				.catch((err) => console.error("Failed to fetch catalog products:", err));
-		}
-		// Trade schemes are always needed for the Net Scheme button, even when the
-		// catalog itself was passed in as a prop.
 		fetch("/api/trade-schemes")
 			.then((r) => r.json())
 			.then((d) => {
@@ -245,7 +141,7 @@ export function ExcelPurchaseImport({
 				}
 			})
 			.catch(() => {});
-	}, [propProducts]);
+	}, []);
 
 	useEffect(() => {
 		if (!selectedVendorId && vendors.length > 0) {
@@ -253,7 +149,7 @@ export function ExcelPurchaseImport({
 		}
 	}, [vendors, selectedVendorId]);
 
-	const applyParsedResult = (parsed: ParsedBillResult, uploadedName: string) => {
+	const applyParsedResult = (parsed: ParsedBillResult, uploadedName: string, matches: (ImportProduct | null)[]) => {
 		if (!parsed.items || parsed.items.length === 0) {
 			setErrorMessage(
 				"No line items could be detected in this file. Please ensure it has Product, Qty, and Rate columns."
@@ -287,7 +183,7 @@ export function ExcelPurchaseImport({
 		const usedProductIds = new Set<string>();
 
 		const mapped: ExcelImportRow[] = parsed.items.map((item, idx) => {
-			const matched = matchCatalogProduct(item, catalogProducts);
+			const matched = matches[idx];
 
 			// A catalog product may only be filled by one bill line. If a product would be
 			// used twice (same part billed on two lines), leave the later line unlinked so
@@ -343,7 +239,7 @@ export function ExcelPurchaseImport({
 			if (!res.ok || !data.parsed) {
 				throw new Error(data.error || `Failed to parse ${isPdf ? "PDF" : "spreadsheet"} bill`);
 			}
-			applyParsedResult(data.parsed, file.name);
+			applyParsedResult(data.parsed, file.name, data.matches ?? []);
 		} catch (err: any) {
 			console.error("Error reading purchase file:", err);
 			const msg =
@@ -418,7 +314,7 @@ export function ExcelPurchaseImport({
 	};
 
 	const handleAssignCatalogProduct = (rowId: string, productId: string) => {
-		const matched = catalogProducts.find((p) => p.id === productId);
+		const matched = picker.items.find((p) => p.id === productId);
 		if (!matched) return;
 		setRows((prev) =>
 			prev.map((r) =>
@@ -437,7 +333,7 @@ export function ExcelPurchaseImport({
 		);
 		setEditingPickerRowId(null);
 		setPickerSearch("");
-		setPickerResults(null);
+
 	};
 
 	const handleClearCatalogProduct = (rowId: string) => {
@@ -454,37 +350,7 @@ export function ExcelPurchaseImport({
 		);
 		setEditingPickerRowId(rowId);
 		setPickerSearch("");
-		setPickerResults(null);
-	};
 
-	const handleRunPickerSearch = async (queryText: string) => {
-		const trimmed = queryText.trim();
-		if (!trimmed) {
-			setPickerResults(null);
-			return;
-		}
-		setIsSearchingPicker(true);
-		try {
-			const res = await fetch(`/api/products?search=${encodeURIComponent(trimmed)}&limit=25`);
-			const json = await res.json();
-			if (res.ok && json.success && Array.isArray(json.data)) {
-				setPickerResults(json.data);
-				return;
-			}
-		} catch {
-			// Fallback to local catalogProducts below
-		} finally {
-			setIsSearchingPicker(false);
-		}
-		const tokens = trimmed.toLowerCase().split(/\s+/).filter(Boolean);
-		setPickerResults(
-			catalogProducts
-				.filter((p) => {
-					const hay = `${p.name} ${p.sku} ${p.bikeModel}`.toLowerCase();
-					return tokens.every((t) => hay.includes(t));
-				})
-				.slice(0, 25)
-		);
 	};
 
 	type NetSchemeTarget =
@@ -740,7 +606,7 @@ export function ExcelPurchaseImport({
 
 		setIsSubmitting(true);
 		setErrorMessage(null);
-		const vendor = vendors.find((v) => v.id === selectedVendorId);
+		const vendor = chosen ?? vendors.find((v) => v.id === selectedVendorId);
 		const finalInv = invoiceNumber || `BILL-${Date.now().toString().slice(-5)}`;
 
 		try {
@@ -930,17 +796,8 @@ export function ExcelPurchaseImport({
 								<Building2 className="size-3 text-muted-foreground" />
 								Supplier / Vendor *
 							</label>
-							<select
-								value={selectedVendorId}
-								onChange={e => { setBankAccountId(""); setSelectedVendorId(e.target.value); }}
-								className="w-full h-9 px-2 rounded-lg border text-xs bg-background focus:outline-none focus:ring-1 focus:ring-primary"
-							>
-								{vendors.map((v) => (
-									<option key={v.id} value={v.id}>
-										{v.name} ({v.city})
-									</option>
-								))}
-							</select>
+							<VendorPicker id={selectedVendorId} name={chosen?.name ?? vendors.find(v=>v.id===selectedVendorId)?.name}
+								onSelect={v=>{setChosen(v);setBankAccountId("");setSelectedVendorId(v.id)}}/>
 						</div>
 
 						<div className="space-y-1.5">
@@ -1162,11 +1019,11 @@ export function ExcelPurchaseImport({
 																	if (editingPickerRowId === row.id) {
 																		setEditingPickerRowId(null);
 																		setPickerSearch("");
-																		setPickerResults(null);
+
 																	} else {
 																		setEditingPickerRowId(row.id);
 																		setPickerSearch("");
-																		setPickerResults(null);
+
 																	}
 																}}
 																className="text-[9.5px] font-semibold px-2 py-0.5 rounded-full border border-sky-500/40 bg-sky-500/10 text-sky-700 dark:text-sky-300 hover:bg-sky-500/20 cursor-pointer inline-flex items-center gap-1"
@@ -1198,54 +1055,27 @@ export function ExcelPurchaseImport({
 																		if (editingPickerRowId !== row.id) {
 																			setEditingPickerRowId(row.id);
 																			setPickerSearch("");
-																			setPickerResults(null);
+
 																		}
 																	}}
 																	onChange={(e) => {
 																		setEditingPickerRowId(row.id);
 																		setPickerSearch(e.target.value);
-																		if (!e.target.value.trim()) setPickerResults(null);
+
 																	}}
-																	onKeyDown={(e) => {
-																		if (e.key === "Enter") {
-																			e.preventDefault();
-																			handleRunPickerSearch(
-																				editingPickerRowId === row.id ? pickerSearch : ""
-																			);
-																		}
-																	}}
-																	placeholder="Type product name (e.g. brake shoe) and click Search..."
+																	onKeyDown={e=>{if(e.key==="Enter") e.preventDefault()}}
+																	placeholder="Search by product name or SKU..."
 																	className="h-7 pl-6 text-[11px] bg-background"
 																/>
 															</div>
-															<Button
-																type="button"
-																size="xs"
-																disabled={
-																	isSearchingPicker ||
-																	!(editingPickerRowId === row.id ? pickerSearch.trim() : "")
-																}
-																onClick={() =>
-																	handleRunPickerSearch(
-																		editingPickerRowId === row.id ? pickerSearch : ""
-																	)
-																}
-																className="h-7 px-2.5 text-[10px] font-bold gap-1 cursor-pointer"
-															>
-																{isSearchingPicker && editingPickerRowId === row.id ? (
-																	<Loader2 className="size-3 animate-spin" />
-																) : (
-																	<Search className="size-3" />
-																)}
-																Search
-															</Button>
+
 															{row.productId && (
 																<button
 																	type="button"
 																	onClick={() => {
 																		setEditingPickerRowId(null);
 																		setPickerSearch("");
-																		setPickerResults(null);
+
 																	}}
 																	className="h-7 px-2 text-[10px] font-semibold rounded border bg-background hover:bg-muted cursor-pointer"
 																>
@@ -1255,9 +1085,10 @@ export function ExcelPurchaseImport({
 														</div>
 														{editingPickerRowId === row.id && pickerResults !== null && (
 															<div className="max-h-44 overflow-y-auto rounded border bg-background divide-y">
+																{picker.pager}
 																{pickerResults.length === 0 ? (
 																	<div className="px-2.5 py-2 text-[10px] text-muted-foreground">
-																		No matching catalog items found.
+																		{picker.status}
 																	</div>
 																) : (
 																	pickerResults.map((p) => (

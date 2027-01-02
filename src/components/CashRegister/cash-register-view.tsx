@@ -28,7 +28,14 @@ import {
 	Landmark,
 } from "lucide-react";
 
+import { ReportPager } from "@/components/report-pager"
+import { flushSync } from "react-dom"
+
+type Section = "entries" | "sessions" | "bank" | "online"
 export interface CashRegisterData {
+	pagination?:Record<Section,{page:number;totalCount:number;totalPages:number}>
+	billCount?:number
+	recoveryCount?:number
 	branchId: string;
 	registerDate: string;
 	branches: { id: string; name: string; shortName: string }[];
@@ -164,17 +171,23 @@ export function CashRegisterView() {
 	const [downloadingPdfKey, setDownloadingPdfKey] = useState<string | null>(null);
 	const [notice, setNotice] = useState<{ type: "success" | "error"; text: string } | null>(null);
 
-	const loadRegister = async () => {
+	const loadRegister = async (section?:Section,page=1) => {
+		const params = new URLSearchParams({branchId,date:registerDate})
+		if(section && data?.pagination){
+			for(const [name,info] of Object.entries(data.pagination)) params.set(name,String(info.page))
+			params.set(section,String(page))
+		}
 		const version = ++loadVersion.current;
 		setIsLoading(true);
 		try {
 			const res = await fetch(
-				`/api/cash-register?branchId=${encodeURIComponent(branchId)}&date=${encodeURIComponent(registerDate)}`
+				"/api/cash-register?"+params
 			);
 			const json = await res.json();
 			if (version !== loadVersion.current) return;
 			if (!res.ok || !json.success || !json.data) throw new Error(json.error || "Could not load register");
 			if (json.success && json.data) {
+				if(section){ setData(json.data); return }
 				setCloseNotes(json.data.session?.status === "Closed" ? json.data.session.notes || "" : "");
 				setData(json.data);
 				setOpeningInput(String(json.data.summary.openingCash ?? 0));
@@ -457,13 +470,28 @@ export function CashRegisterView() {
 		doc.save(`Day-End-Cash-Register-${safeBranch}-${reg.registerDate}${version ? "-closing-" + version : ""}.pdf`);
 	};
 
+	const pager = (key:Section) => <ReportPager label={"Register "+key} info={data?.pagination?.[key]} onChange={p=>void loadRegister(key,p)}/>
+	const fullDay = async () => {
+		const response=await fetch("/api/cash-register?export=1&date="+encodeURIComponent(registerDate))
+		if(!response.ok) throw Error("Unable to load full register")
+		return (await response.json()).data as CashRegisterData
+	}
+	const printDay = async () => {
+		const version=loadVersion.current
+		try {
+			const full=await fullDay()
+			if(version!==loadVersion.current) return
+			flushSync(()=>setData(full))
+			try {window.print()} finally {setData(data)}
+		} catch {setNotice({type:"error",text:"Could not print the register."})}
+	}
 	const handleDownloadCurrentPdf = async () => {
 		if (!data) return;
 		setDownloadingPdfKey("current");
 		try {
 			const branchName =
 				data.branches.find((b) => b.id === branchId)?.name || branchId;
-			await generateCashRegisterPdf(data, branchName);
+			await generateCashRegisterPdf(await fullDay(), branchName);
 		} catch (err: any) {
 			setNotice({ type: "error", text: err?.message || "Failed to generate PDF" });
 		} finally {
@@ -480,7 +508,7 @@ export function CashRegisterView() {
 		setDownloadingPdfKey(sessionId);
 		try {
 			const res = await fetch(
-				`/api/cash-register?branchId=${encodeURIComponent(sessionBranchId)}&date=${encodeURIComponent(sessionDate)}`
+				`/api/cash-register?export=1&branchId=${encodeURIComponent(sessionBranchId)}&date=${encodeURIComponent(sessionDate)}`
 			);
 			const json = await res.json();
 			if (!res.ok || !json.success) {
@@ -552,7 +580,7 @@ export function CashRegisterView() {
 						type="button"
 						variant="outline"
 						size="sm"
-						onClick={loadRegister}
+						onClick={()=>void loadRegister()}
 						className="h-8 text-xs gap-1.5 cursor-pointer"
 					>
 						<RefreshCw className="size-3.5" />
@@ -579,7 +607,7 @@ export function CashRegisterView() {
 						type="button"
 						variant="outline"
 						size="sm"
-						onClick={() => window.print()}
+						onClick={printDay}
 						className="h-8 text-xs gap-1.5 cursor-pointer print:hidden"
 					>
 						<Printer className="size-3.5" />
@@ -666,7 +694,7 @@ export function CashRegisterView() {
 								Rs. {summary.cashSales.toLocaleString()}
 							</div>
 							<span className="text-[10px] text-muted-foreground">
-								{data?.cashOrders.length || 0} bills (Counter POS)
+								{data?.billCount ?? data?.cashOrders.length ?? 0} bills (Counter POS)
 							</span>
 						</div>
 
@@ -676,7 +704,7 @@ export function CashRegisterView() {
 								Rs. {summary.cashRecoveries.toLocaleString()}
 							</div>
 							<span className="text-[10px] text-muted-foreground">
-								{data?.cashRecoveries.length || 0} khata receipts
+								{data?.recoveryCount ?? data?.cashRecoveries.length ?? 0} khata receipts
 							</span>
 						</div>
 
@@ -846,8 +874,8 @@ export function CashRegisterView() {
 								{paymentSource === "Online / Bank" ? "Record Bank Entry" : "Record Entry"}
 							</Button>
 
-							{/* Entries List */}
-							<div className="border-t pt-3 space-y-2 max-h-48 overflow-y-auto">
+							{pager("entries")}
+							<div className="border-t pt-3 space-y-2 max-h-48 overflow-y-auto print:max-h-none print:overflow-visible">
 								{(data?.entries || []).length === 0 ? (
 									<p className="text-xs text-muted-foreground text-center py-3">
 										No manual expenses or adjustments for {registerDate}.
@@ -975,7 +1003,8 @@ export function CashRegisterView() {
 											Rs. {(summary.vendorOnlinePaid || 0).toLocaleString()}
 										</span>
 									</div>
-									<div className="divide-y max-h-56 overflow-y-auto">
+									<div className="divide-y max-h-56 overflow-y-auto print:max-h-none print:overflow-visible">
+										{pager("online")}
 										{data?.vendorOnlinePayments?.map((v) => (
 											<div key={v.id} className="px-4 py-2.5 flex items-center justify-between text-xs gap-2">
 												<div className="min-w-0">
@@ -1003,7 +1032,8 @@ export function CashRegisterView() {
 											-Rs. {(summary.bankExpenses || 0).toLocaleString()}
 										</span>
 									</div>
-									<div className="divide-y max-h-56 overflow-y-auto">
+									<div className="divide-y max-h-56 overflow-y-auto print:max-h-none print:overflow-visible">
+										{pager("bank")}
 										{data?.bankAdjustments?.map((b) => (
 											<div key={b.id} className="px-4 py-2.5 flex items-center justify-between text-xs gap-2">
 												<div className="min-w-0">
@@ -1101,6 +1131,7 @@ export function CashRegisterView() {
 									)}
 								</tbody>
 							</table>
+							{pager("sessions")}
 						</div>
 					</div>
 				</>

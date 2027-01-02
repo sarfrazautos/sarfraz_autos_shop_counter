@@ -15,14 +15,19 @@ import {
 } from "lucide-react";
 import { VendorTable } from "./vendor-table";
 import { VendorModal } from "./vendor-modal";
+import { ReportPager } from "@/components/report-pager"
+import { useVendorList } from "./use-vendor-statement"
 import { VendorLedgerModal } from "./vendor-ledger-modal";
 import { VendorDeleteDialog } from "./vendor-delete-dialog";
 import type { VendorProfile } from "./types";
 import Link from "next/link";
 
 export function VendorView() {
-	const [vendors, setVendors] = useState<VendorProfile[]>([]);
-	const [isLoading, setIsLoading] = useState(true);
+	const [page, setPage] = useState(1)
+	const [term, setTerm] = useState("")
+	const list = useVendorList(term, page)
+	const { vendors = [], totalPayable = 0 } = list.data ?? {}
+	const isLoading = list.isLoading
 	const [searchQuery, setSearchQuery] = useState("");
 
 	// Modals
@@ -36,27 +41,14 @@ export function VendorView() {
 	const [isDeleting, setIsDeleting] = useState(false);
 	const [deleteError, setDeleteError] = useState<string | null>(null);
 
-	const fetchVendors = async () => {
-		setIsLoading(true);
-		try {
-			const res = await fetch(`/api/vendors?all=true&search=${encodeURIComponent(searchQuery)}`);
-			const data = await res.json();
-			if (data.vendors) {
-				setVendors(data.vendors);
-			}
-		} catch (err) {
-			console.error("Failed to fetch vendors:", err);
-		} finally {
-			setIsLoading(false);
-		}
-	};
-
+	const fetchVendors = () => list.refetch()
 	useEffect(() => {
 		const timer = setTimeout(() => {
-			fetchVendors();
-		}, 300);
-		return () => clearTimeout(timer);
-	}, [searchQuery]);
+			setTerm(searchQuery)
+			setPage(1)
+		}, 300)
+		return () => clearTimeout(timer)
+	}, [searchQuery])
 
 	const handleSaveVendor = async (vendorData: Partial<VendorProfile>) => {
 		if (vendorToEdit) {
@@ -97,8 +89,6 @@ export function VendorView() {
 			setIsDeleting(false);
 		}
 	};
-
-	const totalPayable = vendors.reduce((sum, v) => sum + (v.currentBalance || 0), 0);
 
 	return (
 		<div className="space-y-6">
@@ -149,7 +139,7 @@ export function VendorView() {
 						<Users className="size-4 text-primary" />
 					</div>
 					<div className="font-mono font-black text-2xl text-foreground">
-						{vendors.length}
+						{list.data?.pagination.totalCount ?? "—"}
 					</div>
 					<p className="text-[11px] text-muted-foreground">Active supply partners</p>
 				</div>
@@ -161,7 +151,7 @@ export function VendorView() {
 						<DollarSign className="size-4 text-rose-500" />
 					</div>
 					<div className="font-mono font-black text-2xl text-rose-600 dark:text-rose-400">
-						Rs. {totalPayable.toLocaleString()}
+						Rs. {list.data ? totalPayable.toLocaleString() : "—"}
 					</div>
 					<p className="text-[11px] text-muted-foreground">
 						Amount owed across all supplier khatas
@@ -212,6 +202,7 @@ export function VendorView() {
 
 			{/* Vendor Table Card */}
 			<div className="rounded-2xl border bg-card shadow-xs overflow-hidden">
+				{list.isError && <p role="alert">Unable to load vendors</p>}
 				<VendorTable
 					vendors={vendors}
 					isLoading={isLoading}
@@ -228,6 +219,7 @@ export function VendorView() {
 						setVendorToDelete(v);
 					}}
 				/>
+				<ReportPager label="Vendors" info={list.data?.pagination} onChange={setPage} />
 			</div>
 
 			{/* Delete Vendor Confirmation Dialog */}
@@ -254,7 +246,7 @@ export function VendorView() {
 			/>
 
 			{/* Vendor Khata Ledger Modal */}
-			<VendorLedgerModal
+			<VendorLedgerModal key={isLedgerOpen ? selectedVendorForLedger?.id : "closed"}
 				vendor={selectedVendorForLedger}
 				isOpen={isLedgerOpen}
 				onClose={() => {

@@ -1,7 +1,8 @@
 "use client";
 import { submitOnce } from "@/lib/api/submit-once";
 
-import React, { useState, useEffect, useMemo, useRef } from "react";
+import { useCatalogSearch, matchingCatalog } from "@/components/Products/catalog-page"
+import React, { useState, useMemo, useRef } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { queryKeys } from "@/lib/query-keys";
 import { Button } from "@/components/ui/button";
@@ -98,7 +99,7 @@ export function BranchTransfersView() {
 	const fileInputRef = useRef<HTMLInputElement>(null);
 
 	const [activeTab, setActiveTab] = useState<"send" | "receive">("send");
-	const [products, setProducts] = useState<ProductItem[]>([]);
+
 	const [transfers, setTransfers] = useState<BranchTransferRecord[]>([]);
 	const [isLoadingHistory, setIsLoadingHistory] = useState(false);
 	const [hasLoadedHistory, setHasLoadedHistory] = useState(false);
@@ -106,7 +107,7 @@ export function BranchTransfersView() {
 	const [historyTotalPages, setHistoryTotalPages] = useState(1);
 	const [historyTotalCount, setHistoryTotalCount] = useState(0);
 	const [isSubmitting, setIsSubmitting] = useState(false);
-	const HISTORY_PAGE_SIZE = 12;
+	const HISTORY_PAGE_SIZE = 25;
 
 	const getPaginationItems = (current: number, total: number): (number | "ellipsis")[] => {
 		if (total <= 7) return Array.from({ length: total }, (_, i) => i + 1);
@@ -138,16 +139,6 @@ export function BranchTransfersView() {
 	const [importItems, setImportItems] = useState<ReceivePreviewItem[]>([]);
 	const [isParsingExcel, setIsParsingExcel] = useState(false);
 
-	const fetchProductsOnly = async () => {
-		try {
-			const pRes = await fetch("/api/products?all=true").then((r) => r.json());
-			const pList = pRes.data || pRes.products;
-			if (Array.isArray(pList)) setProducts(pList);
-		} catch {
-			toast.error("Failed to load products");
-		}
-	};
-
 	const fetchHistory = async (targetPage = historyPage) => {
 		setIsLoadingHistory(true);
 		try {
@@ -173,26 +164,8 @@ export function BranchTransfersView() {
 		}
 	};
 
-	useEffect(() => {
-		fetchProductsOnly();
-	}, []);
-
-	// Multi-word token search (matches Counter POS & Sale Returns)
-	const matchingProducts = useMemo(() => {
-		const term = productSearch.trim().toLowerCase();
-		if (!term) return [];
-		const tokens = term.split(/\s+/).filter(Boolean);
-		return products
-			.filter((p) => {
-				const haystack = `${p.name} ${p.sku} ${p.bikeModel}`.toLowerCase();
-				return tokens.every((t) => haystack.includes(t));
-			})
-			.slice(0, 12);
-	}, [products, productSearch]);
-
-	const productsBySku = useMemo(() => {
-		return new Map(products.map((p) => [p.sku.trim().toLowerCase(), p]));
-	}, [products]);
+	const lookup = useCatalogSearch(productSearch)
+	const matchingProducts = lookup.items
 
 	const addProductToCart = (p: ProductItem) => {
 		setCart((prev) => {
@@ -258,7 +231,7 @@ export function BranchTransfersView() {
 			setCart([]);
 			setSendRemarks("");
 			await queryClient.invalidateQueries({ queryKey: queryKeys.products.all });
-			await fetchProductsOnly();
+
 			await fetchHistory(1);
 		} catch (err) {
 			toast.error(err instanceof Error ? err.message : "Failed to send stock transfer");
@@ -399,6 +372,7 @@ export function BranchTransfersView() {
 			let destination = "";
 			let detectedNotes = "";
 
+			const productsBySku = await matchingCatalog("sku",rows.map(r=>String(r["SKU"] ?? r["sku"] ?? r["Item Code"] ?? "").trim()))
 			const parsed: ReceivePreviewItem[] = [];
 			for (const r of rows) {
 				const sku = String(r["SKU"] ?? r["sku"] ?? r["Item Code"] ?? "").trim();
@@ -494,7 +468,7 @@ export function BranchTransfersView() {
 			setImportRemarks("");
 			if (fileInputRef.current) fileInputRef.current.value = "";
 			await queryClient.invalidateQueries({ queryKey: queryKeys.products.all });
-			await fetchProductsOnly();
+
 			await fetchHistory(1);
 		} catch (err) {
 			toast.error(err instanceof Error ? err.message : "Failed to import stock transfer");
@@ -556,7 +530,7 @@ export function BranchTransfersView() {
 										size="icon"
 										aria-label="Refresh"
 										onClick={() => {
-											fetchProductsOnly();
+											void queryClient.invalidateQueries({queryKey:queryKeys.products.all});
 											if (hasLoadedHistory) fetchHistory();
 										}}
 										className="size-8 cursor-pointer"
@@ -584,6 +558,7 @@ export function BranchTransfersView() {
 								onChange={(e) => setProductSearch(e.target.value)}
 								className="h-10 pl-9 text-xs"
 							/>
+							{lookup.status}
 							{matchingProducts.length > 0 && (
 								<div className="absolute z-20 left-0 right-0 mt-1 rounded-xl border bg-popover shadow-lg max-h-72 overflow-y-auto divide-y">
 									{matchingProducts.map((p) => (
@@ -611,6 +586,7 @@ export function BranchTransfersView() {
 											</div>
 										</button>
 									))}
+									{lookup.pager}
 								</div>
 							)}
 						</div>

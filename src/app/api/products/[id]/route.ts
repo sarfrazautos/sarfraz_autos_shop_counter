@@ -10,7 +10,8 @@ import {
   purchaseItems,
   purchases,
 } from '@/schema';
-import { desc, eq } from 'drizzle-orm';
+import { pagination, pageNumber } from "@/lib/report-page"
+import { sql, ne, and, desc, eq } from 'drizzle-orm';
 
 export async function GET(
   _req: NextRequest,
@@ -35,8 +36,19 @@ export async function GET(
     }
 
 
-    // Fetch Party-wise Sales History & Vendor Purchase History dynamically
-    const [salesRows, purchaseRows] = await Promise.all([
+    const paramsQuery = new URL(_req.url).searchParams
+    const salesFilter = and(eq(orderItems.productId,id),ne(orders.orderStatus,'Cancelled'))
+    const purchaseFilter = eq(purchaseItems.productId,id)
+    const [[sold],[bought]] = await Promise.all([
+      db.select({n:sql`count(*)`,qty:sql`sum(${orderItems.quantity})`,free:sql`sum(${orderItems.freeQuantity})`,amount:sql`sum(${orderItems.lineTotal})`})
+        .from(orderItems).innerJoin(orders,eq(orderItems.orderId,orders.id)).where(salesFilter),
+      db.select({n:sql`count(*)`,qty:sql`sum(${purchaseItems.quantity})`,free:sql`sum(${purchaseItems.freeQuantity})`,amount:sql`sum(${purchaseItems.lineTotal})`,
+        latest:sql`(select i.purchase_rate from purchase_items i join purchases p on p.id=i.purchase_id where i.product_id=${id} order by p.purchase_date desc,i.id desc limit 1)`})
+        .from(purchaseItems).innerJoin(purchases,eq(purchaseItems.purchaseId,purchases.id)).where(purchaseFilter)
+    ])
+    const salesPage = pagination(pageNumber(paramsQuery.get("salesPage")),Number(sold.n))
+    const purchasePage = pagination(pageNumber(paramsQuery.get("purchasePage")),Number(bought.n))
+    const [activeSales,purchaseRows] = await Promise.all([
       db
         .select({
           id: orderItems.id,
@@ -55,9 +67,9 @@ export async function GET(
         })
         .from(orderItems)
         .innerJoin(orders, eq(orderItems.orderId, orders.id))
-        .where(eq(orderItems.productId, id))
-        .orderBy(desc(orders.createdAt))
-        .limit(100),
+        .where(salesFilter)
+        .orderBy(desc(orders.createdAt),desc(orderItems.id))
+        .limit(25).offset((salesPage.page-1)*25),
       db
         .select({
           id: purchaseItems.id,
@@ -74,19 +86,10 @@ export async function GET(
         })
         .from(purchaseItems)
         .innerJoin(purchases, eq(purchaseItems.purchaseId, purchases.id))
-        .where(eq(purchaseItems.productId, id))
-        .orderBy(desc(purchases.purchaseDate))
-        .limit(100),
+        .where(purchaseFilter)
+        .orderBy(desc(purchases.purchaseDate),desc(purchaseItems.id))
+        .limit(25).offset((purchasePage.page-1)*25),
     ]);
-
-    const activeSales = salesRows.filter((s) => s.orderStatus !== 'Cancelled');
-    const totalSoldQty = activeSales.reduce((s, r) => s + Number(r.quantity || 0), 0);
-    const totalSoldFreeQty = activeSales.reduce((s, r) => s + Number(r.freeQuantity || 0), 0);
-    const totalSalesAmount = activeSales.reduce((s, r) => s + Number(r.lineTotal || 0), 0);
-
-    const totalPurchasedQty = purchaseRows.reduce((s, r) => s + Number(r.quantity || 0), 0);
-    const totalPurchasedFreeQty = purchaseRows.reduce((s, r) => s + Number(r.freeQuantity || 0), 0);
-    const totalPurchaseAmount = purchaseRows.reduce((s, r) => s + Number(r.lineTotal || 0), 0);
 
     return NextResponse.json({
       success: true,
@@ -107,15 +110,12 @@ export async function GET(
         imageUrl: prod.imageUrl || '/logo.png',
         status: prod.totalStock <= 0 ? 'Out of Stock' : prod.totalStock <= prod.lowStockThreshold ? 'Low Stock' : 'In Stock',
         isFixedRate: Boolean(prod.isFixedRate),
+        salesPage, purchasePage,
         historySummary: {
-          totalSoldQty,
-          totalSoldFreeQty,
-          totalSalesAmount,
-          salesCount: activeSales.length,
-          totalPurchasedQty,
-          totalPurchasedFreeQty,
-          totalPurchaseAmount,
-          purchasesCount: purchaseRows.length,
+          totalSoldQty:Number(sold.qty), totalSoldFreeQty:Number(sold.free), totalSalesAmount:Number(sold.amount),
+          salesCount:salesPage.totalCount, latestRate:Number(bought.latest ?? prod.costPrice),
+          totalPurchasedQty:Number(bought.qty), totalPurchasedFreeQty:Number(bought.free), totalPurchaseAmount:Number(bought.amount),
+          purchasesCount:purchasePage.totalCount,
         },
         salesHistory: activeSales.map((s) => ({
           id: s.id,

@@ -2,9 +2,45 @@ import { financialChange } from '@/lib/financial-history';
 import { requireAdmin, requirePermission } from '@/lib/session';
 import { NextRequest, NextResponse } from 'next/server';
 import { db } from '@/db';
-import { invoiceBalances, money } from '@/lib/courier-amounts';
-import { courierPaymentAllocations, couriers, courierLedgerTransactions } from '@/schema';
-import { eq, desc } from 'drizzle-orm';
+import { pageNumber, pagination } from '@/lib/report-page';
+import { couriers } from '@/schema';
+import { eq, desc, sql } from 'drizzle-orm';
+
+async function courierHistory(id: string, page: number, unpaid: boolean) {
+  const { rows: [result] } = await db.execute(sql`
+    with entries as (
+      select * from courier_ledger_transactions where courier_id=${id}
+    ), dispatches as (
+      select id,net_amount from entries where transaction_type='COD_DISPATCH'
+    ), payments as (
+      select a.dispatch_id,sum(a.amount) paid from courier_payment_allocations a
+        join dispatches d on d.id=a.dispatch_id group by a.dispatch_id
+    ), refunds as (
+      select original_transaction_id,sum(net_amount) adjustment from entries where transaction_type='COD_RETURN'
+      group by original_transaction_id
+    ), invoices as (
+      select d.id,coalesce(paid,0) paid, d.net_amount+coalesce(adjustment,0)-coalesce(paid,0) due
+      from dispatches d left join payments on dispatch_id=d.id left join refunds on original_transaction_id=d.id
+    ), matching as (
+      select t.id,t.transaction_date,coalesce(i.paid,0) paid,coalesce(i.due,0) due
+      from entries t left join invoices i on t.id=i.id where not ${unpaid}::boolean or i.due>0
+    ), visible as (
+      select * from matching order by transaction_date desc,id desc limit 25
+      offset (select least(${page-1},greatest(0,(count(*)-1)/25))*25 from matching)
+    ), items as (
+      select t.id,courier_id "courierId",order_id "orderId",invoice_number "invoiceNumber",transaction_type "transactionType",
+        gross_amount "grossAmount",deduction_percent "deductionPercent",deduction_amount "deductionAmount",
+        net_amount "netAmount",running_balance "runningBalance",bank_account_name "bankAccountName",description,
+        t.transaction_date at time zone 'UTC' "transactionDate",paid,due,
+        (select string_agg(d.invoice_number||' Rs. '||a.amount,', ' order by d.id)
+          from courier_payment_allocations a join courier_ledger_transactions d on d.id=a.dispatch_id
+          where a.settlement_id=t.id and d.courier_id=t.courier_id) applied
+      from visible v join courier_ledger_transactions t on v.id=t.id order by v.transaction_date desc,v.id desc
+    )
+    select (select count(*) from matching) n,(select json_agg(i) from items i) items
+  `);
+  return NextResponse.json({ success: true, data: result.items ?? [], pagination: pagination(page, Number(result.n)) });
+}
 
 export async function GET(req: NextRequest) {
   try {
@@ -15,71 +51,34 @@ export async function GET(req: NextRequest) {
     const { searchParams } = new URL(req.url);
     const activeOnly = searchParams.get('active') === 'true';
 
-    const rows = await db.query.couriers.findMany({
-      where: activeOnly ? eq(couriers.isActive, true) : undefined,
-      orderBy: [desc(couriers.createdAt)],
-      with: isAdmin
-        ? {
-            transactions: {
-              orderBy: [desc(courierLedgerTransactions.transactionDate)],
-            },
-          }
-        : undefined,
-    });
-
-    const allocations = isAdmin ? await db.select().from(courierPaymentAllocations) : [];
-    const bySettlement = new Map<string, typeof allocations>();
-    for (const row of allocations) {
-      const group = bySettlement.get(row.settlementId) ?? [];
-      group.push(row);
-      bySettlement.set(row.settlementId, group);
+    if (!isAdmin || activeOnly) {
+      const choices = await db.select({
+        id: couriers.id, name: couriers.name, isActive: couriers.isActive,
+        defaultDeductionPercent: couriers.defaultDeductionPercent,
+      }).from(couriers).where(activeOnly ? eq(couriers.isActive, true) : undefined)
+        .orderBy(desc(couriers.createdAt), couriers.id);
+      return NextResponse.json({ success: true, data: choices.map(c => ({
+        ...c, defaultDeductionPercent: Number(c.defaultDeductionPercent),
+      })) });
     }
-    const formatted = rows.map((c) => {
-      if (!isAdmin) {
-        return {
-          id: c.id,
-          name: c.name,
-          defaultDeductionPercent: Number(c.defaultDeductionPercent || 0),
-          isActive: c.isActive,
-        };
-      }
-      const cWithTx = c as typeof c & { transactions?: (typeof courierLedgerTransactions.$inferSelect)[] };
-      const entries = cWithTx.transactions ?? [];
-      const balances = invoiceBalances(entries, allocations);
-      const labels = new Map(entries.map(t => [t.id, t.invoiceNumber]));
-      return {
-        id: c.id,
-        name: c.name,
-        contactPhone: c.contactPhone || '',
-        defaultDeductionPercent: Number(c.defaultDeductionPercent || 0),
-        currentBalance: Number(c.currentBalance || 0),
-        isActive: c.isActive,
-        notes: c.notes || '',
-        createdAt: c.createdAt,
-        transactions: (cWithTx.transactions || []).map((tx) => ({
-          id: tx.id,
-          due: Number(money(balances.get(tx.id)?.due ?? 0)),
-          paid: Number(money(balances.get(tx.id)?.paid ?? 0)),
-          applied: bySettlement.get(tx.id)?.map(a => labels.get(a.dispatchId) + ' Rs. ' + a.amount).join(', '),
-          courierId: tx.courierId,
-          orderId: tx.orderId,
-          invoiceNumber: tx.invoiceNumber,
-          transactionType: tx.transactionType,
-          grossAmount: Number(tx.grossAmount || 0),
-          deductionPercent: Number(tx.deductionPercent || 0),
-          deductionAmount: Number(tx.deductionAmount || 0),
-          netAmount: Number(tx.netAmount || 0),
-          runningBalance: Number(tx.runningBalance || 0),
-          bankAccountName: tx.bankAccountName || '',
-          description: tx.description,
-          transactionDate: tx.transactionDate,
-        })),
-      };
-    });
 
+    const page = pageNumber(searchParams.get('page'));
+    const id = searchParams.get('courierId');
+    if (id) return await courierHistory(id, page, searchParams.get('unpaid') === 'true');
+
+    const { rows: [totals] } = await db.execute(sql`
+      select count(*) n,sum(current_balance) balance,
+        (select sum(deduction_amount) from courier_ledger_transactions) deductions from couriers
+    `);
+    const info = pagination(page, Number(totals.n));
+    const rows = await db.select().from(couriers).orderBy(desc(couriers.createdAt), couriers.id)
+      .limit(info.pageSize).offset((info.page-1)*info.pageSize);
     return NextResponse.json({
-      success: true,
-      data: formatted,
+      success: true, pagination: info, totalReceivable: Number(totals.balance), totalDeductedAll: Number(totals.deductions),
+      data: rows.map(c => ({
+        ...c, contactPhone: c.contactPhone || '', notes: c.notes || '',
+        defaultDeductionPercent: Number(c.defaultDeductionPercent), currentBalance: Number(c.currentBalance),
+      })),
     });
   } catch (error: unknown) {
     console.error('GET /api/couriers error:', error);

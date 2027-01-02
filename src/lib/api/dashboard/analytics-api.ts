@@ -1,10 +1,12 @@
 export interface DashboardAnalyticsData {
   periodDays: number;
-  dailyRevenue: { date: string; salesRevenue: number; rawSalesPKR: number }[];
+  dailyRevenue: { date: string; salesRevenue: number; rawSalesPKR: number; invoices: number }[];
   salesByOrderType: { name: string; share: number; color: string; count: number; total: number }[];
   branchPerformance: { branch: string; sales: number; orders: number }[];
   topBikeModels: { model: string; partsSold: number }[];
-  summary: { totalSalesPKR: number; totalOrders: number; totalUnitsSold?: number };
+  inventory: { products: number; low: number };
+  recent: { invoice: string; customer: string; amount: number; date: string; status: string }[];
+  summary: { totalSalesPKR: number; totalOrders: number; totalUnitsSold: number };
 }
 
 export async function fetchDashboardAnalytics(days: number = 30): Promise<{

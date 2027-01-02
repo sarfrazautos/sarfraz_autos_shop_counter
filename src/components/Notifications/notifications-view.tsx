@@ -1,5 +1,7 @@
 "use client";
 
+import { purchasePages } from "@/lib/api/purchase-pages"
+import { ReportPager } from "@/components/report-pager"
 import { SHOP_LABEL } from "@/lib/branch-config";
 import { useState, useEffect } from "react";
 import Link from "next/link";
@@ -39,6 +41,7 @@ import { Input } from "@/components/ui/input";
 import { toast } from "@/components/ui/toast";
 
 interface LiveStockAlert {
+	queued?:boolean;
 	id: string;
 	productId: string;
 	productName: string;
@@ -114,17 +117,17 @@ export function NotificationsView() {
 		queryFn: () => fetchNotifications(filters),
 		staleTime: 180000,
 	});
+	const [queuePage,setQueuePage]=useState(1)
 	const queue = useQuery({
-		queryKey: ["reorder-list"],
-		queryFn: async (): Promise<{data: ReorderQueueItem[]}> => {
-			const res = await fetch("/api/reorder-list");
+		queryKey: ["reorder-list",queuePage],
+		queryFn: async (): Promise<{data: ReorderQueueItem[]; pagination:{page:number;totalPages:number;totalCount:number}}> => {
+			const res = await fetch("/api/reorder-list?page="+queuePage);
 			if (!res.ok) throw Error("Could not load reorder list");
 			return res.json();
 		},
 		staleTime: 30000,
 	});
 	const reorderList = queue.data?.data ?? [];
-	const reorderKeySet = new Set(reorderList.map(r => `${r.productId}:${r.branchId}`));
 	const notifData = inbox.data;
 	const notifications = notifData?.data ?? [];
 	const unreadCount = notifData?.unreadCount;
@@ -180,6 +183,7 @@ export function NotificationsView() {
 			if (!res.ok || !json.success) throw Error("Reorder failed");
 			if (res.ok && json.success) {
 				queryClient.invalidateQueries({ queryKey: ["reorder-list"] });
+				void inbox.refetch();
 				toast.add({
 					title: json.alreadyQueued ? "Already in Reorder List" : "Added to Vendor Reorder",
 					description: json.message,
@@ -200,15 +204,18 @@ export function NotificationsView() {
 		});
 		if (!res.ok) throw Error("Reorder failed");
 		await queryClient.invalidateQueries({ queryKey: ["reorder-list"] });
+		void inbox.refetch();
 	};
 
 	const handleRemoveReorderItem = async (id: string) => {
 		const res = await fetch(`/api/reorder-list?id=${encodeURIComponent(id)}`, { method: "DELETE" });
 		if (!res.ok) throw Error("Reorder failed");
 		await queryClient.invalidateQueries({ queryKey: ["reorder-list"] });
+		void inbox.refetch();
 	};
 
 	const handleCopyReorderForVendor = async () => {
+		const reorderList = await purchasePages<ReorderQueueItem>("/api/reorder-list")
 		const lines = reorderList.map(
 			(item, i) => `${i + 1}. ${item.productName} (${item.sku}) — Qty: ${item.requestedQty} ${item.unit} [${item.branchShortName}]`
 		);
@@ -218,7 +225,7 @@ export function NotificationsView() {
 	};
 
 	const counts: Partial<Record<Section, number | undefined>> = {
-		unread: unreadCount, stock: notifData ? stockAlerts.length : undefined, reorder: queue.data?.data.length,
+		unread: unreadCount, stock: notifData ? stockAlerts.length : undefined, reorder: queue.data?.pagination.totalCount,
 	};
 	const active = reorder ? queue : inbox;
 	const empty = reorder ? !reorderList.length : stock ? !stockAlerts.length : !notifications.length;
@@ -315,7 +322,7 @@ export function NotificationsView() {
 								</div>
 							</li>
 						)) : stock ? stockAlerts.map(s=>{
-							const queued = reorderKeySet.has(`${s.productId}:${s.branchId}`);
+							const queued = s.queued;
 							return <li key={s.id} className="flex flex-wrap items-center justify-between gap-3 p-4">
 								<ProductDetails product={s} />
 								<div className="flex flex-wrap items-center gap-4 text-xs tabular-nums">
@@ -369,6 +376,7 @@ export function NotificationsView() {
 						})}
 					</ul>
 				)}
+				{reorder && <ReportPager label="Reorder list" info={queue.data?.pagination} onChange={setQueuePage}/>}
 				{!stock && !reorder && pages != null && pages>1 && <footer className="flex flex-wrap items-center justify-between gap-3 border-t p-4 text-xs text-muted-foreground">
 					<span>Page {page} of {pages} · {notifData?.pagination.totalCount} notifications</span>
 					<div className="flex gap-2">

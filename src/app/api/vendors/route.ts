@@ -11,7 +11,7 @@ export async function GET(req: NextRequest) {
     if (authCheck.errorResponse) return authCheck.errorResponse;
 
     const { searchParams } = new URL(req.url);
-    const page = Math.max(1, parseInt(searchParams.get('page') || '1', 10) || 1);
+    const requestedPage = Math.max(1, parseInt(searchParams.get('page') || '1', 10) || 1);
     const allParam = searchParams.get('all') === 'true';
     const limitParam = parseInt(searchParams.get('limit') || '0', 10) || 0;
     const pageSize = allParam
@@ -19,7 +19,6 @@ export async function GET(req: NextRequest) {
       : limitParam > 0
       ? Math.min(1000, limitParam)
       : 12;
-    const offset = allParam ? 0 : (page - 1) * pageSize;
 
     const search = searchParams.get('search')?.trim();
     const city = searchParams.get('city');
@@ -44,18 +43,21 @@ export async function GET(req: NextRequest) {
     const whereClause = conditions.length > 0 ? and(...conditions) : undefined;
 
     const countResult = await db
-      .select({ count: sql<number>`count(*)` })
+      .select({ count: sql<number>`count(*)`, payable: sql<string>`sum(${vendors.currentBalance})` })
       .from(vendors)
       .where(whereClause);
 
     const totalCount = Number(countResult[0]?.count || 0);
     const totalPages = Math.ceil(totalCount / pageSize);
 
+    const page = allParam ? 1 : Math.min(requestedPage, totalPages || 1);
+    const offset = (page - 1) * pageSize;
+
     const rows = await db
       .select()
       .from(vendors)
       .where(whereClause)
-      .orderBy(desc(vendors.createdAt))
+      .orderBy(desc(vendors.createdAt), vendors.id)
       .limit(pageSize)
       .offset(offset);
 
@@ -75,6 +77,7 @@ export async function GET(req: NextRequest) {
 
     return NextResponse.json({
       vendors: formatted,
+      totalPayable: Number(countResult[0]?.payable ?? 0),
       pagination: {
         page,
         pageSize,

@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
-import { sql } from "drizzle-orm";
+import { pageNumber,pagination } from "@/lib/report-page"
+import { sql, type SQL } from "drizzle-orm";
 import { db } from "@/db";
 import { requireMasterAdmin } from "@/lib/session";
 import { getTodayPktDateString } from "@/lib/date-utils";
@@ -54,6 +55,28 @@ with sales as (
   where ${byBill ? sql`o.invoice_number in (${ids})` : range("r.return_date")}
   group by r.id,o.invoice_number
 )`;
+  async function report(query:SQL,order:SQL,daily=false) {
+    const page=pageNumber(params.get("page"))
+    const headers={"Cache-Control":"private, no-store"}
+    if(byBill || !params.has("page")) {
+      const result=await db.execute(sql`${query} order by ${order} limit ${byBill ? 100 : 25}`)
+      return NextResponse.json(result.rows,{headers})
+    }
+    const totals=daily && !params.has("export") ? sql`,
+      (select json_build_object('bills',sum(bills),'sales',sum(sales),'refunds',sum(refunds),
+        'fees',sum(fees),'expenses',sum(expenses),'cost',sum(cost),'missing',sum(missing),'profit',sum(profit))
+       from report) summary,
+      (select json_agg(json_build_object('label',label,'profit',profit) order by label desc) from report) chart` : sql.empty()
+    const {rows:[result]}=await db.execute(sql`
+      with report as (${query}), visible as (
+        select * from report order by ${order} limit 25
+        offset (select least(${page-1},greatest(0,(count(*)-1)/25))*25 from report)
+      )
+      select (select count(*) from report) n,(select json_agg(v) from visible v) items ${totals}
+    `)
+    return NextResponse.json({items:result.items??[],summary:result.summary,chart:result.chart,
+      pagination:pagination(page,Number(result.n))},{headers})
+  }
   const group = params.get("group");
   if (!byBill && (group === "customer" || group === "product")) {
     const dimensions = group === "customer" ? sql`
@@ -81,15 +104,14 @@ with sales as (
           from returns a join sale_returns r on a.id=r.id join sale_return_items i on i.return_id=a.id
         ) raw
       ) allocated`;
-    const grouped = await db.execute(sql`${events}, breakdown as (${dimensions})
+    return report(sql`${events}, breakdown as (${dimensions})
       select code,max(label) label,count(distinct id) filter(where bills=1)::int bills,round(sum(revenue),2) sales,
       0 refunds,round(sum(cost),2) cost,round(sum(fees),2) fees,0 expenses,
       count(*) filter(where missing)::int missing,
       case when not bool_or(missing) then round(sum(revenue-cost-fees),2) end profit
-      from breakdown group by code order by profit desc nulls last,code`);
-    return NextResponse.json(grouped.rows,{headers: {"Cache-Control": "private, no-store"}});
+      from breakdown group by code`,sql`profit desc nulls last,code`);
   }
-  const result = await db.execute(sql`${events}, activity as (
+  return report(sql`${events}, activity as (
   select day, invoice_number, sales, 0 refunded, cost, fees, 0 expenses, missing, lines, 1 bills from sales
   union all select day,invoice_number,0,refunded,cost,fees,0,missing,null,0 from returns
   ${byBill ? sql.empty() : sql`union all select s.register_date::date,null,0,0,0,0,e.amount,false,null,0
@@ -103,7 +125,5 @@ select ${byBill ? sql`invoice_number` : sql`day::text`} as label, sum(bills)::in
   sum(cost) cost,sum(fees) fees,sum(expenses) expenses,count(*) filter(where missing)::int missing,
   case when not bool_or(missing) then sum(sales-refunded-cost-fees-expenses) end profit,
   ${byBill ? sql`(jsonb_agg(lines) filter(where lines is not null))->0` : sql`null::jsonb`} as lines
-from activity group by 1 order by 1 desc
-  `);
-  return NextResponse.json(result.rows, {headers: {"Cache-Control": "private, no-store"}});
+from activity group by 1`,sql`label desc`,true);
 }

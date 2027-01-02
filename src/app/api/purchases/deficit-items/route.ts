@@ -8,7 +8,8 @@ import {
   purchases,
   purchaseItems,
 } from '@/schema';
-import { eq, and, ne, sql } from 'drizzle-orm';
+import { pageNumber, pagination } from "@/lib/report-page"
+import { and, eq, lt, ne, sql, inArray } from 'drizzle-orm';
 
 export async function GET(req: NextRequest) {
   try {
@@ -16,7 +17,11 @@ export async function GET(req: NextRequest) {
     if (authCheck.errorResponse) return authCheck.errorResponse;
 
     const branchId = 'main';
-    const allProducts = await db.query.products.findMany();
+    const where = lt(products.totalStock,0)
+    const [count] = await db.select({n:sql`count(*)`}).from(products).where(where)
+    const info = pagination(pageNumber(new URL(req.url).searchParams.get("page")), Number(count.n))
+    const pageProducts = await db.select().from(products).where(where).orderBy(products.name,products.id).limit(25).offset((info.page-1)*25)
+    const ids = pageProducts.map(p=>p.id)
 
     // 2. Aggregate total sold quantities per product in this branch (non-cancelled orders, including free bonus qty)
     const soldRows = await db
@@ -26,7 +31,7 @@ export async function GET(req: NextRequest) {
       })
       .from(orderItems)
       .innerJoin(orders, eq(orderItems.orderId, orders.id))
-      .where(ne(orders.orderStatus, 'Cancelled'))
+      .where(and(ne(orders.orderStatus, 'Cancelled'),inArray(orderItems.productId,ids)))
       .groupBy(orderItems.productId);
 
     const soldMap = new Map<string, number>();
@@ -42,36 +47,25 @@ export async function GET(req: NextRequest) {
       })
       .from(purchaseItems)
       .innerJoin(purchases, eq(purchaseItems.purchaseId, purchases.id))
-      .groupBy(purchaseItems.productId);
+      .where(inArray(purchaseItems.productId,ids)).groupBy(purchaseItems.productId);
 
     const purchasedMap = new Map<string, number>();
     for (const r of purchasedRows) {
       purchasedMap.set(r.productId, Number(r.totalPurchased || 0));
     }
 
-    // 4. Identify products with negative stock OR unpurchased sales deficit at 0 stock
-    const deficitItems = [];
-
-    for (const prod of allProducts) {
+    const deficitItems = pageProducts.map(prod => {
       const currentBranchStock = prod.totalStock;
       const totalSold = soldMap.get(prod.id) || 0;
       const totalPurchased = purchasedMap.get(prod.id) || 0;
-
-      let deficitQty = 0;
-      let reason: 'negative_stock' | 'unpurchased_sales' = 'negative_stock';
-
-      if (currentBranchStock < 0) {
-        deficitQty = Math.abs(currentBranchStock);
-        reason = 'negative_stock';
-      }
-
-      if (deficitQty > 0) {
-        const cost =
+      const deficitQty = Math.abs(currentBranchStock);
+              const cost =
           Number(prod.costPrice || 0) > 0
             ? Number(prod.costPrice)
             : Number((Number(prod.wholesalePrice || 0) * 0.85).toFixed(2));
-        deficitItems.push({
+        return {
           productId: prod.id,
+          isFixedRate: prod.isFixedRate,
           productName: prod.name,
           sku: prod.sku,
           bikeModel: prod.bikeModel,
@@ -79,22 +73,18 @@ export async function GET(req: NextRequest) {
           quantity: deficitQty,
           freeQuantity: 0,
           isNetScheme: false,
-          schemeNote:
-            reason === 'negative_stock'
-              ? `Minus Stock (${currentBranchStock})`
-              : `Sold (${totalSold}) vs Purchased (${totalPurchased})`,
+          schemeNote: `Minus Stock (${currentBranchStock})`,
           lineTotal: cost * deficitQty,
           currentBranchStock,
           totalSold,
           totalPurchased,
-        });
-      }
-    }
+        };
+    });
 
     return NextResponse.json({
       success: true,
       branchId,
-      count: deficitItems.length,
+      count: info.totalCount, pagination:info,
       items: deficitItems,
     });
   } catch (error: any) {

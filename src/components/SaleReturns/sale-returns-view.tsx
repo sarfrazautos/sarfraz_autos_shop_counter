@@ -3,7 +3,8 @@ import { correctionFetch } from "@/lib/api/correction";
 import { useQueryClient } from "@tanstack/react-query";
 import { submitOnce } from "@/lib/api/submit-once";
 
-import React, { useState, useEffect, useMemo, useCallback, useRef } from "react";
+import { useCatalogSearch, matchingCatalog } from "@/components/Products/catalog-page"
+import React, { useState, useEffect, useMemo, useCallback } from "react";
 import { BRANCH_LABEL, BRAND_NAME_UPPER, BRAND_NAME_WITH_BRANCH, resolveBranchLabel } from "@/lib/branch-config";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -69,7 +70,6 @@ import { calculateNetRate } from "@/components/Counter/counter-view";
 import { ClaimManagementPanel } from "./claim-management-panel";
 import { fetchBankAccounts, type BankAccountItem } from "@/lib/api/bank-accounts/bank-accounts-api";
 import type { ProductItem } from "@/components/Products/types";
-import type { CustomerProfile } from "@/components/Counter/types";
 
 interface BranchOption {
 	id: string;
@@ -93,6 +93,7 @@ interface ReturnCartItem {
 }
 
 interface SaleReturnRecord {
+	customerPhone?: string;
 	id: string;
 	returnNumber: string;
 	orderId?: string | null;
@@ -127,15 +128,13 @@ interface SaleReturnRecord {
 
 export function SaleReturnsView() {
 	const queryClient = useQueryClient();
-	const [customers, setCustomers] = useState<CustomerProfile[]>([]);
-	const [products, setProducts] = useState<ProductItem[]>([]);
 	const [returns, setReturns] = useState<SaleReturnRecord[]>([]);
 	const [isLoading, setIsLoading] = useState(false);
 	const [hasLoadedHistory, setHasLoadedHistory] = useState(false);
 	const [historyPage, setHistoryPage] = useState(1);
 	const [historyTotalPages, setHistoryTotalPages] = useState(1);
 	const [historyTotalCount, setHistoryTotalCount] = useState(0);
-	const HISTORY_PAGE_SIZE = 12;
+	const HISTORY_PAGE_SIZE = 25;
 
 	const getPaginationItems = (current: number, total: number): (number | "ellipsis")[] => {
 		if (total <= 7) return Array.from({ length: total }, (_, i) => i + 1);
@@ -171,11 +170,6 @@ export function SaleReturnsView() {
 	const [discountType, setDiscountType] = useState<"percent" | "amount">("percent");
 	const [discountInput, setDiscountInput] = useState<string>("");
 	const [isSubmitting, setIsSubmitting] = useState(false);
-
-	const productByIdRef = useRef<Map<string, ProductItem>>(new Map());
-	useEffect(() => {
-		productByIdRef.current = new Map(products.map((p) => [p.id, p]));
-	}, [products]);
 
 	// History search
 	const [historySearch, setHistorySearch] = useState("");
@@ -287,6 +281,7 @@ export function SaleReturnsView() {
 				setDiscountInput("");
 			}
 			if (Array.isArray(ord.items)) {
+				const invoiceProducts = await matchingCatalog("id",ord.items.map((item:{productId:string})=>item.productId))
 				let freeBonusLinesCount = 0;
 				setCart(
 					ord.items
@@ -311,7 +306,7 @@ export function SaleReturnsView() {
 								freeQuantity?: number;
 								isFixedRate?: boolean;
 							}) => {
-								const catalogProd = productByIdRef.current.get(it.productId);
+								const catalogProd = invoiceProducts.get(it.productId);
 								const itemRate = Number(it.rate ?? it.unitRate ?? 0);
 								const paidQty = Number(it.quantity ?? 1);
 								const freeQty = Number(it.freeQuantity ?? 0);
@@ -355,24 +350,16 @@ export function SaleReturnsView() {
 
 	useEffect(() => {
 		let cancelled = false;
-		Promise.all([
-			fetch("/api/customers?all=true").then((r) => r.json()),
-			fetch("/api/products?all=true").then((r) => r.json()),
-			fetch("/api/auth/me").then((r) => r.json()),
-		])
-			.then(([cJson, pJson, meJson]) => {
+		fetch("/api/auth/me").then(r=>r.json())
+			.then(meJson => {
 				if (cancelled) return;
 				const todayPkt = new Date(Date.now() + 5 * 60 * 60 * 1000).toISOString().split("T")[0];
 				setReturnDate((prev) => prev || todayPkt);
 				setIsStaffUser(meJson?.user?.userType === "staff");
-				const custList = cJson.data || cJson.customers;
-				if (Array.isArray(custList)) setCustomers(custList);
-				const prodList = pJson.data || pJson.products;
-				if (Array.isArray(prodList)) setProducts(prodList);
-			})
+				})
 			.catch((err) => console.error("Failed to load sale return metadata:", err));
 
-		fetch("/api/claims?status=Pending")
+		fetch("/api/claims?status=Pending&counts=true")
 			.then((r) => r.json())
 			.then((cData) => {
 				if (!cancelled && cData.success && cData.summary) {
@@ -403,17 +390,8 @@ export function SaleReturnsView() {
 		};
 	}, [loadInvoiceIntoForm]);
 
-	const matchingProducts = useMemo(() => {
-		const term = productSearch.trim().toLowerCase();
-		if (!term) return [];
-		const tokens = term.split(/\s+/).filter(Boolean);
-		return products
-			.filter((p) => {
-				const haystack = `${p.name} ${p.sku} ${p.bikeModel}`.toLowerCase();
-				return tokens.every((t) => haystack.includes(t));
-			})
-			.slice(0, 12);
-	}, [products, productSearch]);
+	const lookup = useCatalogSearch(productSearch)
+	const matchingProducts = lookup.items
 
 	const addProductToReturn = (p: ProductItem) => {
 		setCart((prev) => {
@@ -554,18 +532,8 @@ export function SaleReturnsView() {
 		setEditProductSearch("");
 	};
 
-	const editMatchingProducts = useMemo(() => {
-		const term = editProductSearch.trim().toLowerCase();
-		if (!term) return [];
-		return products
-			.filter(
-				(p) =>
-					p.name.toLowerCase().includes(term) ||
-					p.sku.toLowerCase().includes(term) ||
-					p.bikeModel.toLowerCase().includes(term)
-			)
-			.slice(0, 8);
-	}, [products, editProductSearch]);
+	const editLookup = useCatalogSearch(editProductSearch)
+	const editMatchingProducts = editLookup.items
 
 	const missingEditBank = editRefundMode === "Bank Refund" && !bankAccounts.some(b => b.isActive && b.id === editBankAccountId);
 	const handleSaveEditReturn = async (e: React.FormEvent) => {
@@ -617,7 +585,7 @@ export function SaleReturnsView() {
 			toast.success(json.message || "Sale return updated!");
 			setEditingReturn(null);
 			await fetchReturns(historySearch);
-			fetch("/api/claims?status=Pending")
+			fetch("/api/claims?status=Pending&counts=true")
 				.then((r) => r.json())
 				.then((cData) => {
 					if (cData.success && cData.summary) {
@@ -646,7 +614,7 @@ export function SaleReturnsView() {
 			toast.success(json.message || "Sale return deleted.");
 			setDeleteTarget(null);
 			await fetchReturns(historySearch);
-			fetch("/api/claims?status=Pending")
+			fetch("/api/claims?status=Pending&counts=true")
 				.then((r) => r.json())
 				.then((cData) => {
 					if (cData.success && cData.summary) {
@@ -829,8 +797,7 @@ export function SaleReturnsView() {
 	};
 
 	const sendWhatsAppReturn = (ret: SaleReturnRecord) => {
-		const cust = customers.find((c) => c.id === ret.customerId);
-		const rawPhone = (cust?.phone || "").replace(/[^0-9]/g, "");
+		const rawPhone = (ret.customerPhone || "").replace(/[^0-9]/g, "");
 		const waPhone = rawPhone.startsWith("0") ? `92${rawPhone.slice(1)}` : rawPhone;
 		const msg =
 			`Assalam-o-Alaikum ${ret.customerName},\n` +
@@ -955,6 +922,7 @@ export function SaleReturnsView() {
 							onChange={(e) => setProductSearch(e.target.value)}
 							className="pl-9 h-9 text-xs"
 						/>
+						{lookup.status}
 						{matchingProducts.length > 0 && (
 							<div className="mt-1 rounded-xl border bg-popover shadow-md max-h-60 overflow-y-auto divide-y">
 								{matchingProducts.map((p) => (
@@ -974,6 +942,7 @@ export function SaleReturnsView() {
 										</Button>
 									</div>
 								))}
+								{lookup.pager}
 							</div>
 						)}
 					</div>
@@ -1855,7 +1824,8 @@ export function SaleReturnsView() {
 								placeholder="Search product name or SKU..."
 								className="h-8 text-xs"
 							/>
-							{editMatchingProducts.length > 0 && (
+							{editLookup.status}
+						{editMatchingProducts.length > 0 && (
 								<div className="border rounded-lg divide-y max-h-40 overflow-y-auto bg-background">
 									{editMatchingProducts.map((p) => (
 										<button
@@ -1893,6 +1863,7 @@ export function SaleReturnsView() {
 											</span>
 										</button>
 									))}
+								{editLookup.pager}
 								</div>
 							)}
 						</div>

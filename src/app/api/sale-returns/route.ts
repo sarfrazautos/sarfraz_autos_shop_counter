@@ -58,7 +58,7 @@ export async function GET(req: NextRequest) {
 		const { searchParams } = new URL(req.url);
 		const search = searchParams.get('search')?.trim();
 		const page = Math.max(1, parseInt(searchParams.get('page') || '1', 10) || 1);
-		const pageSize = 12;
+		const pageSize = 25;
 		const customerId = searchParams.get('customerId');
 
 		const conditions = [];
@@ -83,7 +83,7 @@ export async function GET(req: NextRequest) {
 
 		const rows = await db.query.saleReturns.findMany({
 			where: whereClause,
-			orderBy: [desc(saleReturns.returnDate)],
+			orderBy: [desc(saleReturns.returnDate),desc(saleReturns.id)],
 			limit: pageSize,
 			offset,
 			with: {
@@ -92,6 +92,8 @@ export async function GET(req: NextRequest) {
 			},
 		});
 
+		const contacts = rows.length ? await db.select({id:customers.id,phone:customers.phone}).from(customers)
+			.where(inArray(customers.id,rows.map(r=>r.customerId || "walkin"))) : [];
 		const formatted = rows.map((r) => ({
 			id: r.id,
 			returnNumber: r.returnNumber,
@@ -99,6 +101,7 @@ export async function GET(req: NextRequest) {
 			invoiceNumber: r.invoiceNumber,
 			customerId: r.customerId,
 			customerName: r.customerName,
+			customerPhone: contacts.find(c=>c.id===r.customerId)?.phone,
 			branchId: r.branchId,
 			branchName: SHOP_LABEL,
 			returnType: r.returnType || 'Normal Return',

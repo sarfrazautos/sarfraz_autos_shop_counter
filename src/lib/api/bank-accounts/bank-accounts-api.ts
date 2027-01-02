@@ -42,6 +42,7 @@ export interface BankLedgerResponse {
     totalOutflow: number;
     currentBalance: number;
   };
+  pagination: {page:number; totalPages:number; totalCount:number};
   data: BankLedgerTransactionItem[];
 }
 
@@ -106,11 +107,12 @@ export async function deleteBankAccount(id: string): Promise<{ success: boolean;
 
 export async function fetchBankLedger(
   bankAccountId: string,
-  params?: { fromDate?: string; toDate?: string; search?: string }
+  params?: { page?: number; fromDate?: string; toDate?: string; search?: string }
 ): Promise<BankLedgerResponse> {
   const qs = new URLSearchParams();
   if (params?.fromDate) qs.set('fromDate', params.fromDate);
   if (params?.toDate) qs.set('toDate', params.toDate);
+  if (params?.page) qs.set("page",String(params.page));
   if (params?.search) qs.set('search', params.search);
   const queryStr = qs.toString();
   const url = `/api/bank-accounts/${encodeURIComponent(bankAccountId)}/ledger${queryStr ? `?${queryStr}` : ''}`;

@@ -2,7 +2,7 @@ import { BRANCH_DISPLAY_NAME } from '@/lib/branch-config';
 import { requireAdmin } from '@/lib/session';
 import { NextRequest, NextResponse } from 'next/server';
 import { db } from '@/db';
-import { branches, notifications, products } from '@/schema';
+import { branches, notifications, products, reorderQueue } from '@/schema';
 import { sql, and, eq, desc, asc, lte } from 'drizzle-orm';
 
 export async function GET(req: NextRequest) {
@@ -65,6 +65,7 @@ export async function GET(req: NextRequest) {
           branchId: sql<string>`'main'`,
           branchName: sql<string>`${BRANCH_DISPLAY_NAME}::text`,
           branchShortName: sql<string>`${BRANCH_DISPLAY_NAME}::text`,
+          queued: sql<boolean>`exists(select 1 from ${reorderQueue} q where q.product_id=${products.id} and q.branch_id='main' and q.status='pending')`,
           stockQuantity: products.totalStock,
           lowStockThreshold: products.lowStockThreshold,
           costPrice: products.costPrice,

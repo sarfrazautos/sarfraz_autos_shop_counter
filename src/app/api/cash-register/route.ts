@@ -19,7 +19,8 @@ import {
   bankTransactions,
   vendors,
 } from '@/schema';
-import { and, desc, eq, gte, lte, ne, sql } from 'drizzle-orm';
+import { pageNumber, pagination } from "@/lib/report-page";
+import { lt,isNotNull,and, desc, eq, gte, lte, ne, sql } from 'drizzle-orm';
 import { pktStartOfDay, pktEndOfDay, parseBackDateInput, isValidCalendarDateString } from '@/lib/date-utils';
 import { recordBankTransaction } from '@/lib/bank-ledger';
 
@@ -202,11 +203,58 @@ async function computeLiveDayCashFlows(registerDate: string, source: typeof db |
   };
 }
 
-async function registerReport(registerDate: string, db: typeof import('@/db').db | ShopTx) {
+type RegisterPages = {entries:number; sessions:number; online:number; bank:number}
+
+async function registerReport(registerDate: string, db: typeof import('@/db').db | ShopTx, pages?:RegisterPages) {
   const branchId = 'main';
   const dayStart = pktStartOfDay(registerDate);
   const dayEnd = pktEndOfDay(registerDate);
 
+  const start=dayStart.toISOString()
+  const end=dayEnd.toISOString()
+  const summaryRow = pages ? (await db.execute(sql`
+    with payments as (
+      select abs(amount) amount, payment_mode ilike '%cash%' and payment_mode not ilike '%bank%' cash
+      from vendor_ledger_transactions where transaction_type='PAYMENT' and transaction_date between ${start}::timestamp and ${end}::timestamp
+    ), sales as (
+      select cash_received-change_returned amount from orders where order_status<>'Cancelled'
+      and created_at between ${start}::timestamp and ${end}::timestamp and cash_received<>change_returned
+    ), receipts as (
+      select * from customer_ledger_transactions where transaction_date between ${start}::timestamp and ${end}::timestamp
+    ), manual as (
+      select amount,entry_type from cash_register_entries e join cash_register_sessions s on s.id=e.session_id
+      where s.branch_id='main' and s.register_date=${registerDate}
+    ), adjustments as (
+      select outflow_amount from bank_transactions where source_type='Manual Adjustment'
+      and transaction_date between ${start}::timestamp and ${end}::timestamp
+    )
+    select (select count(*) from sales) bills,(select sum(amount) from sales) sales,
+      (select count(*) from receipts where transaction_type='Cash Recovery') recoveries,
+      (select sum(credit_amount) from receipts where transaction_type='Cash Recovery') recovered,
+      (select sum(debit_amount) from receipts where transaction_type='Cash Payout') payouts,
+      (select sum(total_amount) from sale_returns where refund_mode='Cash Refund' and return_date between ${start}::timestamp and ${end}::timestamp) refunds,
+      (select count(*) from manual) entries,(select sum(amount) from manual where entry_type='CASH_IN') deposits,
+      (select sum(amount) from manual where entry_type in ('EXPENSE','CASH_OUT')) expenses,
+      (select sum(amount) from payments where cash) paid,(select sum(amount) from payments where not cash) onlinepaid,
+      (select count(*) from payments where not cash) online,(select count(*) from adjustments) bank,
+      (select sum(outflow_amount) from adjustments) bankexpenses,
+      (select count(*) from cash_register_sessions where branch_id='main') sessions
+  `)).rows[0] : undefined
+  const info = (key:keyof RegisterPages)=>pagination(pages?.[key] ?? 1,Number(summaryRow?.[key] ?? 0))
+  const offset = (key:keyof RegisterPages)=>(info(key).page-1)*25
+  const compactFlows = async (row:Record<string,unknown>) => {
+    const online = await db.select({id:vendorLedgerTransactions.id,vendorName:vendors.name,
+      description:vendorLedgerTransactions.description,paymentMode:vendorLedgerTransactions.paymentMode,
+      referenceNumber:vendorLedgerTransactions.referenceNumber,amount:vendorLedgerTransactions.amount,date:vendorLedgerTransactions.transactionDate})
+      .from(vendorLedgerTransactions).leftJoin(vendors,eq(vendors.id,vendorLedgerTransactions.vendorId))
+      .where(and(eq(vendorLedgerTransactions.transactionType,'PAYMENT'),gte(vendorLedgerTransactions.transactionDate,dayStart),
+        lte(vendorLedgerTransactions.transactionDate,dayEnd),sql`(payment_mode not ilike '%cash%' or payment_mode ilike '%bank%')`))
+      .orderBy(desc(vendorLedgerTransactions.transactionDate),desc(vendorLedgerTransactions.id)).limit(25).offset(offset("online"))
+    return {cashSalesTotal:Number(row.sales),cashRecoveriesTotal:Number(row.recovered),vendorCashPaidTotal:Number(row.paid),
+      vendorOnlinePaidTotal:Number(row.onlinepaid),customerCashPayoutsTotal:Number(row.payouts),saleReturnCashRefundsTotal:Number(row.refunds),
+      cashOrders:[],cashRecoveries:[],vendorCashPayments:[],
+      vendorOnlinePayments:online.map(v=>({...v,amount:Math.abs(Number(v.amount)),date:v.date.toISOString()}))}
+  }
   const [activeBranches, activeBankAccounts, bankManualTxRows, liveFlows, sessionRow, recentSessions] =
     await Promise.all([
       db.query.branches.findMany({ where: eq(branches.id, 'main') }),
@@ -235,8 +283,8 @@ async function registerReport(registerDate: string, db: typeof import('@/db').db
             eq(bankTransactions.sourceType, 'Manual Adjustment')
           )
         )
-        .orderBy(desc(bankTransactions.transactionDate)),
-      computeLiveDayCashFlows(registerDate, db),
+        .orderBy(desc(bankTransactions.transactionDate),desc(bankTransactions.id)).limit(pages ? 25 : -1).offset(offset("bank")),
+      summaryRow ? compactFlows(summaryRow) : computeLiveDayCashFlows(registerDate, db),
     db.query.cashRegisterSessions.findFirst({
           where: and(
             eq(cashRegisterSessions.branchId, branchId),
@@ -244,14 +292,15 @@ async function registerReport(registerDate: string, db: typeof import('@/db').db
           ),
           with: {
             entries: {
-              orderBy: [desc(cashRegisterEntries.createdAt)],
+              orderBy: [desc(cashRegisterEntries.createdAt),desc(cashRegisterEntries.id)],
+              ...(pages ? {limit:25,offset:offset("entries")} : {}),
             },
           },
         }),
     db.query.cashRegisterSessions.findMany({
       where: eq(cashRegisterSessions.branchId, branchId),
       orderBy: [desc(cashRegisterSessions.registerDate), desc(cashRegisterSessions.updatedAt)],
-      limit: 15,
+      limit: 25, offset:offset("sessions"),
       with: {
         branch: true,
       },
@@ -276,14 +325,16 @@ async function registerReport(registerDate: string, db: typeof import('@/db').db
     recordedBy: t.createdByUserId,
     date: t.transactionDate.toISOString(),
   }));
-  const bankExpensesTotal = bankAdjustments.reduce((s, t) => s + t.outflowAmount, 0);
+  const bankExpensesTotal = summaryRow ? Number(summaryRow.bankexpenses) : bankAdjustments.reduce((s, t) => s + t.outflowAmount, 0);
 
   // Suggested opening cash from previous closed session
   let suggestedOpeningCash = 0;
   if (!sessionRow) {
-    const prevClosed = recentSessions.find(
-      (s) => s.registerDate < registerDate && s.status === 'Closed' && s.actualCountedCash !== null
-    );
+    const prevClosed = await db.query.cashRegisterSessions.findFirst({
+      where:and(eq(cashRegisterSessions.branchId,branchId),lt(cashRegisterSessions.registerDate,registerDate),
+        eq(cashRegisterSessions.status,"Closed"),isNotNull(cashRegisterSessions.actualCountedCash)),
+      orderBy:[desc(cashRegisterSessions.registerDate),desc(cashRegisterSessions.updatedAt)]
+    })
     if (prevClosed) {
       suggestedOpeningCash = Number(prevClosed.actualCountedCash || 0);
     }
@@ -292,11 +343,11 @@ async function registerReport(registerDate: string, db: typeof import('@/db').db
   const openingCash = sessionRow ? Number(sessionRow.openingCash || 0) : suggestedOpeningCash;
   const entries = sessionRow?.entries || [];
 
-  const manualCashInTotal = entries
+  const manualCashInTotal = summaryRow ? Number(summaryRow.deposits) : entries
     .filter((e) => e.entryType === 'CASH_IN')
     .reduce((s, e) => s + Number(e.amount || 0), 0);
 
-  const manualExpensesOutTotal = entries
+  const manualExpensesOutTotal = summaryRow ? Number(summaryRow.expenses) : entries
     .filter((e) => e.entryType === 'EXPENSE' || e.entryType === 'CASH_OUT')
     .reduce((s, e) => s + Number(e.amount || 0), 0);
 
@@ -313,6 +364,9 @@ async function registerReport(registerDate: string, db: typeof import('@/db').db
   return {
       branchId,
       registerDate,
+      pagination:{entries:info("entries"),sessions:info("sessions"),online:info("online"),bank:info("bank")},
+      billCount:Number(summaryRow?.bills ?? liveFlows.cashOrders.length),
+      recoveryCount:Number(summaryRow?.recoveries ?? liveFlows.cashRecoveries.length),
       branches: activeBranches,
       session: sessionRow
         ? {
@@ -383,13 +437,29 @@ export async function GET(req: NextRequest) {
     const { searchParams } = new URL(req.url);
     const registerDate = searchParams.get('date') || getTodayPktDate();
     if (!isValidCalendarDateString(registerDate)) return NextResponse.json({ error: 'Invalid date' }, { status: 400 });
-    const data = await registerReport(registerDate, db);
+    const pages = searchParams.get("export")==="1" ? undefined : {
+      sessions:pageNumber(searchParams.get("sessions")),entries:pageNumber(searchParams.get("entries")),
+      bank:pageNumber(searchParams.get("bank")),online:pageNumber(searchParams.get("online"))
+    }
+    const data = await registerReport(registerDate, db,pages);
     if (data.session?.status === 'Closed') {
-      const saved = await db.query.closingHistory.findFirst({
-        where: and(eq(closingHistory.sessionId, data.session.id), eq(closingHistory.event, 'Closed')),
-        orderBy: [desc(closingHistory.id)],
-      });
-      if (saved) Object.assign(data, saved.snapshot);
+      const slice = (field:string,page:number)=>sql`coalesce((select jsonb_agg(value) from (
+        select value from jsonb_array_elements(snapshot->${field}::text) with ordinality as a(value,n)
+        order by n limit 25 offset least(${page-1},greatest(0,(jsonb_array_length(snapshot->${field}::text)-1)/25))*25
+      ) visible),'[]'::jsonb)`
+      const [saved] = await db.select({report:pages ? sql`
+        (snapshot - 'entries' - 'bankAdjustments' - 'vendorOnlinePayments' - 'cashOrders' - 'cashRecoveries' - 'vendorCashPayments')
+        || jsonb_build_object('entries',${slice("entries",pages.entries)},'bankAdjustments',${slice("bankAdjustments",pages.bank)},
+        'vendorOnlinePayments',${slice("vendorOnlinePayments",pages.online)},'billCount',jsonb_array_length(snapshot->'cashOrders'),
+        'recoveryCount',jsonb_array_length(snapshot->'cashRecoveries'))` : closingHistory.snapshot,
+        entries:sql`jsonb_array_length(snapshot->'entries')`,bank:sql`jsonb_array_length(snapshot->'bankAdjustments')`,
+        online:sql`jsonb_array_length(snapshot->'vendorOnlinePayments')`})
+        .from(closingHistory).where(and(eq(closingHistory.sessionId,data.session.id),eq(closingHistory.event,'Closed')))
+        .orderBy(desc(closingHistory.id)).limit(1)
+      if(saved){
+        Object.assign(data,saved.report)
+        if(pages) for(const key of ["entries","bank","online"] as const) data.pagination[key]=pagination(pages[key],Number(saved[key]??0))
+      }
     }
     return NextResponse.json({ success: true, data });
   } catch (error: any) {

@@ -79,7 +79,7 @@ export async function GET(req: NextRequest) {
 
 		const { searchParams } = new URL(req.url);
 		const page = Math.max(1, parseInt(searchParams.get('page') || '1', 10) || 1);
-		const pageSize = 12;
+		const pageSize = 25;
 
 		const countRows = await db
 			.select({ count: sql<number>`count(*)` })
@@ -90,7 +90,7 @@ export async function GET(req: NextRequest) {
 		const offset = (safePage - 1) * pageSize;
 
 		const rows = await db.query.stockTransfers.findMany({
-			orderBy: [desc(stockTransfers.transferDate), desc(stockTransfers.createdAt)],
+			orderBy: [desc(stockTransfers.transferDate), desc(stockTransfers.createdAt),desc(stockTransfers.id)],
 			limit: pageSize,
 			offset,
 			with: {

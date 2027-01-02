@@ -71,7 +71,7 @@ export async function GET(req: NextRequest) {
       .select()
       .from(customers)
       .where(whereClause)
-      .orderBy(desc(customers.createdAt))
+      .orderBy(desc(customers.createdAt), customers.id)
       .limit(pageSize)
       .offset(offset);
 

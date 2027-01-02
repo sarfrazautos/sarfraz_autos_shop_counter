@@ -1,14 +1,20 @@
 import { submitOnce } from "@/lib/api/submit-once";
 import type { CustomerLedgerAccount, LedgerTransaction } from '@/components/Ledger/types';
 
-export interface LedgerAccountsResponse {
-  success: boolean;
-  data: {
-    accounts: CustomerLedgerAccount[];
-    selectedCustomerId: string;
-    transactions: LedgerTransaction[];
-  };
-  error?: string;
+type Page = { totalCount: number; totalPages: number; page: number }
+type Directory = {
+  accounts: CustomerLedgerAccount[]
+  selected: CustomerLedgerAccount | null
+  accountPagination: Page
+  accountCount: number
+  staff: { salesman: string; n: number }[]
+  teamBalance: number
+}
+type Statement = {
+  transactions: LedgerTransaction[]
+  pagination: Page
+  totalDebits: number
+  totalCredits: number
 }
 
 export interface CustomerLedgerResponse {
@@ -35,11 +41,36 @@ export interface CustomerLedgerResponse {
   error?: string;
 }
 
-export async function fetchLedgerAccounts(customerId?: string): Promise<LedgerAccountsResponse> {
-  const query = new URLSearchParams();
-  if (customerId) query.set('customerId', customerId);
+export async function fetchLedgerAccounts(params: Record<string, string>, signal?: AbortSignal): Promise<Directory> {
+  return (await ledgerRequest({ ...params, scope: "accounts" }, signal)).data
+}
 
+export async function fetchStatement(params: Record<string, string>, signal?: AbortSignal): Promise<Statement> {
+  return (await ledgerRequest({ ...params, scope: "statement" }, signal)).data
+}
+
+export async function exportCustomers(salesman: string) {
+  const customers: CustomerLedgerAccount[] = []
+  for (let page = 1; ; page++) {
+    const data = await fetchLedgerAccounts({ salesman, accountPage: String(page) })
+    customers.push(...data.accounts)
+    if (page >= data.accountPagination.totalPages) return customers
+  }
+}
+
+export async function exportTransactions(customerId: string) {
+  const transactions: LedgerTransaction[] = []
+  for (let page = 1; ; page++) {
+    const data = await fetchStatement({ customerId, page: String(page) })
+    transactions.push(...data.transactions)
+    if (page >= data.pagination.totalPages) return transactions
+  }
+}
+
+async function ledgerRequest(params: Record<string, string>, signal?: AbortSignal) {
+  const query = new URLSearchParams(params)
   const res = await fetch(`/api/ledger?${query.toString()}`, {
+    signal,
     method: 'GET',
     headers: { 'Content-Type': 'application/json' },
   });

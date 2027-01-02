@@ -1,4 +1,6 @@
 "use client";
+import { ReportPager } from "@/components/report-pager"
+import { useVendorList } from "@/components/Vendors/use-vendor-statement"
 import { amountIssue, receiptIssue } from "@/lib/payment-checks";
 import { correctionFetch } from "@/lib/api/correction";
 import { submitOnce } from "@/lib/api/submit-once";
@@ -73,21 +75,16 @@ interface ReceiptRow {
 	editable?: boolean;
 }
 
-interface VendorOption {
-	id: string;
-	name: string;
-	phone?: string;
-	city?: string;
-	currentBalance: number;
-}
-
 export function CashReceivingView() {
 	const queryClient = useQueryClient();
 	const { data: session } = useSession();
 
 	const [direction, setDirection] = useState<"IN" | "OUT">("IN");
 	const [payoutPartyType, setPayoutPartyType] = useState<"Vendor" | "Customer">("Vendor");
-	const [vendorsList, setVendorsList] = useState<VendorOption[]>([]);
+	const [vendorSearch,setVendorSearch] = useState("")
+	const [vendorPage,setVendorPage] = useState(1)
+	const vendorQuery = useVendorList(vendorSearch,vendorPage)
+	const vendorsList = vendorQuery.data?.vendors ?? []
 	const [selectedVendorId, setSelectedVendorId] = useState<string>("");
 	const [selectedCustomer, setSelectedCustomer] = useState<CustomerProfile | null>(null);
 	const [paymentMode, setPaymentMode] = useState<"Cash" | "Online / Bank" | "Cheque">("Cash");
@@ -126,7 +123,10 @@ export function CashReceivingView() {
 	const [isSubmitting, setIsSubmitting] = useState(false);
 	const [notice, setNotice] = useState<{ type: "success" | "error"; text: string } | null>(null);
 
-	const loadReceipts = async (opts?: { search?: string; startDate?: string; endDate?: string }) => {
+	const [info,setInfo] = useState<{page:number;totalPages:number;totalCount:number}>()
+	const request = React.useRef(0)
+	const loadReceipts = async (opts?: { page?:number; search?: string; startDate?: string; endDate?: string }) => {
+		const version = ++request.current;
 		setIsLoadingReceipts(true);
 		try {
 			const s = opts?.search !== undefined ? opts.search : activeSearch;
@@ -136,16 +136,18 @@ export function CashReceivingView() {
 			if (s.trim()) params.set("search", s.trim());
 			if (sd) params.set("startDate", sd);
 			if (ed) params.set("endDate", ed);
+			params.set("page", String(opts?.page ?? 1));
 			const qs = params.toString();
 			const res = await fetch(qs ? `/api/cash-receiving?${qs}` : "/api/cash-receiving");
 			const json = await res.json();
 			if (json.success && Array.isArray(json.data)) {
-				setReceipts(json.data);
+				if (version !== request.current) return;
+				setReceipts(json.data); setInfo(json.pagination);
 			}
 		} catch (err) {
 			console.error("Failed to fetch receipts:", err);
 		} finally {
-			setIsLoadingReceipts(false);
+			if(version===request.current) setIsLoadingReceipts(false);
 		}
 	};
 
@@ -181,11 +183,7 @@ export function CashReceivingView() {
 				);
 			}
 			if (deleted.partyType === "Vendor" && json.data?.newBalance !== undefined) {
-				setVendorsList((prev) =>
-					prev.map((v) =>
-						v.id === deleted.customerId ? { ...v, currentBalance: json.data.newBalance } : v
-					)
-				);
+				void vendorQuery.refetch();
 			}
 			await loadReceipts();
 		} catch (err: any) {
@@ -208,24 +206,6 @@ export function CashReceivingView() {
 				}
 			})
 			.catch(console.error);
-
-		fetch("/api/vendors?limit=200")
-			.then((r) => r.json())
-			.then((vData) => {
-				const list = vData.vendors || vData.data;
-				if (Array.isArray(list)) {
-					setVendorsList(
-						list.map((v: { id: string; name: string; phone?: string; city?: string; currentBalance?: number | string }) => ({
-							id: v.id,
-							name: v.name,
-							phone: v.phone,
-							city: v.city,
-							currentBalance: Number(v.currentBalance || 0),
-						}))
-					);
-				}
-			})
-			.catch(() => {});
 
 		fetch("/api/team")
 			.then((r) => r.json())
@@ -397,9 +377,7 @@ const COLLECTOR_STORAGE_KEY = "sarfraz_cash_collected_by";
 					throw new Error(vJson.error || "Failed to record vendor payment");
 				}
 				const newBal = Number(vJson.updatedBalance ?? Math.max(0, selectedVendor.currentBalance - amtNum));
-				setVendorsList((prev) =>
-					prev.map((v) => (v.id === selectedVendor.id ? { ...v, currentBalance: newBal } : v))
-				);
+				void vendorQuery.refetch();
 				setAmount("");
 				setNotes("");
 				setSelectedBankId("");
@@ -573,7 +551,7 @@ const COLLECTOR_STORAGE_KEY = "sarfraz_cash_collected_by";
 						New Payment Receipt
 					</TabsTrigger>
 					<TabsTrigger value="recent-receipts" className="cursor-pointer">
-						Recent Cash &amp; Online Receipts ({receipts.length})
+						Recent Cash &amp; Online Receipts ({info?.totalCount ?? 0})
 					</TabsTrigger>
 				</TabsList>
 
@@ -648,6 +626,8 @@ const COLLECTOR_STORAGE_KEY = "sarfraz_cash_collected_by";
 					{direction === "OUT" && payoutPartyType === "Vendor" ? (
 						<div className="space-y-1.5">
 							<label className="text-xs font-semibold text-foreground">Select Vendor *</label>
+							<Input placeholder="Search vendors" value={vendorSearch} onChange={e=>{setVendorSearch(e.target.value);setVendorPage(1);setSelectedVendorId("")}}/>
+							<ReportPager label="Vendors" info={vendorQuery.data?.pagination} onChange={p=>{setVendorPage(p);setSelectedVendorId("")}}/>
 							<select
 								value={selectedVendorId}
 								onChange={(e) => setSelectedVendorId(e.target.value)}
@@ -929,7 +909,7 @@ const COLLECTOR_STORAGE_KEY = "sarfraz_cash_collected_by";
 						<div className="flex flex-wrap items-center justify-between gap-2">
 							<div className="flex items-center gap-2">
 								<h2 className="font-heading font-semibold text-sm text-foreground">
-									Recent Cash &amp; Online Receipts ({receipts.length})
+									Recent Cash &amp; Online Receipts ({info?.totalCount ?? 0})
 								</h2>
 								{todayLabel && (
 									<Badge variant="outline" className="text-[11px] font-mono">
@@ -1001,6 +981,7 @@ const COLLECTOR_STORAGE_KEY = "sarfraz_cash_collected_by";
 						</form>
 					</div>
 
+					<ReportPager label="Receipts" info={info} onChange={page=>void loadReceipts({page})}/>
 					{isLoadingReceipts ? (
 						<div className="py-16 text-center text-xs text-muted-foreground">
 							<Loader2 className="size-5 animate-spin mx-auto mb-2 text-primary" />
@@ -1157,11 +1138,7 @@ const COLLECTOR_STORAGE_KEY = "sarfraz_cash_collected_by";
 							);
 						}
 						if (edited.partyType === "Vendor") {
-							setVendorsList((prev) =>
-								prev.map((v) =>
-									v.id === edited.customerId ? { ...v, currentBalance: result.newBalance } : v
-								)
-							);
+							void vendorQuery.refetch();
 						}
 						void loadReceipts();
 					}}

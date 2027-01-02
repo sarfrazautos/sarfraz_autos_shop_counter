@@ -20,6 +20,8 @@ import {
 	MessageCircle,
 } from "lucide-react";
 import { toast } from "sonner";
+import { ReportPager } from "@/components/report-pager"
+import { useVendorStatement, vendorExport } from "./use-vendor-statement"
 import type { VendorProfile, VendorTransaction } from "./types";
 import type { PurchaseRecord } from "@/components/Purchases/types";
 import { PurchaseBillSheet } from "@/components/Purchases/purchase-bill-sheet";
@@ -33,8 +35,10 @@ interface VendorLedgerModalProps {
 }
 
 export function VendorLedgerModal({ vendor, isOpen, onClose, onPaymentRecorded }: VendorLedgerModalProps) {
-	const [transactions, setTransactions] = useState<VendorTransaction[]>([]);
-	const [isLoading, setIsLoading] = useState(false);
+	const statement = useVendorStatement(isOpen && vendor ? vendor.id : "")
+	const transactions = statement.data?.transactions ?? []
+	const isLoading = statement.isLoading
+
 	const [isSubmittingPayment, setIsSubmittingPayment] = useState(false);
 	const [showPaymentForm, setShowPaymentForm] = useState(false);
 
@@ -46,7 +50,7 @@ export function VendorLedgerModal({ vendor, isOpen, onClose, onPaymentRecorded }
 	const [bankAccountId, setBankAccountId] = useState<string>("");
 	const [refNumber, setRefNumber] = useState<string>("");
 	const [description, setDescription] = useState<string>("");
-	const [currentBalance, setCurrentBalance] = useState<number>(vendor?.currentBalance || 0);
+	const currentBalance = statement.data?.vendor.currentBalance ?? vendor?.currentBalance ?? 0
 	const [activeBill, setActiveBill] = useState<PurchaseRecord | null>(null);
 	const [loadingBillTxId, setLoadingBillTxId] = useState<string | null>(null);
 
@@ -70,6 +74,8 @@ export function VendorLedgerModal({ vendor, isOpen, onClose, onPaymentRecorded }
 
 	const handleDownloadPdf = async () => {
 		if (!vendor) return;
+		const transactions = await vendorExport(vendor.id).catch(() => null)
+		if (!transactions) return toast.error("Unable to download complete statement")
 		const { jsPDF } = await import("jspdf");
 		const autoTable = (await import("jspdf-autotable")).default;
 		const doc = new jsPDF({ orientation: "portrait", unit: "mm", format: "a4" });
@@ -179,25 +185,6 @@ export function VendorLedgerModal({ vendor, isOpen, onClose, onPaymentRecorded }
 		window.open(`https://wa.me/${waPhone}?text=${encodeURIComponent(msg)}`, "_blank", "noopener,noreferrer");
 	};
 
-	const fetchLedger = async () => {
-		if (!vendor) return;
-		setIsLoading(true);
-		try {
-			const res = await fetch(`/api/vendors/${vendor.id}/ledger`);
-			const data = await res.json();
-			if (data.transactions) {
-				setTransactions(data.transactions);
-			}
-			if (data.vendor) {
-				setCurrentBalance(data.vendor.currentBalance);
-			}
-		} catch (err) {
-			console.error("Failed to load vendor ledger:", err);
-		} finally {
-			setIsLoading(false);
-		}
-	};
-
 	useEffect(() => {
 		const todayPkt = new Date(Date.now() + 5 * 60 * 60 * 1000).toISOString().split("T")[0];
 		setPaymentDate(todayPkt);
@@ -206,19 +193,13 @@ export function VendorLedgerModal({ vendor, isOpen, onClose, onPaymentRecorded }
 			setPayAmount(0);
 			setRefNumber("");
 			setDescription("");
-			setCurrentBalance(vendor.currentBalance || 0);
+
 			setShowPaymentForm(false);
-			setTransactions([]);
-			fetchLedger();
-			if (bankAccounts.length === 0) {
-				fetchBankAccounts(true)
-					.then((res) => {
-						if (res.success && Array.isArray(res.data)) {
-							setBankAccounts(res.data);
-						}
-					})
-					.catch(() => {});
-			}
+			fetchBankAccounts(true)
+				.then((res) => {
+					if (res.success && Array.isArray(res.data)) setBankAccounts(res.data);
+				})
+				.catch(() => {});
 		}
 	}, [isOpen, vendor]);
 
@@ -262,7 +243,7 @@ export function VendorLedgerModal({ vendor, isOpen, onClose, onPaymentRecorded }
 			setRefNumber("");
 			setDescription("");
 			setShowPaymentForm(false);
-			await fetchLedger();
+			await statement.reload();
 			onPaymentRecorded?.();
 		} catch (err) {
 			console.error("Failed to record payment:", err);
@@ -331,7 +312,7 @@ export function VendorLedgerModal({ vendor, isOpen, onClose, onPaymentRecorded }
 							type="button"
 							size="sm"
 							variant="outline"
-							onClick={handleDownloadPdf}
+							disabled={!statement.data} onClick={handleDownloadPdf}
 							className="gap-1.5 text-xs font-semibold cursor-pointer"
 						>
 							<Download className="size-3.5" />
@@ -467,7 +448,7 @@ export function VendorLedgerModal({ vendor, isOpen, onClose, onPaymentRecorded }
 					) : transactions.length === 0 ? (
 						<div className="py-12 text-center text-muted-foreground text-xs space-y-1">
 							<Receipt className="size-8 mx-auto opacity-30" />
-							<p className="font-medium">No ledger transactions yet.</p>
+							<p className="font-medium">{statement.isError ? "Unable to load statement" : "No ledger transactions yet."}</p>
 							<p className="text-[11px]">
 								Purchases recorded for this vendor will automatically appear here.
 							</p>
@@ -629,8 +610,9 @@ export function VendorLedgerModal({ vendor, isOpen, onClose, onPaymentRecorded }
 				{/* Footer */}
 				<div className="p-3 border-t bg-muted/20 flex items-center justify-between text-xs">
 					<span className="text-muted-foreground text-[11px]">
-						Total Transactions: <strong>{transactions.length}</strong>
+						Total Transactions: <strong>{statement.data?.pagination.totalCount ?? 0}</strong>
 					</span>
+					<ReportPager label="Vendor statement" info={statement.data?.pagination} onChange={statement.change} />
 					<Button
 						type="button"
 						variant="outline"

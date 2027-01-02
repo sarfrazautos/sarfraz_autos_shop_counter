@@ -3,7 +3,8 @@ import { amountIssue, bankReferenceIssue, reasonIssue } from "@/lib/payment-chec
 import { previousSave, saveOnce } from '@/lib/security/idempotency';
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
-import { and, desc, eq, gte, lte } from 'drizzle-orm';
+import { pageNumber, pagination } from "@/lib/report-page";
+import { sql, and, desc, eq, gte, lte } from 'drizzle-orm';
 import { db } from '@/db';
 import { bankAccounts, bankTransactions } from '@/schema';
 import { requireMasterAdmin, requirePermission } from '@/lib/session';
@@ -55,35 +56,19 @@ export async function GET(
 			}
 		}
 
-		const rows = await db
-			.select()
-			.from(bankTransactions)
-			.where(and(...conditions))
-			.orderBy(desc(bankTransactions.transactionDate), desc(bankTransactions.createdAt))
-			.limit(300);
-
-		const filtered = search
-			? rows.filter(
-					(r) =>
-						r.description.toLowerCase().includes(search) ||
-						(r.voucherNumber || '').toLowerCase().includes(search) ||
-						(r.partyName || '').toLowerCase().includes(search) ||
-						r.sourceType.toLowerCase().includes(search)
-				)
-			: rows;
-
-		const summary = filtered.reduce(
-			(acc, row) => {
-				acc.totalInflow = Number((acc.totalInflow + Number(row.inflowAmount || 0)).toFixed(2));
-				acc.totalOutflow = Number((acc.totalOutflow + Number(row.outflowAmount || 0)).toFixed(2));
-				return acc;
-			},
-			{
-				totalInflow: 0,
-				totalOutflow: 0,
-				currentBalance: Number(account.currentBalance || 0),
-			}
-		);
+		if (search) conditions.push(sql`strpos(lower(concat_ws(chr(10),${bankTransactions.description},
+			${bankTransactions.voucherNumber},${bankTransactions.partyName},${bankTransactions.sourceType})),${search})>0`);
+		const where = and(...conditions);
+		const [totals] = await db.select({
+			n: sql`count(*)`, incoming: sql`sum(${bankTransactions.inflowAmount})`,
+			outgoing: sql`sum(${bankTransactions.outflowAmount})`
+		}).from(bankTransactions).where(where);
+		const info = pagination(pageNumber(searchParams.get("page")), Number(totals.n));
+		const filtered = await db.select().from(bankTransactions).where(where)
+			.orderBy(desc(bankTransactions.transactionDate), desc(bankTransactions.createdAt), desc(bankTransactions.id))
+			.limit(info.pageSize).offset((info.page-1)*info.pageSize);
+		const summary = { totalInflow: Number(totals.incoming), totalOutflow: Number(totals.outgoing),
+			currentBalance: Number(account.currentBalance) };
 
 		return NextResponse.json({
 			success: true,
@@ -94,7 +79,7 @@ export async function GET(
 				accountNumber: account.accountNumber,
 				currentBalance: Number(account.currentBalance || 0),
 			},
-			summary,
+			pagination: info, summary,
 			data: filtered.map((r) => ({
 				id: r.id,
 				sourceType: r.sourceType,

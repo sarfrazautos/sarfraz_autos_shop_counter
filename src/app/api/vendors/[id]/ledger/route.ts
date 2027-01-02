@@ -6,14 +6,14 @@ import { requireAdmin } from '@/lib/session';
 import { NextRequest, NextResponse } from 'next/server';
 import { db } from '@/db';
 import { vendors, vendorLedgerTransactions } from '@/schema';
-import { eq, asc, sql } from 'drizzle-orm';
+import { pageNumber, pagination } from '@/lib/report-page';
+import { eq, sql } from 'drizzle-orm';
 import { parseBackDateInput } from '@/lib/date-utils';
 import { vendorLedgerPostSchema } from '@/lib/purchases/purchase-validation';
 import { recordBankTransaction } from '@/lib/bank-ledger';
 import { modeFromVendorPaymentMode } from '@/lib/cash-receiving/receipt-meta';
 import {
   rebuildVendorLedgerBalances,
-  sortVendorTransactionsChronologically,
 } from '@/lib/vendors/recalculate-vendor-ledger';
 
 export async function GET(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
@@ -23,9 +23,10 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
 
     const { id } = await params;
     const { searchParams } = new URL(req.url);
-    const page = Math.max(1, parseInt(searchParams.get('page') || '1', 10) || 1);
-    const limit = Math.min(500, Math.max(1, parseInt(searchParams.get('limit') || '100', 10) || 100));
-    const offset = (page - 1) * limit;
+    const page = pageNumber(searchParams.get('page'));
+    const limit = Math.min(100, pageNumber(searchParams.get('limit') || '25'));
+    const from = searchParams.get('from') || null;
+    const to = searchParams.get('to') || null;
 
     const vendor = await db.query.vendors.findFirst({
       where: eq(vendors.id, id),
@@ -35,67 +36,41 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
       return NextResponse.json({ error: 'Vendor not found' }, { status: 404 });
     }
 
-    const rawTransactions = await db.query.vendorLedgerTransactions.findMany({
-      where: eq(vendorLedgerTransactions.vendorId, id),
-      orderBy: [asc(vendorLedgerTransactions.transactionDate), asc(vendorLedgerTransactions.createdAt)],
-    });
-
-    const openingBal = Number((parseFloat(vendor.openingBalance || '0') || 0).toFixed(2));
-    const orderedAsc = sortVendorTransactionsChronologically(rawTransactions);
-    let running = openingBal;
-
-    const computedAsc = orderedAsc.map((t) => {
-      const amt = Number((parseFloat(t.amount || '0') || 0).toFixed(2));
-      const isRed = t.transactionType === 'PAYMENT' || t.transactionType === 'CREDIT_NOTE';
-      running = Number((isRed ? running - amt : running + amt).toFixed(2));
-      return {
-        id: t.id,
-        purchaseId: t.purchaseId,
-        transactionType: t.transactionType,
-        amount: amt,
-        balanceAfter: running,
-        paymentMode: t.paymentMode,
-        referenceNumber: t.referenceNumber,
-        proofAttachmentUrl: t.proofAttachmentUrl,
-        description: t.description,
-        transactionDate: t.transactionDate,
-        createdAt: t.createdAt,
-      };
-    });
-
-    if (openingBal !== 0) {
-      computedAsc.unshift({
-        id: `OPENING-${vendor.id}`,
-        purchaseId: null,
-        transactionType: 'OPENING',
-        amount: openingBal,
-        balanceAfter: openingBal,
-        paymentMode: 'Opening Balance',
-        referenceNumber: 'OPENING-BAL',
-        proofAttachmentUrl: null,
-        description: 'Initial opening balance brought forward',
-        transactionDate: vendor.createdAt,
-        createdAt: vendor.createdAt,
-      });
-    }
-
-    const newestFirst = [...computedAsc].reverse();
-    const totalCount = newestFirst.length;
-    const pagedTransactions = newestFirst.slice(offset, offset + limit);
-
+    const opening = Number(vendor.openingBalance);
+    const { rows: [row] } = await db.execute(sql`
+      with entries as (
+        select id,purchase_id "purchaseId",transaction_type "transactionType",amount,
+          payment_mode "paymentMode",reference_number "referenceNumber",proof_attachment_url "proofAttachmentUrl",
+          description,transaction_date dt,created_at created,
+          transaction_type in ('PAYMENT','CREDIT_NOTE') reduction,false initial
+        from vendor_ledger_transactions where vendor_id=${id}
+        union all select ${'OPENING-'+id},null,'OPENING',${opening}::numeric,'Opening Balance','OPENING-BAL',
+          null,'Initial opening balance brought forward',${vendor.createdAt.toISOString()}::timestamp,
+          ${vendor.createdAt.toISOString()}::timestamp,false,true where ${opening}::numeric<>0
+      ), balances as (
+        select *,sum(case when reduction then -amount else amount end) over
+          (order by initial desc,dt,reduction,created,id rows unbounded preceding) "balanceAfter"
+        from entries
+      ), matching as (
+        select * from balances where (${from}::date is null or dt>=${from}::date-interval '5 hours')
+          and (${to}::date is null or dt<${to}::date+interval '19 hours')
+      ), visible as (
+        select id,"purchaseId","transactionType",amount,"paymentMode","referenceNumber","proofAttachmentUrl",
+          description,dt at time zone 'UTC' as "transactionDate",created at time zone 'UTC' as "createdAt","balanceAfter"
+        from matching order by initial,dt desc,reduction desc,created desc,id desc
+        limit ${limit} offset (select least(${page-1},greatest(0,(count(*)-1)/${limit}))*${limit} from matching)
+      )
+      select (select count(*) from matching) n,(select json_agg(v) from visible v) items,
+        sum(case when reduction then -amount else amount end) balance,
+        sum(amount) filter(where "transactionType"='BILL') billed,
+        sum(amount) filter(where "transactionType"='PAYMENT') paid from entries
+    `);
     return NextResponse.json({
-      vendor: {
-        ...vendor,
-        openingBalance: openingBal,
-        currentBalance: running,
-      },
-      transactions: pagedTransactions,
-      pagination: {
-        page,
-        limit,
-        totalCount,
-        totalPages: Math.max(1, Math.ceil(totalCount / limit)),
-      },
+      vendor: { ...vendor, openingBalance: opening, currentBalance: Number(row.balance) },
+      transactions: row.items ?? [],
+      totalBilled: Number(row.billed),
+      totalPaid: Number(row.paid),
+      pagination: { ...pagination(page, Number(row.n), limit), limit },
     });
   } catch (error: any) {
     console.error('Error fetching vendor ledger:', error);

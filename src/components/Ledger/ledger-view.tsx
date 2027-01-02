@@ -5,7 +5,8 @@ import { correctionFetch } from "@/lib/api/correction";
 import { useState, useMemo, useEffect, useRef } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { queryKeys } from "@/lib/query-keys";
-import { fetchLedgerAccounts, addLedgerTransaction } from "@/lib/api/ledger/ledger-api";
+import { ReportPager } from "@/components/report-pager"
+import { fetchStatement, exportCustomers, exportTransactions, fetchLedgerAccounts, addLedgerTransaction } from "@/lib/api/ledger/ledger-api";
 import { fetchBankAccounts, type BankAccountItem } from "@/lib/api/bank-accounts/bank-accounts-api";
 import { updateCustomer } from "@/lib/api/customers/customers-api";
 import { BRANCH_LABEL, BRAND_HEADER_WITH_BRANCH, BRAND_NAME_UPPER, BRAND_NAME_WITH_BRANCH } from "@/lib/branch-config";
@@ -59,7 +60,6 @@ import { CustomerLedgerSkeleton } from "@/components/Skeletons";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
-import { toast } from "@/components/ui/toast";
 import {
 	Select,
 	SelectContent,
@@ -78,7 +78,7 @@ import {
 import { cn } from "@/lib/utils";
 import { useSession } from "@/lib/auth-client";
 import { escapeHtml } from "@/lib/security/html-escape";
-import type { CustomerLedgerAccount, LedgerTransaction } from "./types";
+import type { CustomerLedgerAccount } from "./types";
 
 const EMPTY_ACCOUNT: CustomerLedgerAccount = {
 	id: "none",
@@ -98,7 +98,7 @@ export function LedgerView() {
 	const queryClient = useQueryClient();
 
 	const [ledgerMode, setLedgerMode] = useState<"customer" | "vendor">("customer");
-	const [selectedCustomerId, setSelectedCustomerId] = useState<string>("");
+	const [selectedCustomerId, selectCustomer] = useState<string>("");
 	const [selectedSalesman, setSelectedSalesman] = useState<string>("all");
 	const [customerSearchTerm, setCustomerSearchTerm] = useState<string>("");
 	const [isDropdownOpen, setIsDropdownOpen] = useState(false);
@@ -209,7 +209,7 @@ export function LedgerView() {
 	};
 
 	const handleCustomerCreated = (newCust: any) => {
-		if (newCust.id) setSelectedCustomerId(newCust.id);
+		if (newCust.id) { setSelectedSalesman("all"); setAccountPage(1); setSelectedCustomerId(newCust.id) }
 		setCustomerSearchTerm(newCust.name);
 		setIsAddCustomerOpen(false);
 		const wasEdit = Boolean(customerToEdit?.id);
@@ -233,93 +233,36 @@ export function LedgerView() {
 		return () => document.removeEventListener("mousedown", handleClickOutside);
 	}, []);
 
-	// TanStack Query for customer ledger accounts & transactions
-	const { data: ledgerData, isLoading } = useQuery({
-		queryKey: queryKeys.ledger.accounts(selectedCustomerId || "initial"),
-		queryFn: () => fetchLedgerAccounts(selectedCustomerId),
-		staleTime: 1000 * 60 * 3,
-	});
-
-	// Derive accounts directly from ledgerData (no useEffect / no setAccounts infinite loop)
-	const accounts = useMemo<CustomerLedgerAccount[]>(() => {
-		if (!ledgerData?.data?.accounts || ledgerData.data.accounts.length === 0) {
-			return [];
-		}
-		return ledgerData.data.accounts.map((a: any) => ({
-			id: a.id,
-			name: a.name || a.customerName || "Customer",
-			phone: a.phone || "--",
-			city: a.city || "--",
-			route: a.route || "--",
-			salesman: a.salesman || "--",
-			customerType: a.customerType || "Wholesale Dealer",
-			paymentMethod: a.paymentMethod || "Credit / Khata",
-			openingBalance: Number(a.openingBalance ?? 0),
-			currentBalance: Number(a.currentBalance ?? 0),
-			creditLimit: Number(a.creditLimit ?? 0),
-			defaultDiscountPercent: Number(a.defaultDiscountPercent ?? 0),
-			lastPaymentDate: a.lastPaymentDate || "--",
-			transactions: (a.transactions || []).map((tx: any) => ({
-				id: tx.id,
-				date: tx.date,
-				voucherNo: tx.voucherNo || tx.voucherNumber,
-				type: tx.type || tx.transactionType,
-				description: tx.description,
-				debit: Number(tx.debit || tx.debitAmount || 0),
-				credit: Number(tx.credit || tx.creditAmount || 0),
-				balance: Number(tx.balance || tx.runningBalance || 0),
-				collectorOrCashier: tx.collector || tx.collectorOrCashier || "Counter Cashier",
-				proofUrl: tx.proofUrl || null,
-				orderId: tx.orderId || null,
-			})),
-		}));
-	}, [ledgerData]);
-
-	// Dynamic list of unique Salesmen / Recovery Officers from registered accounts
-	const salesmenList = useMemo(() => {
-		const set = new Set<string>();
-		accounts.forEach((a) => {
-			const s = (a.salesman || "").trim();
-			if (s && s !== "--") set.add(s);
-		});
-		return Array.from(set).sort((a, b) => a.localeCompare(b));
-	}, [accounts]);
-
-	// Accounts filtered by selected salesman
-	const salesmanFilteredAccounts = useMemo(() => {
-		if (selectedSalesman === "all") return accounts;
-		return accounts.filter((a) => a.salesman === selectedSalesman);
-	}, [accounts, selectedSalesman]);
-
-	const salesmanTotalReceivable = useMemo(() => {
-		return salesmanFilteredAccounts.reduce((sum, a) => sum + (a.currentBalance || 0), 0);
-	}, [salesmanFilteredAccounts]);
-
-	// Filter suggestions based on what user types (within salesman filter)
-	const suggestedAccounts = useMemo(() => {
-		if (!customerSearchTerm.trim()) return salesmanFilteredAccounts;
-		const term = customerSearchTerm.toLowerCase().trim();
-		return salesmanFilteredAccounts.filter(
-			(acc) =>
-				acc.name.toLowerCase().includes(term) ||
-				acc.id.toLowerCase().includes(term) ||
-				acc.phone.toLowerCase().includes(term) ||
-				acc.route.toLowerCase().includes(term) ||
-				acc.city.toLowerCase().includes(term)
-		);
-	}, [salesmanFilteredAccounts, customerSearchTerm]);
-
-	// Active Account (matches selectedCustomerId within salesman filter, or falls back to first account)
-	const currentAccount = useMemo(() => {
-		if (salesmanFilteredAccounts.length === 0) return EMPTY_ACCOUNT;
-		if (selectedCustomerId) {
-			const found = salesmanFilteredAccounts.find((a) => a.id === selectedCustomerId);
-			if (found) return found;
-		}
-		return salesmanFilteredAccounts[0] || EMPTY_ACCOUNT;
-	}, [salesmanFilteredAccounts, selectedCustomerId]);
-
-	const hasSelectedAccount = salesmanFilteredAccounts.length > 0 && currentAccount.id !== "none";
+	const [searchFilter, setSearchFilter] = useState("")
+	const [accountPage, setAccountPage] = useState(1)
+	const [searchPage, setSearchPage] = useState(1)
+	const [page, setPage] = useState(1)
+	function setSelectedCustomerId(id: string) { selectCustomer(id); setPage(1); setSearchPage(1) }
+	const directory = { customerId: selectedCustomerId, salesman: selectedSalesman, accountPage: String(accountPage) }
+	const { data: ledgerData, isLoading, isError } = useQuery({
+		queryKey: [...queryKeys.ledger.all, "directory", directory],
+		queryFn: ({ signal }) => fetchLedgerAccounts(directory, signal),
+		enabled: ledgerMode === "customer",
+	})
+	const lookup = { salesman: selectedSalesman, search: customerSearchTerm.trim(), accountPage: String(searchPage) }
+	const suggestions = useQuery({
+		queryKey: [...queryKeys.ledger.all, "lookup", lookup],
+		queryFn: ({ signal }) => fetchLedgerAccounts(lookup, signal),
+		enabled: isDropdownOpen,
+	})
+	const accounts = ledgerData?.accounts ?? []
+	const salesmanFilteredAccounts = accounts
+	const salesmanTotalReceivable = ledgerData?.teamBalance ?? 0
+	const suggestedAccounts = suggestions.data?.accounts ?? []
+	const currentAccount = ledgerData?.selected ?? EMPTY_ACCOUNT
+	const hasSelectedAccount = currentAccount.id !== "none"
+	const filters = { customerId: currentAccount.id, page: String(page), from: fromDate, to: toDate, filter: searchFilter }
+	const statement = useQuery({
+		queryKey: [...queryKeys.ledger.all, "statement", filters],
+		queryFn: ({ signal }) => fetchStatement(filters, signal),
+		enabled: hasSelectedAccount && ledgerMode === "customer",
+	})
+	const { transactions: filteredTransactions = [], totalDebits = 0, totalCredits = 0 } = statement.data ?? {}
 
 	// Mutation for recording payment recovery
 	const recoveryMutation = useMutation({
@@ -364,7 +307,7 @@ export function LedgerView() {
 		},
 	});
 
-	const [searchFilter, setSearchFilter] = useState("");
+
 
 	// Recovery payment modal state
 	const { data: session } = useSession();
@@ -441,32 +384,6 @@ export function LedgerView() {
 			`JazakAllah!`;
 		window.open(`https://wa.me/${waPhone}?text=${encodeURIComponent(msg)}`, "_blank", "noopener,noreferrer");
 	};
-
-	// Filtered transactions
-	const filteredTransactions = useMemo(() => {
-		return currentAccount.transactions.filter((tx) => {
-			const matchesSearch =
-				!searchFilter.trim() ||
-				tx.description.toLowerCase().includes(searchFilter.toLowerCase()) ||
-				tx.voucherNo.toLowerCase().includes(searchFilter.toLowerCase()) ||
-				tx.type.toLowerCase().includes(searchFilter.toLowerCase());
-			const txDate = (tx.date || "").slice(0, 10);
-			const matchesFrom = !fromDate || (txDate && txDate >= fromDate);
-			const matchesTo = !toDate || (txDate && txDate <= toDate);
-			return matchesSearch && matchesFrom && matchesTo;
-		});
-	}, [currentAccount, searchFilter, fromDate, toDate]);
-
-	// Financial Summary for Selected Customer
-	const totalDebits = useMemo(() => {
-		return currentAccount.transactions
-			.filter((tx) => tx.type !== "Opening Balance")
-			.reduce((sum, tx) => sum + tx.debit, 0);
-	}, [currentAccount]);
-
-	const totalCredits = useMemo(() => {
-		return currentAccount.transactions.filter(tx => tx.type !== "Opening Balance").reduce((sum, tx) => sum + tx.credit, 0);
-	}, [currentAccount]);
 
 	// Credit limit utilization %
 	const creditPercent = useMemo(() => {
@@ -575,6 +492,12 @@ export function LedgerView() {
 	const handleDownloadPdf = async () => {
 		if (!currentAccount || currentAccount.id === "none") return;
 
+		const all = await exportTransactions(currentAccount.id).catch(() => null)
+		if (!all) return alert("Unable to download complete statement")
+		const term = searchFilter.trim().toLowerCase()
+		const filteredTransactions = all.filter(tx =>
+			(!fromDate || tx.date >= fromDate) && (!toDate || tx.date <= toDate) &&
+			[tx.description, tx.voucherNo, tx.type].some(value => value.toLowerCase().includes(term)))
 		const { default: jsPDF } = await import("jspdf");
 		const { default: autoTable } = await import("jspdf-autotable");
 
@@ -614,7 +537,7 @@ export function LedgerView() {
 		// KPI Summary Line
 		doc.setFont("helvetica", "bold");
 		const entries = filteredTransactions.filter(tx => tx.type !== "Opening Balance");
-		const opening = currentAccount.transactions.reduce((sum, tx) =>
+		const opening = all.reduce((sum, tx) =>
 			fromDate && tx.date.slice(0, 10) < fromDate && tx.type !== "Opening Balance"
 				? sum + tx.debit - tx.credit : sum, currentAccount.openingBalance);
 		const debit = entries.reduce((sum, tx) => sum + tx.debit, 0);
@@ -629,7 +552,7 @@ export function LedgerView() {
 			doc.text("Closing Rs. " + (opening + debit - credit).toLocaleString(), 196, 48, { align: "right" });
 		}
 
-		const agingEntries = currentAccount.transactions
+		const agingEntries = all
 			.map((tx) => {
 				const clean = (tx.date || "").trim();
 				const parsed = new Date(/^\d{4}-\d{2}-\d{2}$/.test(clean) ? `${clean}T00:00:00+05:00` : clean);
@@ -713,7 +636,9 @@ export function LedgerView() {
 	};
 
 	// WhatsApp Combined Recovery Sheet for Selected Salesman
-	const handleWhatsAppSalesmanSheet = () => {
+	const handleWhatsAppSalesmanSheet = async () => {
+		const salesmanFilteredAccounts = await exportCustomers(selectedSalesman).catch(() => null)
+		if (!salesmanFilteredAccounts) return alert("Unable to load the complete recovery sheet")
 		if (selectedSalesman === "all" || salesmanFilteredAccounts.length === 0) return;
 
 		const lines = salesmanFilteredAccounts
@@ -738,7 +663,9 @@ export function LedgerView() {
 	};
 
 	// Print Combined Recovery Sheet for Selected Salesman
-	const handlePrintSalesmanSheet = () => {
+	const handlePrintSalesmanSheet = async () => {
+		const salesmanFilteredAccounts = await exportCustomers(selectedSalesman).catch(() => null)
+		if (!salesmanFilteredAccounts) return alert("Unable to load the complete recovery sheet")
 		if (selectedSalesman === "all" || salesmanFilteredAccounts.length === 0) return;
 
 		const rowsHtml = salesmanFilteredAccounts
@@ -825,6 +752,7 @@ export function LedgerView() {
 		}
 	};
 
+	if (isError && ledgerMode === "customer") return <p role="alert">Unable to load customer accounts.</p>
 	if (isLoading && !ledgerData) {
 		return <CustomerLedgerSkeleton />;
 	}
@@ -916,16 +844,16 @@ export function LedgerView() {
 						<select
 							value={selectedSalesman}
 							onChange={(e) => {
-								setSelectedSalesman(e.target.value);
+								setSelectedSalesman(e.target.value); setAccountPage(1); setSearchPage(1); setCustomerSearchTerm("");
 								setSelectedCustomerId("");
 							}}
 							className="h-9 px-2.5 text-xs font-semibold rounded-lg border bg-background text-foreground focus:outline-none focus:ring-1 focus:ring-primary cursor-pointer"
 							title="Filter customers by Salesman / Recovery Officer"
 						>
-							<option value="all">All Salesmen ({accounts.length})</option>
-							{salesmenList.map((s) => (
+							<option value="all">All Salesmen ({ledgerData?.accountCount ?? 0})</option>
+							{ledgerData?.staff.map(({ salesman: s, n }) => (
 								<option key={s} value={s}>
-									{s} ({accounts.filter((a) => a.salesman === s).length})
+									{s} ({n})
 								</option>
 							))}
 						</select>
@@ -937,7 +865,7 @@ export function LedgerView() {
 							<Input
 								value={customerSearchTerm}
 								onChange={(e) => {
-									setCustomerSearchTerm(e.target.value);
+									setCustomerSearchTerm(e.target.value); setSearchPage(1);
 									setIsDropdownOpen(true);
 								}}
 								onFocus={() => setIsDropdownOpen(true)}
@@ -996,6 +924,8 @@ export function LedgerView() {
 											+ Register Customer
 										</Button>
 									</div>
+								) : suggestions.isLoading || suggestions.isError ? (
+									<div className="p-3 text-center text-xs">{suggestions.isLoading ? "Searching..." : "Unable to search customers"}</div>
 								) : suggestedAccounts.length === 0 ? (
 									<div className="p-3 text-center text-xs text-muted-foreground">
 										No customer found matching &ldquo;{customerSearchTerm}&rdquo;
@@ -1003,7 +933,7 @@ export function LedgerView() {
 								) : (
 									<div className="max-h-60 overflow-y-auto divide-y divide-border/40 p-1">
 										<div className="px-2 py-1 text-[10px] font-semibold text-muted-foreground uppercase tracking-wider">
-											Suggestions ({suggestedAccounts.length})
+											Suggestions ({suggestions.data?.accountPagination.totalCount ?? 0})
 										</div>
 										{suggestedAccounts.map((acc) => {
 											const isSelected = acc.id === selectedCustomerId;
@@ -1043,6 +973,7 @@ export function LedgerView() {
 												</button>
 											);
 										})}
+										<ReportPager label="Customer suggestions" info={suggestions.data?.accountPagination} onChange={setSearchPage} />
 									</div>
 								)}
 							</div>
@@ -1098,7 +1029,7 @@ export function LedgerView() {
 									Salesman Recovery Sheet: {selectedSalesman}
 								</h3>
 								<Badge variant="secondary" className="text-[10px] font-mono">
-									{salesmanFilteredAccounts.length} Customers
+									{ledgerData?.accountPagination.totalCount} Customers
 								</Badge>
 							</div>
 							<p className="text-xs text-muted-foreground mt-0.5">
@@ -1195,6 +1126,7 @@ export function LedgerView() {
 							</tbody>
 						</table>
 					</div>
+					<ReportPager label="Recovery accounts" info={ledgerData?.accountPagination} onChange={p => { selectCustomer(currentAccount.id); setAccountPage(p) }} />
 				</div>
 			)}
 
@@ -1275,7 +1207,7 @@ export function LedgerView() {
 							<Button
 								variant="outline"
 								size="sm"
-								onClick={handleWhatsAppStatement}
+								disabled={!statement.data} onClick={handleWhatsAppStatement}
 								className="h-8 px-3 gap-1.5 border-emerald-600/30 text-emerald-700 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-950/30 hover:bg-emerald-100 text-xs font-semibold cursor-pointer"
 							>
 								<MessageCircle className="size-3.5 text-emerald-600" />
@@ -1318,7 +1250,7 @@ export function LedgerView() {
 							</span>
 							<div className="flex items-baseline justify-between">
 								<span className="text-2xl font-mono font-black text-rose-600 dark:text-rose-400">
-									Rs. {totalDebits.toLocaleString()}
+									Rs. {statement.data ? totalDebits.toLocaleString() : "—"}
 								</span>
 								<ArrowUpRight className="size-4 text-rose-600" />
 							</div>
@@ -1332,7 +1264,7 @@ export function LedgerView() {
 							</span>
 							<div className="flex items-baseline justify-between">
 								<span className="text-2xl font-mono font-black text-emerald-600 dark:text-emerald-400">
-									Rs. {totalCredits.toLocaleString()}
+									Rs. {statement.data ? totalCredits.toLocaleString() : "—"}
 								</span>
 								<ArrowDownLeft className="size-4 text-emerald-600" />
 							</div>
@@ -1375,7 +1307,7 @@ export function LedgerView() {
 									Account Transaction Ledger
 								</h3>
 								<span className="text-xs text-muted-foreground">
-									({filteredTransactions.length} vouchers recorded)
+									({statement.data?.pagination.totalCount ?? 0} vouchers recorded)
 								</span>
 								{todayLabel && (
 									<Badge variant="outline" className="text-[11px] font-mono">
@@ -1390,7 +1322,7 @@ export function LedgerView() {
 									<Input
 										type="date"
 										value={fromDate}
-										onChange={(e) => setFromDate(e.target.value)}
+										onChange={(e) => { setFromDate(e.target.value); setPage(1) }}
 										className="h-8 text-xs font-mono bg-background w-34"
 									/>
 								</div>
@@ -1399,7 +1331,7 @@ export function LedgerView() {
 									<Input
 										type="date"
 										value={toDate}
-										onChange={(e) => setToDate(e.target.value)}
+										onChange={(e) => { setToDate(e.target.value); setPage(1) }}
 										className="h-8 text-xs font-mono bg-background w-34"
 									/>
 								</div>
@@ -1409,7 +1341,7 @@ export function LedgerView() {
 										variant="ghost"
 										size="sm"
 										onClick={() => {
-											setFromDate("");
+											setFromDate(""); setPage(1);
 											setToDate("");
 										}}
 										className="h-8 px-2 text-xs text-muted-foreground cursor-pointer"
@@ -1421,7 +1353,7 @@ export function LedgerView() {
 									<Search className="size-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground pointer-events-none" />
 									<Input
 										value={searchFilter}
-										onChange={(e) => setSearchFilter(e.target.value)}
+										onChange={(e) => { setSearchFilter(e.target.value); setPage(1) }}
 										placeholder="Search voucher # or note..."
 										className="h-8 text-xs pl-8 bg-background"
 									/>
@@ -1463,7 +1395,9 @@ export function LedgerView() {
 									</tr>
 								</thead>
 								<tbody className="divide-y divide-border">
-									{filteredTransactions.length === 0 ? (
+									{statement.isLoading || statement.isError ? (
+										<tr><td colSpan={10} className="p-4 text-center">{statement.isError ? "Unable to load statement" : "Loading statement..."}</td></tr>
+									) : filteredTransactions.length === 0 ? (
 										<tr>
 											<td colSpan={10} className="py-12 text-center text-muted-foreground text-xs">
 												No transaction vouchers recorded for this customer account.
@@ -1596,14 +1530,15 @@ export function LedgerView() {
 							</table>
 						</div>
 
+						<ReportPager label="Customer statement" info={statement.data?.pagination} onChange={setPage} />
 						{/* Table Footer */}
 						<div className="p-4 border-t bg-muted/15 flex flex-col sm:flex-row sm:items-center justify-between text-xs font-semibold gap-2">
 							<span className="text-muted-foreground">
 								Showing running ledger for <strong>{currentAccount.name}</strong>
 							</span>
 							<div className="flex items-center gap-6 font-mono">
-								<span>Account debits: <strong className="text-rose-600 font-bold">Rs. {totalDebits.toLocaleString()}</strong></span>
-								<span>Account credits: <strong className="text-emerald-600 font-bold">Rs. {totalCredits.toLocaleString()}</strong></span>
+								<span>Account debits: <strong className="text-rose-600 font-bold">Rs. {statement.data ? totalDebits.toLocaleString() : "—"}</strong></span>
+								<span>Account credits: <strong className="text-emerald-600 font-bold">Rs. {statement.data ? totalCredits.toLocaleString() : "—"}</strong></span>
 								<span>Current Dues: <strong className="text-foreground font-black text-sm">Rs. {currentAccount.currentBalance.toLocaleString()}</strong></span>
 							</div>
 						</div>

@@ -1,7 +1,7 @@
 "use client";
 
 import { amountIssue, bankReferenceIssue, reasonIssue } from "@/lib/payment-checks";
-import React, { useState, useEffect, useCallback } from "react";
+import React, { useState } from "react";
 import {
 	Dialog,
 	DialogContent,
@@ -27,9 +27,10 @@ import {
 	fetchBankLedger,
 	addBankLedgerEntry,
 	type BankAccountItem,
-	type BankLedgerTransactionItem,
 } from "@/lib/api/bank-accounts/bank-accounts-api";
 
+import { ReportPager } from "@/components/report-pager"
+import { useQuery } from "@tanstack/react-query"
 interface BankLedgerModalProps {
 	account: BankAccountItem | null;
 	onClose: () => void;
@@ -37,9 +38,6 @@ interface BankLedgerModalProps {
 }
 
 export function BankLedgerModal({ account, onClose, onBalanceUpdated }: BankLedgerModalProps) {
-	const [rows, setRows] = useState<BankLedgerTransactionItem[]>([]);
-	const [summary, setSummary] = useState({ totalInflow: 0, totalOutflow: 0, currentBalance: 0 });
-	const [isLoading, setIsLoading] = useState(false);
 
 	// Filters
 	const [fromDate, setFromDate] = useState("");
@@ -56,61 +54,18 @@ export function BankLedgerModal({ account, onClose, onBalanceUpdated }: BankLedg
 	const [entryDate, setEntryDate] = useState("");
 	const [isSubmitting, setIsSubmitting] = useState(false);
 
-	const loadLedger = useCallback(async () => {
-		if (!account) return;
-		setIsLoading(true);
-		try {
-			const res = await fetchBankLedger(account.id, {
-				fromDate: fromDate || undefined,
-				toDate: toDate || undefined,
-				search: search.trim() || undefined,
-			});
-			setRows(res.data || []);
-			setSummary(
-				res.summary || {
-					totalInflow: 0,
-					totalOutflow: 0,
-					currentBalance: Number(account.currentBalance || 0),
-				}
-			);
-		} catch (err: unknown) {
-			toast.error(err instanceof Error ? err.message : "Failed to load bank ledger");
-		} finally {
-			setIsLoading(false);
-		}
-	}, [account, fromDate, toDate, search]);
-
-	useEffect(() => {
-		if (!account) return;
-		let cancelled = false;
-		fetchBankLedger(account.id, {
-			fromDate: fromDate || undefined,
-			toDate: toDate || undefined,
-			search: search.trim() || undefined,
-		})
-			.then((res) => {
-				if (cancelled) return;
-				setRows(res.data || []);
-				setSummary(
-					res.summary || {
-						totalInflow: 0,
-						totalOutflow: 0,
-						currentBalance: Number(account.currentBalance || 0),
-					}
-				);
-			})
-			.catch((err: unknown) => {
-				if (!cancelled) {
-					toast.error(err instanceof Error ? err.message : "Failed to load bank ledger");
-				}
-			})
-			.finally(() => {
-				if (!cancelled) setIsLoading(false);
-			});
-		return () => {
-			cancelled = true;
-		};
-	}, [account, fromDate, toDate, search]);
+	const [position,setPosition] = useState({key:"",page:1})
+	const key = JSON.stringify([account?.id,fromDate,toDate,search])
+	const page = position.key===key ? position.page : 1
+	const query = useQuery({
+		queryKey:["bank-accounts","ledger",key,page],
+		enabled:!!account,
+		queryFn:()=>fetchBankLedger(account!.id,{fromDate,toDate,search:search.trim(),page})
+	})
+	const loadLedger = () => query.refetch()
+	const rows = query.data?.data ?? []
+	const summary = query.data?.summary ?? {totalInflow:0,totalOutflow:0,currentBalance:Number(account?.currentBalance ?? 0)}
+	const isLoading = query.isLoading
 	const entryIssue = amountIssue(Number(entryAmount)) || reasonIssue(entryDesc) || bankReferenceIssue(referenceNumber);
 
 	const handleSubmitEntry = async (e: React.FormEvent) => {
@@ -318,7 +273,8 @@ export function BankLedgerModal({ account, onClose, onBalanceUpdated }: BankLedg
 					</div>
 				</div>
 
-				{/* Ledger Table */}
+				<ReportPager label="Bank ledger" info={query.data?.pagination} onChange={page=>setPosition({key,page})}/>
+				{query.isError && <p role="alert">Unable to load bank ledger</p>}
 				<div className="overflow-y-auto flex-1 min-h-[260px] rounded-xl border">
 					{isLoading ? (
 						<div className="py-12 text-center text-xs text-muted-foreground">

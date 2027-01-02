@@ -2,7 +2,8 @@ import { BRANCH_DISPLAY_NAME } from '@/lib/branch-config';
 import crypto from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
-import { and, desc, eq, inArray } from "drizzle-orm";
+import { pageNumber,pagination } from "@/lib/report-page"
+import { sql, and, desc, eq, inArray } from "drizzle-orm";
 import { db } from "@/db";
 import { branches, products, reorderQueue } from "@/schema";
 import { requireMasterAdmin, requirePermission } from "@/lib/session";
@@ -26,6 +27,9 @@ export async function GET(req: NextRequest) {
 		const auth = await requireMasterAdmin(req);
 		if (auth.errorResponse) return auth.errorResponse;
 
+		const page = pageNumber(new URL(req.url).searchParams.get("page"))
+		const [count] = await db.select({n:sql`count(*)`}).from(reorderQueue).innerJoin(products,eq(products.id,reorderQueue.productId)).where(eq(reorderQueue.status,"pending"))
+		const info = pagination(page,Number(count.n))
 		const rows = await db
 			.select({
 				id: reorderQueue.id,
@@ -47,7 +51,7 @@ export async function GET(req: NextRequest) {
 			.from(reorderQueue)
 			.innerJoin(products, eq(reorderQueue.productId, products.id))
 			.where(eq(reorderQueue.status, "pending"))
-			.orderBy(desc(reorderQueue.createdAt));
+			.orderBy(desc(reorderQueue.createdAt),reorderQueue.id).limit(25).offset((info.page-1)*25);
 
 		const data = rows.map((r) => ({
 			...r,
@@ -56,7 +60,7 @@ export async function GET(req: NextRequest) {
 			wholesalePrice: Number(r.wholesalePrice || 0),
 		}));
 
-		return NextResponse.json({ success: true, data });
+		return NextResponse.json({ success: true, data, pagination:info });
 	} catch (error) {
 		console.error("GET /api/reorder-list error:", error);
 		return NextResponse.json(

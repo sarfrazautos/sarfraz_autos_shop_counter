@@ -55,7 +55,7 @@ export function CustomerSearchSelect({
 			setIsSearchingApi(true);
 		}
 		try {
-			const params = new URLSearchParams({ page: String(pageToLoad) });
+			const params = new URLSearchParams({ page: String(pageToLoad), limit: "25" });
 			if (query) params.set("search", query);
 			const res = await fetch(`/api/customers?${params.toString()}`);
 			if (res.ok) {
