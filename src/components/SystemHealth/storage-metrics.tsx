@@ -1,126 +1,87 @@
-import { Card, CardContent } from "@/components/ui/card";
+import { Cloud, Database, Package, ShoppingCart, Users } from "lucide-react";
+import type { SystemHealthData } from "@/lib/api/system-health/system-health-api";
 import { Badge } from "@/components/ui/badge";
-import {
-	Database,
-	Image as ImageIcon,
-	Zap,
-} from "lucide-react";
-import type { StorageQuota } from "./types";
+import { Card } from "@/components/ui/card";
 
-interface StorageMetricsProps {
-	quotas: StorageQuota[];
-}
-
-export function StorageMetricsCards({ quotas }: StorageMetricsProps) {
-	const dbQuota = quotas.find((q) => q.service.includes("Database Storage")) ?? quotas[0];
-	const blobQuota = quotas.find((q) => q.service.includes("Cloudflare R2") || q.service.includes("Vercel Blob")) ?? quotas[1];
-	const bandwidthQuota = quotas.find((q) => q.service.includes("Bandwidth")) ?? quotas[2] ?? quotas[0];
+function StorageCard({ storage }: { storage: SystemHealthData["database"] | SystemHealthData["media"] }) {
+	const database = "tablesCount" in storage;
+	const Icon = database ? Database : Cloud;
+	const title = database ? "Database" : "File storage";
+	const available = storage.status === "healthy";
+	const warning = storage.percentUsed > 85;
+	const status = !available
+		? storage.status === "unconfigured" ? "Not configured" : "Unavailable"
+		: storage.percentUsed >= 100 ? "Limit reached" : warning ? "Low space" : "Healthy";
 
 	return (
-		<div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-			{/* 1. Database Storage (Neon Serverless PostgreSQL) */}
-			<Card className="rounded-xl border bg-card p-4 shadow-2xs hover:shadow-xs transition-shadow">
-				<CardContent className="p-0 flex flex-col justify-between h-full gap-3">
-					<div className="flex items-start justify-between gap-2">
-						<div className="flex items-center gap-2.5">
-							<div className="flex size-9 items-center justify-center rounded-lg bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 shrink-0">
-								<Database className="size-4" />
-							</div>
-							<div>
-								<h3 className="font-semibold text-xs text-foreground">Postgres Database Storage</h3>
-								<p className="text-[11px] text-muted-foreground">Neon Serverless (512 MB Free)</p>
-							</div>
-						</div>
-						<Badge variant="outline" className="text-[10px] bg-emerald-500/10 text-emerald-600 border-0 font-medium">
-							Live Neon
-						</Badge>
+		<Card className="min-w-0 gap-5 rounded-xl p-5 shadow-none">
+			<div className="flex flex-wrap items-center justify-between gap-2">
+				<div className="flex items-center gap-3">
+					<div className="grid size-10 place-items-center rounded-lg bg-muted"><Icon className="size-5" /></div>
+					<div>
+						<h2 className="font-semibold">{title}</h2>
+						<p className="text-xs text-muted-foreground">{storage.provider}</p>
 					</div>
+				</div>
+				<Badge variant="secondary" className={available && !warning
+					? "bg-emerald-500/10 text-emerald-700 dark:text-emerald-400"
+					: "bg-amber-500/10 text-amber-800 dark:text-amber-300"}>
+					<span className="size-1.5 rounded-full bg-current" />{status}
+				</Badge>
+			</div>
+			{available ? (
+				<>
+					<div className="space-y-3 tabular-nums">
+						<div className="flex flex-wrap items-baseline gap-x-2">
+							<strong className="text-2xl font-semibold tracking-tight">{storage.usedFormatted}</strong>
+							<span className="text-sm text-muted-foreground">of {storage.limitFormatted}</span>
+						</div>
+						<progress aria-label={title + " usage"} value={Math.min(100, storage.percentUsed)} max={100}
+							className="block h-2 w-full appearance-none overflow-hidden rounded-full bg-muted accent-current [&::-webkit-progress-bar]:bg-muted [&::-webkit-progress-value]:bg-current [&::-moz-progress-bar]:bg-current"
+							style={{ color: warning ? "var(--destructive)" : "var(--foreground)" }} />
+						<div className="flex flex-wrap justify-between gap-2 text-xs text-muted-foreground">
+							<span>{storage.percentUsed}% used</span><span>{storage.availableFormatted}</span>
+						</div>
+					</div>
+					<div className="mt-auto flex flex-wrap justify-between gap-2 border-t pt-4 text-sm tabular-nums">
+						{database ? (
+							<><span>{storage.tablesCount.toLocaleString()} tables</span><span>Response time {storage.latencyMs} ms</span></>
+						) : <span>{storage.filesCount.toLocaleString()} files</span>}
+					</div>
+				</>
+			) : (
+				<p className="my-auto text-sm text-muted-foreground">
+					{storage.status === "unconfigured" ? "Connect file storage to see usage." : "Usage could not be measured."}
+				</p>
+			)}
+		</Card>
+	);
+}
 
-					<div className="space-y-1.5 pt-1">
-						<div className="flex items-baseline justify-between text-xs">
-							<span className="font-heading font-bold text-lg text-foreground">{dbQuota.usedFormatted}</span>
-							<span className="text-muted-foreground font-mono text-[11px]">{dbQuota.limitFormatted}</span>
+export function StorageMetricsCards({ health }: { health: SystemHealthData }) {
+	const totals = [
+		{ label: "Products", count: health.counts.products, icon: Package },
+		{ label: "Orders", count: health.counts.orders, icon: ShoppingCart },
+		{ label: "Customers", count: health.counts.customers, icon: Users },
+	];
+
+	return (
+		<>
+			<div className="grid grid-cols-1 gap-4 @3xl:grid-cols-2">
+				<StorageCard storage={health.database} />
+				<StorageCard storage={health.media} />
+			</div>
+			<Card className="gap-0 rounded-xl py-0 shadow-none">
+				<h2 className="border-b px-5 py-4 font-semibold">Shop records</h2>
+				<dl className="grid divide-y @xl:grid-cols-3 @xl:divide-x @xl:divide-y-0">
+					{totals.map(({ label, icon: Icon, count }) => (
+						<div key={label} className="flex items-center justify-between gap-2 p-5 @xl:flex-col @xl:items-start">
+							<dt className="flex items-center gap-2 text-sm text-muted-foreground"><Icon className="size-4" />{label}</dt>
+							<dd className="text-2xl font-semibold tabular-nums">{count.toLocaleString()}</dd>
 						</div>
-						<div className="h-2 w-full overflow-hidden rounded-full bg-muted">
-							<div
-								className="h-full rounded-full bg-emerald-500 transition-all duration-300"
-								style={{ width: `${Math.max(2, Math.min(100, dbQuota.percentUsed))}%` }}
-							/>
-						</div>
-						<div className="flex items-center justify-between text-[11px] text-muted-foreground pt-0.5">
-							<span>{dbQuota.percentUsed}% used</span>
-							<span className="font-medium text-foreground/80">{dbQuota.details}</span>
-						</div>
-					</div>
-				</CardContent>
+					))}
+				</dl>
 			</Card>
-
-			{/* 2. Cloudflare R2 Media Storage */}
-			<Card className="rounded-xl border bg-card p-4 shadow-2xs hover:shadow-xs transition-shadow">
-				<CardContent className="p-0 flex flex-col justify-between h-full gap-3">
-					<div className="flex items-start justify-between gap-2">
-						<div className="flex items-center gap-2.5">
-							<div className="flex size-9 items-center justify-center rounded-lg bg-sky-500/10 text-sky-600 dark:text-sky-400 shrink-0">
-								<ImageIcon className="size-4" />
-							</div>
-							<div>
-								<h3 className="font-semibold text-xs text-foreground">Cloudflare R2 Media</h3>
-								<p className="text-[11px] text-muted-foreground">Product Photos & Receipts (10 GB)</p>
-							</div>
-						</div>
-						<Badge variant="outline" className="text-[10px] bg-sky-500/10 text-sky-600 border-0 font-medium">
-							R2 Connected
-						</Badge>
-					</div>
-
-					<div className="space-y-1.5 pt-1">
-						<div className="flex items-baseline justify-between text-xs">
-							<span className="font-heading font-bold text-lg text-foreground">{blobQuota.usedFormatted}</span>
-							<span className="text-muted-foreground font-mono text-[11px]">{blobQuota.limitFormatted}</span>
-						</div>
-						<div className="h-2 w-full overflow-hidden rounded-full bg-muted">
-							<div
-								className="h-full rounded-full bg-sky-500 transition-all duration-300"
-								style={{ width: `${Math.max(1, Math.min(100, blobQuota.percentUsed))}%` }}
-							/>
-						</div>
-						<div className="flex items-center justify-between text-[11px] text-muted-foreground pt-0.5">
-							<span>{blobQuota.percentUsed}% used</span>
-							<span className="font-medium text-foreground/80">{blobQuota.details}</span>
-						</div>
-					</div>
-				</CardContent>
-			</Card>
-
-			{/* 3. Live Records Summary (Bandwidth is not exposed by Vercel Hobby API) */}
-			<Card className="rounded-xl border bg-card p-4 shadow-2xs hover:shadow-xs transition-shadow">
-				<CardContent className="p-0 flex flex-col justify-between h-full gap-3">
-					<div className="flex items-start justify-between gap-2">
-						<div className="flex items-center gap-2.5">
-							<div className="flex size-9 items-center justify-center rounded-lg bg-amber-500/10 text-amber-600 dark:text-amber-400 shrink-0">
-								<Zap className="size-4" />
-							</div>
-							<div>
-								<h3 className="font-semibold text-xs text-foreground">Live Database Records</h3>
-								<p className="text-[11px] text-muted-foreground">Real-time row counts from Neon</p>
-							</div>
-						</div>
-						<Badge variant="outline" className="text-[10px] bg-emerald-500/10 text-emerald-600 border-0 font-medium">
-							Live Count
-						</Badge>
-					</div>
-
-					<div className="space-y-1.5 pt-1">
-						<div className="flex items-baseline justify-between text-xs">
-							<span className="font-heading font-bold text-lg text-foreground">{bandwidthQuota.usedFormatted}</span>
-							<span className="text-muted-foreground font-mono text-[11px]">{bandwidthQuota.limitFormatted}</span>
-						</div>
-						<div className="flex items-center justify-between text-[11px] text-muted-foreground pt-2 border-t">
-							<span>{bandwidthQuota.details}</span>
-						</div>
-					</div>
-				</CardContent>
-			</Card>
-		</div>
+		</>
 	);
 }
