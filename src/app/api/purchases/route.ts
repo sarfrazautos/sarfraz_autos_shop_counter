@@ -388,6 +388,7 @@ export async function POST(req: NextRequest) {
 
       await tx.insert(purchaseItems).values(cleanItems.map(({ totalReceivedQty, ...rest }) => rest));
 
+      const changes: string[] = [];
       for (const [prodId, agg] of stockAgg.entries()) {
         const billDiscountRatio =
           discountMode === 'percent'
@@ -408,6 +409,17 @@ export async function POST(req: NextRequest) {
           (totalPieces > 0 && paidForProduct > 0 ? netPaidForProduct / totalPieces : Number(agg.latestRate)).toFixed(2)
         ).toFixed(2);
 
+        const [product] = await tx.select({name:products.name}).from(products).where(eq(products.id,prodId)).for('update');
+        for (const item of cleanItems.filter(row => row.productId === prodId)) {
+          const discount = discountMode === 'percent' && item.isFixedRate ? 0 : billDiscountRatio;
+          const cost = Number(item.lineTotal) * (1-discount) / item.totalReceivedQty;
+          const batches = await tx.execute(sql`select sum(remaining) qty, round(cost,2) cost from inventory_batches
+            where product_id=${prodId} and remaining>0 and round(cost,2) is distinct from ${cost.toFixed(2)}::numeric
+            group by round(cost,2) order by 2`);
+          for (const batch of batches.rows)
+            changes.push(`${product.name}: ${batch.qty} left at ${batch.cost == null ? 'unknown cost' : 'Rs. '+batch.cost}. Incoming: ${item.totalReceivedQty} at Rs. ${cost.toFixed(2)}.`);
+          await tx.execute(sql`select fifo_move(${prodId},${purchaseId},${item.id},${item.totalReceivedQty},${cost})`);
+        }
         await tx
           .update(products)
           .set({
@@ -419,6 +431,8 @@ export async function POST(req: NextRequest) {
           .where(eq(products.id, prodId));
       }
 
+      if (changes.length && JSON.stringify(body.confirmCosts) !== JSON.stringify(changes))
+        return NextResponse.json({changes,error:'Review purchase costs before saving.'},{status:409});
       await tx.insert(vendorLedgerTransactions).values({
         id: `VTX-${crypto.randomUUID().slice(0, 12)}`,
         vendorId,

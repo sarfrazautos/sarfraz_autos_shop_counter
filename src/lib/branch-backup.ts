@@ -11,7 +11,7 @@ const sheets: Record<Report, string[]> = {
 	purchases: ["purchases", "purchase_items"],
 	banking: ["bank_accounts", "bank_transactions"],
 	cash: ["cash_register_sessions", "cash_register_entries", "cash_register_closing_history"],
-	inventory: ["products", "product_branch_stock", "product_price_history", "trade_schemes", "stock_transfers", "stock_transfer_items"],
+	inventory: ["products", "inventory_batches", "inventory_movements", "product_branch_stock", "product_price_history", "trade_schemes", "stock_transfers", "stock_transfer_items"],
 	couriers: ["couriers", "courier_ledger_transactions", "courier_payment_allocations"],
 	attendance: ["team_members", "attendance_records"],
 };
@@ -31,7 +31,7 @@ const businessDates: Record<string, string> = {
 	sale_returns: "return_date", claim_items: "claim_date", stock_transfers: "transfer_date",
 	attendance_records: "attendance_date", team_members: "joined_date",
 	cash_register_sessions: "register_date", cash_register_closing_history: "register_date",
-	product_branch_stock: "updated_at", branch_nodes: "last_sync_time",
+	product_branch_stock: "updated_at", branch_nodes: "last_sync_time", inventory_batches: "received_at",
 	rider_location_logs: "recorded_at", financial_audit_logs: "recorded_at",
 };
 const parents: Record<string, [string, string]> = {

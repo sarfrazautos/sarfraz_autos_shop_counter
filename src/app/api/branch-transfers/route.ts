@@ -310,6 +310,7 @@ export async function POST(req: NextRequest) {
 
 			for (const entry of resolvedAgg.values()) {
 				const delta = isSend ? -entry.quantity : entry.quantity;
+				await tx.execute(sql`select fifo_move(${entry.product.id},${transferId},${entry.product.id},${delta},${entry.unitCost})`);
 				await tx
 					.update(products)
 					.set({

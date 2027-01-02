@@ -30,21 +30,20 @@ export async function GET(req: NextRequest) {
 with sales as (
   select o.id, o.invoice_number, (o.created_at + interval '5 hours')::date as day,
     o.total_amount sales, o.courier_deduction_amount fees,
-    sum(i.sale_unit_cost * (i.quantity + i.free_quantity)) cost,
-    bool_or(coalesce(i.sale_unit_cost,0) <= 0) missing,
+    sum(f.cost) cost,
+    bool_or(f.cost is null) missing,
     jsonb_agg(jsonb_build_object('name',i.product_name,'qty',i.quantity+i.free_quantity,
-      'cost',i.sale_unit_cost*(i.quantity+i.free_quantity),'sales',i.line_total) order by i.id) lines
+      'cost',f.cost,'sales',i.line_total) order by i.id) lines
   from orders o left join order_items i on i.order_id=o.id
+  cross join lateral (select fifo_cost(o.id,i.id,nullif(i.sale_unit_cost,0)*(i.quantity+i.free_quantity)) cost) f
   where o.order_status='Completed' and ${byBill ? sql`o.invoice_number in (${ids})` : range("o.created_at")}
   group by o.id
 ), returns as (
   select r.id, o.invoice_number, (r.return_date + interval '5 hours')::date as day,
     case when r.refund_mode='Stock Replacement' then 0 else r.total_amount end refunded,
     case when r.refund_mode='Courier Return' then r.courier_adjustment_amount-r.total_amount else 0 end fees,
-    sum(case when r.refund_mode='Stock Replacement' then ri.replacement_unit_cost*ri.quantity
-      when r.return_type='Claim' then 0 else -original.cost*ri.quantity end) cost,
-    bool_or(case when r.refund_mode='Stock Replacement' then coalesce(ri.replacement_unit_cost,0)<=0
-      when r.return_type='Claim' then false else coalesce(original.cost,0)<=0 end)
+    sum(f.cost) cost,
+    bool_or(f.cost is null)
       or (r.refund_mode='Courier Return' and r.courier_adjustment_amount is null) missing
   from sale_returns r left join orders o on o.id=r.order_id
   left join sale_return_items ri on ri.return_id=r.id
@@ -52,6 +51,9 @@ with sales as (
     select case when bool_and(coalesce(sale_unit_cost,0)>0) and min(sale_unit_cost)=max(sale_unit_cost)
       then min(sale_unit_cost) end cost from order_items where order_id=r.order_id and product_id=ri.product_id
   ) original on true
+  cross join lateral (select case when r.refund_mode='Stock Replacement' then
+    fifo_cost(r.id,ri.id,nullif(ri.replacement_unit_cost,0)*ri.quantity)
+    when r.return_type='Claim' then 0 else -fifo_cost(r.id,ri.id,original.cost*ri.quantity) end cost) f
   where ${byBill ? sql`o.invoice_number in (${ids})` : range("r.return_date")}
   group by r.id,o.invoice_number
 )`;
@@ -92,15 +94,15 @@ with sales as (
           1::numeric/count(*) over(partition by id,bills)) weight
         from (
           select a.id,1 bills,a.sales amount,a.fees fee,i.product_id,i.product_name,i.line_total line_value,
-            case when i.sale_unit_cost>0 then i.sale_unit_cost*(i.quantity+i.free_quantity) end line_cost
+            fifo_cost(a.id,i.id,nullif(i.sale_unit_cost,0)*(i.quantity+i.free_quantity)) line_cost
           from sales a join order_items i on i.order_id=a.id
           union all
           select a.id,0,-a.refunded,a.fees,i.product_id,i.product_name,i.line_total,
             case when r.refund_mode='Stock Replacement' then
-                case when i.replacement_unit_cost>0 then i.replacement_unit_cost*i.quantity end
+                fifo_cost(a.id,i.id,nullif(i.replacement_unit_cost,0)*i.quantity)
               when r.return_type='Claim' then 0
-              else (select case when bool_and(coalesce(sale_unit_cost,0)>0) and min(sale_unit_cost)=max(sale_unit_cost)
-                then -min(sale_unit_cost)*i.quantity end from order_items where order_id=r.order_id and product_id=i.product_id) end
+              else -fifo_cost(a.id,i.id,(select case when bool_and(coalesce(sale_unit_cost,0)>0) and min(sale_unit_cost)=max(sale_unit_cost)
+                then min(sale_unit_cost)*i.quantity end from order_items where order_id=r.order_id and product_id=i.product_id)) end
           from returns a join sale_returns r on a.id=r.id join sale_return_items i on i.return_id=a.id
         ) raw
       ) allocated`;

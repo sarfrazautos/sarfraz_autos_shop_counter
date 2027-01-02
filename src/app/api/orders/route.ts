@@ -578,10 +578,8 @@ export async function POST(req: NextRequest) {
         createdAt: effectiveOrderDate,
       });
 
-      const costs = await tx.select({ id: products.id, cost: products.costPrice }).from(products).where(inArray(products.id, productIds));
-      const costById = new Map(costs.map(p => [p.id, p.cost]));
       await tx.insert(orderItems).values(itemRecords.map(line => ({
-        ...line, saleUnitCost: costById.get(line.productId) ?? null,
+        ...line, saleUnitCost: sql`fifo_issue(${line.productId},${orderId},${line.id},${line.quantity + line.freeQuantity})`,
       })));
 
       if (cleanOnline > 0 && bankAccountId) {

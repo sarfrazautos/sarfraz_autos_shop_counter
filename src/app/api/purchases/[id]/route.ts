@@ -166,6 +166,7 @@ export async function DELETE(
 				}
 			}
 
+			await tx.execute(sql`select fifo_undo_purchase(${purchase.id})`);
 			for (const [prodId, qty] of qtyByProd.entries()) {
 				const updatedProdRows = await tx
 					.update(products)
@@ -431,6 +432,7 @@ export async function PATCH(
 				const q = Number(oldIt.quantity || 0) + Number(oldIt.freeQuantity || 0);
 				if (q > 0) oldQtyByProd.set(oldIt.productId, (oldQtyByProd.get(oldIt.productId) || 0) + q);
 			}
+			await tx.execute(sql`select fifo_undo_purchase(${existing.id})`);
 			for (const [pid, q] of oldQtyByProd.entries()) {
 				await tx
 					.update(products)
@@ -455,6 +457,12 @@ export async function PATCH(
 						? agg.discountableBillAmount * billDiscountRatio
 						: agg.billAmount * billDiscountRatio;
 				const netPaidForProduct = Math.max(0, agg.billAmount - productDiscount);
+				for (const item of newItemRows.filter(row => row.productId === pid)) {
+					const discount = discountMode === "percent" && item.isFixedRate ? 0 : billDiscountRatio;
+					const qty = item.quantity + item.freeQuantity;
+					const cost = Number(item.lineTotal) * (1-discount) / qty;
+					await tx.execute(sql`select fifo_move(${pid},${existing.id},${item.id},${qty},${cost})`);
+				}
 				const effectiveLandedCost = Number(
 					(agg.totalQty > 0 && agg.billAmount > 0
 						? netPaidForProduct / agg.totalQty

@@ -1,7 +1,7 @@
 "use client";
 import { VendorPicker } from "@/components/Vendors/vendor-picker"
 import { purchasePaymentIssue } from "@/lib/payment-checks";
-import { submitOnce } from "@/lib/api/submit-once";
+import { usePurchaseSave } from "./use-purchase-save";
 
 import React, { useState, useRef, useEffect } from "react";
 import { Card } from "@/components/ui/card";
@@ -152,6 +152,7 @@ export function ExcelPurchaseImport({
 		}
 	}, [vendors, selectedVendorId]);
 
+	const {savePurchase,costDialog} = usePurchaseSave();
 	const applyParsedResult = (parsed: ParsedBillResult, uploadedName: string, matches: (ImportProduct | null)[]) => {
 		if (!parsed.items || parsed.items.length === 0) {
 			setErrorMessage(
@@ -191,7 +192,8 @@ export function ExcelPurchaseImport({
 			// A catalog product may only be filled by one bill line. If a product would be
 			// used twice (same part billed on two lines), leave the later line unlinked so
 			// the admin links it explicitly instead of silently merging two costs together.
-			const alreadyUsed = matched ? usedProductIds.has(matched.id) : false;
+			const exactSku = item.sku && item.sku.trim().toLowerCase() === matched?.sku.trim().toLowerCase();
+			const alreadyUsed = matched && !exactSku ? usedProductIds.has(matched.id) : false;
 			if (matched && !alreadyUsed) usedProductIds.add(matched.id);
 			const linkedProduct = alreadyUsed ? undefined : matched;
 
@@ -613,7 +615,7 @@ export function ExcelPurchaseImport({
 		const finalInv = invoiceNumber || `BILL-${Date.now().toString().slice(-5)}`;
 
 		try {
-			const res = await submitOnce("/api/purchases", {
+			const res = await savePurchase("/api/purchases", {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify({
@@ -646,6 +648,7 @@ export function ExcelPurchaseImport({
 				}),
 			});
 
+			if (!res) return;
 			const data = await res.json();
 			if (!res.ok) {
 				throw new Error(data.error || "Failed to import purchase into inventory");
@@ -682,6 +685,7 @@ export function ExcelPurchaseImport({
 
 	return (
 		<div className="min-w-0 space-y-4">
+			{costDialog}
 			<Card className="min-w-0 gap-4 p-5">
 				<div className="flex flex-wrap items-center justify-between gap-2">
 					<h2 className="flex items-center gap-2 font-semibold"><FileText className="size-4 text-primary" />Vendor bill</h2>

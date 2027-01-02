@@ -293,6 +293,8 @@ export async function PATCH(
       if (await tx.query.saleReturns.findFirst({ where: eq(saleReturns.orderId, existing.id) })) {
         throw new Error('BAD_INPUT:Resolve linked returns or claims before changing this invoice.');
       }
+      if (!wasCancelled && (patch.items || isNowCancelled))
+        await tx.execute(sql`select fifo_sale(${existing.id},true,true)`);
       // 1. Recompute items & reconcile branch stock deltas
       let computedSubtotal = Number(existing.subtotalAmount || 0);
       let itemsCount = existing.items.length;
@@ -415,6 +417,8 @@ export async function PATCH(
         }
       }
 
+      if (!isNowCancelled && (patch.items || wasCancelled))
+        await tx.execute(sql`select fifo_sale(${existing.id},false)`);
       // Reconcile stock deltas per product (allows minus stock)
       const allAffectedProds = new Set([...oldQtyByProd.keys(), ...newQtyByProd.keys()]);
       for (const prodId of allAffectedProds) {
@@ -750,6 +754,7 @@ export async function DELETE(
       const lockedOrderStatus = String((lockCheck.rows[0] as { order_status?: string }).order_status || order.orderStatus);
       // 1. Restore branch stock & totalStock if order was not already Cancelled
       if (lockedOrderStatus !== 'Cancelled' && order.items.length > 0) {
+        await tx.execute(sql`select fifo_sale(${order.id},true,true)`);
         for (const item of order.items) {
           if (!item.productId || item.productId === 'PRD-CUSTOM') continue;
           const restoreQty = (Number(item.quantity) || 0) + (Number(item.freeQuantity) || 0);

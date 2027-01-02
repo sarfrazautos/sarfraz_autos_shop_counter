@@ -4,7 +4,7 @@ type QueueRow = {productId:string;productName:string;sku:string;bikeModel:string
 import { VendorPicker } from "@/components/Vendors/vendor-picker"
 import { useCatalogSearch } from "@/components/Products/catalog-page"
 import { purchasePaymentIssue } from "@/lib/payment-checks";
-import { submitOnce } from "@/lib/api/submit-once";
+import { usePurchaseSave } from "./use-purchase-save";
 
 import React, { useState, useEffect } from "react";
 import { Card } from "@/components/ui/card";
@@ -46,6 +46,7 @@ interface PurchaseEntryFormProps {
 }
 
 export function PurchaseEntryForm({ editPurchaseId }: PurchaseEntryFormProps = {}) {
+	const {savePurchase,costDialog} = usePurchaseSave();
 	const isEditMode = Boolean(editPurchaseId);
 	const router = useRouter();
 
@@ -488,7 +489,7 @@ export function PurchaseEntryForm({ editPurchaseId }: PurchaseEntryFormProps = {
 			const endpoint = isEditMode && editPurchaseId
 				? `/api/purchases/${encodeURIComponent(editPurchaseId)}`
 				: "/api/purchases";
-			const res = await submitOnce(endpoint, {
+			const res = await savePurchase(endpoint, {
 				method: isEditMode ? "PATCH" : "POST",
 				headers: {
 					"Content-Type": "application/json",
@@ -510,6 +511,7 @@ export function PurchaseEntryForm({ editPurchaseId }: PurchaseEntryFormProps = {
 				}),
 			});
 
+			if (!res) return;
 			const data = await res.json();
 			if (!res.ok) throw new Error(data.error || "Failed to record purchase bill");
 
@@ -546,6 +548,7 @@ export function PurchaseEntryForm({ editPurchaseId }: PurchaseEntryFormProps = {
 		<div className={isEditMode
 			? "@container flex w-full min-w-0 flex-col gap-5 pb-8"
 			: "@container -m-4 flex min-w-0 flex-1 flex-col gap-5 bg-red-100 p-4 md:-m-6 md:p-6 dark:bg-red-950"}>
+			{costDialog}
 			<header className="flex flex-wrap items-center justify-between gap-3">
 				<div className="flex min-w-0 items-center gap-3">
 					<div className="grid size-11 shrink-0 place-items-center rounded-xl bg-red-700 text-white"><ShoppingCart className="size-6" /></div>

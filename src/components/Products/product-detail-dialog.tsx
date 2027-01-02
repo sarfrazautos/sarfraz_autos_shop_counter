@@ -87,7 +87,7 @@ function ProductHistory({ product, isOpen, onClose }: ProductDetailDialogProps) 
 	const {data,isLoading:isLoadingHistory,isError} = useQuery({
 		queryKey:["products","history",product?.id,salesPage,purchasePage],
 		enabled:isOpen && !!product,
-		queryFn:async ():Promise<{salesHistory:SalesHistoryRow[];purchaseHistory:PurchaseHistoryRow[];historySummary:HistorySummary;salesPage:Page;purchasePage:Page}>=>{
+		queryFn:async ():Promise<{batches:{remaining:number;cost:string|null;source:string}[];salesHistory:SalesHistoryRow[];purchaseHistory:PurchaseHistoryRow[];historySummary:HistorySummary;salesPage:Page;purchasePage:Page}>=>{
 			const res=await fetch(`/api/products/${encodeURIComponent(product!.id)}?salesPage=${salesPage}&purchasePage=${purchasePage}`)
 			if(!res.ok) throw Error("Unable to load history")
 			return (await res.json()).data
@@ -214,6 +214,11 @@ function ProductHistory({ product, isOpen, onClose }: ProductDetailDialogProps) 
 									Rs. {product.price.toLocaleString()}
 								</p>
 								<span className="text-[10px] text-muted-foreground">Cost: Rs. {product.costPrice}</span>
+								{data?.batches?.map((batch,index) => (
+									<div key={index} className="text-xs tabular-nums">
+										{batch.source === "opening" ? "Opening" : "Batch "+(index+1)} · {batch.remaining} × {batch.cost ? "Rs. "+Number(batch.cost).toLocaleString() : "Unknown cost"}
+									</div>
+								))}
 							</div>
 
 							<div className="p-3 rounded-lg border bg-card space-y-1">

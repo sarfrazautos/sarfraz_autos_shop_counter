@@ -103,6 +103,7 @@ export async function GET(
         bikeModel: prod.bikeModel,
         price: Number(prod.wholesalePrice),
         costPrice: Number(prod.costPrice),
+        batches: (await db.execute(sql`select remaining,cost,source from inventory_batches where product_id=${id} and remaining>0 order by id`)).rows,
         retailPrice: Number(prod.retailPrice),
         totalStock: prod.totalStock,
         lowStockThreshold: prod.lowStockThreshold,
@@ -215,6 +216,7 @@ export async function PUT(
         });
       }
 
+      await db.execute(sql`select fifo_move(${id},'adjustment',${id},${count-existing.totalStock},${costPrice ?? existing.costPrice})`);
       // Update product
       await db
         .update(products)

@@ -6,6 +6,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { queryKeys } from "@/lib/query-keys";
 import {
 	FileSpreadsheet,
+	Download,
 	Upload,
 	CheckCircle2,
 	AlertTriangle,
@@ -20,6 +21,10 @@ import {
 	X,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import {
+	AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent,
+	AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { Card } from "@/components/ui/card";
@@ -70,10 +75,21 @@ interface ComparedRow extends ParsedExcelRow {
 
 const KNOWN_CATEGORY_HINTS = ["70cc/125cc", "CNG RICKSHAW", "ELECTRIC VEHICLES", "FIT 150"];
 
-function parseRowsFromSheetMatrix(matrix: unknown[][], sheetName: string): ParsedExcelRow[] {
-	const deduped = new Map<string, ParsedExcelRow>();
+type SkippedRow = { sheet: string; row: number; sku: string; name: string; reason: string; fields?: string[] };
+
+function correctionRows(entries: SkippedRow[]) {
+	return [
+		["ITEM CODE", "MODEL", "NAME", "URDU", "CTN", "CP", "QTY", "FOC", "CATEGORY", "Original sheet", "Original row", "Reason"],
+		...entries.flatMap(entry => entry.fields ? [
+			[entry.sku, entry.fields[0], entry.name, ...entry.fields.slice(1), entry.sheet, entry.row, entry.reason]
+		] : []),
+	];
+}
+
+function parseRowsFromSheetMatrix(matrix: unknown[][], sheetName: string, deduped: Map<string, ParsedExcelRow>, skipped: SkippedRow[]) {
 	let currentCategory = "Spare Parts";
 	let colIdx = {
+		category: -1,
 		sku: 1,
 		model: 2,
 		name: 3,
@@ -94,12 +110,12 @@ function parseRowsFromSheetMatrix(matrix: unknown[][], sheetName: string): Parse
 		// Detect category banner row (e.g. "2026-12-05 11:45:25,,,,,,,,70cc/125cc,")
 		const upperJoined = nonEmpty.join(" ").toUpperCase();
 		const matchedHint = KNOWN_CATEGORY_HINTS.find((h) => upperJoined.includes(h.toUpperCase()));
-		if (matchedHint && nonEmpty.length <= 3) {
+		if (matchedHint && nonEmpty.length <= 3 && (!hasHeader || colIdx.category < 0 && !cells[colIdx.sku] && !cells[colIdx.cp])) {
 			currentCategory = matchedHint;
 			continue;
 		}
 		if (
-			cells[8] &&
+			colIdx.category < 0 && cells[8] &&
 			!cells[1] &&
 			!cells[2] &&
 			!cells[3] &&
@@ -121,19 +137,21 @@ function parseRowsFromSheetMatrix(matrix: unknown[][], sheetName: string): Parse
 			const cpIdx = lowerCells.findIndex(
 				(c) => c === "cp" || c === "price" || c === "rate" || c === "wholesale"
 			);
-			if (cpIdx < 0) throw new Error(sheetName + ": Missing price column.");
 			const ctnIdx = lowerCells.findIndex((c) => c.includes("ctn"));
 			const qtyIdx = lowerCells.findIndex((c) => c === "qty");
 			const focIdx = lowerCells.findIndex((c) => c === "foc");
+			const urduIdx = lowerCells.findIndex(c => c.includes("urdu"));
+			const standardLayout = cpIdx === nameIdx + 3;
 			colIdx = {
+				category: lowerCells.indexOf("category"),
 				sku: itemCodeIdx,
-				model: modelIdx !== -1 ? modelIdx : itemCodeIdx + 1,
+				model: modelIdx,
 				name: nameIdx,
-				urdu: nameIdx + 1,
-				ctnQty: ctnIdx !== -1 ? ctnIdx : nameIdx + 2,
-				cp: cpIdx !== -1 ? cpIdx : nameIdx + 3,
-				qty: qtyIdx !== -1 ? qtyIdx : nameIdx + 4,
-				foc: focIdx !== -1 ? focIdx : nameIdx + 5,
+				urdu: urduIdx >= 0 ? urduIdx : standardLayout ? nameIdx + 1 : -1,
+				ctnQty: ctnIdx >= 0 ? ctnIdx : standardLayout ? nameIdx + 2 : -1,
+				cp: cpIdx,
+				qty: qtyIdx >= 0 ? qtyIdx : standardLayout ? nameIdx + 4 : -1,
+				foc: focIdx >= 0 ? focIdx : standardLayout ? nameIdx + 5 : -1,
 			};
 			continue;
 		}
@@ -143,17 +161,38 @@ function parseRowsFromSheetMatrix(matrix: unknown[][], sheetName: string): Parse
 
 		const sku = cells[colIdx.sku] || "";
 		const name = cells[colIdx.name] || "";
-		const location = sheetName + " row " + (index + 1);
-		if (!sku || !name) throw new Error(location + ": Missing product code or name.");
-		if (deduped.has(sku.toLowerCase())) throw new Error(location + ": Duplicate product code " + sku);
-		if (sku.toLowerCase() === "item code" || sku.toLowerCase() === "sku") continue;
+		const category = cells[colIdx.category] || currentCategory;
+		const skip = (reason: string) => skipped.push({
+			sheet: sheetName, row: index + 1, sku, name, reason,
+			fields: [...[colIdx.model, colIdx.urdu, colIdx.ctnQty, colIdx.cp, colIdx.qty, colIdx.foc].map(i => cells[i] || ""), category],
+		});
+		if (!sku || !name) {
+			skip(!sku ? "Missing product code" : "Missing product name");
+			continue;
+		}
+		if (sku.length > 100 || name.length > 255 || (cells[colIdx.model]?.length ?? 0) > 100 || category.length > 100) {
+			skip("Product code, name, model or category is too long");
+			continue;
+		}
+		if (deduped.has(sku.toLowerCase())) {
+			skip("Duplicate code. First valid row kept.");
+			continue;
+		}
 
 		const cleanedPrice = (cells[colIdx.cp] || "")
 			.replace(/^(?:rs\.?|pkr)\s*/i, "")
 			.trim();
 		const price = Number(cleanedPrice.replace(/,/g, ""));
-		if (!/^(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d{1,2})?$/.test(cleanedPrice) || !Number.isFinite(price) || price <= 0)
-			throw new Error(location + ": Enter a positive price with up to two decimal places for " + sku);
+		const issue = colIdx.cp < 0 ? "Missing price column"
+			: !cleanedPrice ? "Missing price"
+			: !Number.isFinite(price) ? "Price must be a number"
+			: price <= 0 ? "Price must be greater than zero"
+			: price > 99999999.99 ? "Price exceeds 99,999,999.99"
+			: !/^(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d{1,2})?$/.test(cleanedPrice) ? "Use a price like 125 or 125.50" : "";
+		if (issue) {
+			skip(issue);
+			continue;
+		}
 		const urduRaw = cells[colIdx.urdu] || "";
 		const urduName = urduRaw === "-" ? "" : urduRaw;
 
@@ -162,7 +201,7 @@ function parseRowsFromSheetMatrix(matrix: unknown[][], sheetName: string): Parse
 			name,
 			urduName,
 			bikeModel: cells[colIdx.model] || "Universal",
-			category: currentCategory,
+			category,
 			price,
 			ctnQty: parseInt(cells[colIdx.ctnQty] || "0", 10) || 0,
 			qtyScheme: parseInt(cells[colIdx.qty] || "0", 10) || 0,
@@ -172,7 +211,8 @@ function parseRowsFromSheetMatrix(matrix: unknown[][], sheetName: string): Parse
 		deduped.set(sku.toLowerCase(), parsed);
 	}
 
-	return Array.from(deduped.values());
+	if (!hasHeader && matrix.some(row => row.some(value => String(value ?? "").trim())))
+		skipped.push({sheet: sheetName, row: 0, sku: "", name: "", reason: "Sheet skipped. Missing product code or name header."});
 }
 
 export function ExcelProductUploadView() {
@@ -181,6 +221,7 @@ export function ExcelProductUploadView() {
 
 	const [fileName, setFileName] = useState<string>("");
 	const [parsedRows, setParsedRows] = useState<ParsedExcelRow[]>([]);
+	const [skippedRows, setSkippedRows] = useState<SkippedRow[]>([]);
 	const [comparedRows, setComparedRows] = useState<ComparedRow[]>([]);
 	const [selectedSkus, setSelectedSkus] = useState<Set<string>>(new Set());
 
@@ -198,6 +239,19 @@ export function ExcelProductUploadView() {
 	const [notice, setNotice] = useState<{ type: "success" | "error"; text: string } | null>(null);
 
 	const isBusy = isParsing || isComparing || isApplying;
+
+	async function downloadSkipped() {
+		try {
+			const XLSX = await import("xlsx");
+			const book = XLSX.utils.book_new();
+			const sheet = XLSX.utils.aoa_to_sheet(correctionRows(skippedRows));
+			sheet["!cols"] = [20, 16, 36, 24, 10, 15, 10, 10, 22, 22, 15, 48].map(wch => ({wch}));
+			XLSX.utils.book_append_sheet(book, sheet, "Skipped products");
+			XLSX.writeFile(book, fileName.replace(/\.[^.]+$/, "") + "-skipped.xlsx");
+		} catch {
+			setNotice({type: "error", text: "Could not download skipped products. Please try again."});
+		}
+	}
 
 	const runDbComparison = async (rows: ParsedExcelRow[], field: TargetField) => {
 		if (rows.length === 0) return;
@@ -245,18 +299,7 @@ export function ExcelProductUploadView() {
 			setComparedRows(merged);
 			setBrokenImages(new Set());
 
-			// Auto-select Price Changed and Scheme Changed / New Scheme rows
-			const initialSelected = new Set<string>();
-			for (const r of merged) {
-				if (
-					r.status === "price_changed" ||
-					r.schemeStatus === "scheme_changed" ||
-					r.schemeStatus === "new_scheme"
-				) {
-					initialSelected.add(r.sku);
-				}
-			}
-			setSelectedSkus(initialSelected);
+			setSelectedSkus(new Set());
 		} catch (err: any) {
 			setNotice({ type: "error", text: err?.message || "Database comparison failed" });
 		} finally {
@@ -285,6 +328,7 @@ export function ExcelProductUploadView() {
 		}
 
 		setParsedRows([]);
+		setSkippedRows([]);
 		setIsParsing(true);
 		setFileName(file.name);
 		setComparedRows([]);
@@ -295,27 +339,22 @@ export function ExcelProductUploadView() {
 			const buffer = await file.arrayBuffer();
 			const workbook = XLSX.read(buffer, { type: "array" });
 
-			const allParsed: ParsedExcelRow[] = [];
+			const dedupedMap = new Map<string, ParsedExcelRow>();
+			const skipped: SkippedRow[] = [];
 			for (const sheetName of workbook.SheetNames) {
 				const sheet = workbook.Sheets[sheetName];
-				const matrix = XLSX.utils.sheet_to_json(sheet, { header: 1, defval: "" }) as unknown[][];
-				const sheetRows = parseRowsFromSheetMatrix(matrix, sheetName);
-				allParsed.push(...sheetRows);
+				const matrix = XLSX.utils.sheet_to_json(sheet, { header: 1, defval: "", range: 0, blankrows: true }) as unknown[][];
+				parseRowsFromSheetMatrix(matrix, sheetName, dedupedMap, skipped);
 			}
 
-			// Deduplicate across sheets
-			const dedupedMap = new Map<string, ParsedExcelRow>();
-			for (const r of allParsed) {
-				if (dedupedMap.has(r.sku.toLowerCase())) throw new Error("Duplicate product code across sheets: " + r.sku);
-				dedupedMap.set(r.sku.toLowerCase(), r);
-			}
+			setSkippedRows(skipped);
 			const finalRows = Array.from(dedupedMap.values());
 
 			if (finalRows.length === 0) {
 				setParsedRows([]);
 				setNotice({
 					type: "error",
-					text: "No valid product rows found. Make sure the sheet has ITEM CODE, NAME, and CP columns.",
+					text: "No valid products found. Check the skipped list and upload a corrected file.",
 				});
 				return;
 			}
@@ -442,11 +481,19 @@ export function ExcelProductUploadView() {
 		});
 	};
 
-	const handleApplySelected = async () => {
-		if (isBusy || selectedSkus.size === 0) return;
+	const [reviewOpen, setReviewOpen] = useState(false);
+	const itemsToApply = useMemo(() => comparedRows.filter(row => selectedSkus.has(row.sku)), [comparedRows, selectedSkus]);
+	const summary = useMemo(() => ({
+		"New products": itemsToApply.filter(row => row.status === "new").length,
+		"Price changes": itemsToApply.filter(row => row.status === "price_changed").length,
+		"Scheme changes": syncSchemes ? itemsToApply.filter(row =>
+			row.schemeStatus === "new_scheme" || row.schemeStatus === "scheme_changed"
+		).length : 0,
+	}), [itemsToApply, syncSchemes]);
 
-		const itemsToApply = comparedRows.filter((r) => selectedSkus.has(r.sku));
-		if (itemsToApply.length === 0) return;
+	const handleApplySelected = async () => {
+		if (!reviewOpen || isBusy || itemsToApply.length === 0) return;
+		setReviewOpen(false);
 
 		setIsApplying(true);
 		setNotice(null);
@@ -503,6 +550,7 @@ export function ExcelProductUploadView() {
 	const handleReset = () => {
 		if (isBusy) return;
 		setFileName("");
+		setSkippedRows([]);
 		setParsedRows([]);
 		setComparedRows([]);
 		setSelectedSkus(new Set());
@@ -530,6 +578,9 @@ export function ExcelProductUploadView() {
 						<FileSpreadsheet className="size-6" />
 					</div>
 					<h1 className="text-2xl font-semibold tracking-tight">Excel product upload</h1>
+					<Button variant="outline" render={<Link href="/dashboard/purchases/new" />} nativeButton={false}>
+						Import stock from Excel
+					</Button>
 				</div>
 				<Button variant="outline" render={<Link href="/dashboard/products" />} nativeButton={false}>
 					<ArrowLeft /> Products
@@ -650,6 +701,37 @@ export function ExcelProductUploadView() {
 					<span className="font-medium">{notice.text}</span>
 				</div>
 			)}
+			{skippedRows.length > 0 && (
+				<Card className="gap-3 p-4 shadow-none">
+					<div className="flex flex-wrap items-center gap-2" role="status">
+						<AlertTriangle className="size-4 text-amber-600" />
+						<h2 className="font-semibold">Skipped entries</h2>
+						<Badge variant="secondary">{skippedRows.length}</Badge>
+						<span className="ml-auto text-sm text-muted-foreground">{parsedRows.length} valid</span>
+						{skippedRows.some(entry => entry.fields) && (
+							<Button variant="outline" size="sm" onClick={downloadSkipped} disabled={isBusy}>
+								<Download /> Download skipped products
+							</Button>
+						)}
+					</div>
+					<div className="max-h-64 overflow-auto rounded-lg border">
+						<table aria-label="Skipped entries" className="w-full text-left text-sm">
+							<thead className="sticky top-0 bg-muted">
+								<tr>{["Sheet", "Row", "Product code", "Product", "Reason"].map(label =>
+									<th key={label} className="whitespace-nowrap px-3 py-2 font-medium">{label}</th>)}</tr>
+							</thead>
+							<tbody className="divide-y">
+								{skippedRows.map(entry => (
+									<tr key={entry.sheet + ":" + entry.row}>
+										{[entry.sheet, entry.row, entry.sku, entry.name, entry.reason].map((value,index) =>
+											<td key={index} className="max-w-xs px-3 py-2 wrap-anywhere">{value || "—"}</td>)}
+									</tr>
+								))}
+							</tbody>
+						</table>
+					</div>
+				</Card>
+			)}
 			{!isComparing && !comparedRows.length && !notice && (
 				<Card className="items-center gap-2 px-4 py-9 text-center shadow-none">
 					<Package className="mb-1 size-7 text-muted-foreground" />
@@ -670,7 +752,7 @@ export function ExcelProductUploadView() {
 								type="button"
 								size="sm"
 								disabled={isBusy || selectedSkus.size === 0}
-								onClick={handleApplySelected}
+								onClick={() => setReviewOpen(true)}
 								className="h-9"
 							>
 								{isApplying ? (
@@ -686,6 +768,34 @@ export function ExcelProductUploadView() {
 								)}
 							</Button>
 						</div>
+						<AlertDialog open={reviewOpen} onOpenChange={setReviewOpen}>
+							<AlertDialogContent>
+								<AlertDialogHeader>
+									<AlertDialogTitle>Confirm product changes</AlertDialogTitle>
+									<AlertDialogDescription>
+										{itemsToApply.length.toLocaleString()} {itemsToApply.length === 1 ? "product" : "products"} selected across all filters.
+										{summary["Scheme changes"] > 0 && " A product can appear in more than one count."}
+									</AlertDialogDescription>
+								</AlertDialogHeader>
+								<dl className="divide-y rounded-lg border px-4 text-sm">
+									{Object.entries(summary).map(([label, count]) => (
+										<div key={label} className="flex items-center justify-between py-3">
+											<dt>{label}{label === "Scheme changes" && !syncSchemes && " (off)"}</dt>
+											<dd className="font-semibold tabular-nums">{count.toLocaleString()}</dd>
+										</div>
+									))}
+								</dl>
+								{targetField === "wholesale" && syncRetail && (
+									<p className="text-sm text-muted-foreground">Retail prices will also match the wholesale prices.</p>
+								)}
+								<AlertDialogFooter>
+									<AlertDialogCancel>Cancel</AlertDialogCancel>
+									<AlertDialogAction disabled={isBusy || !itemsToApply.length} onClick={handleApplySelected}>
+										Confirm and apply ({itemsToApply.length.toLocaleString()})
+									</AlertDialogAction>
+								</AlertDialogFooter>
+							</AlertDialogContent>
+						</AlertDialog>
 						<div role="group" aria-label="Filter products" className="flex flex-wrap gap-1 rounded-xl bg-muted p-1">
 							{filters.map(([key, label]) => (
 								<Button key={key} variant="ghost" disabled={isBusy} aria-pressed={activeTab === key}

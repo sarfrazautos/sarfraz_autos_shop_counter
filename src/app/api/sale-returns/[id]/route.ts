@@ -342,6 +342,7 @@ export async function PATCH(
 			}
 
 			// 3. Replace saleReturnItems & update saleReturns header
+			await tx.execute(sql`select fifo_undo_return(${existing.id})`);
 			await tx.delete(saleReturnItems).where(eq(saleReturnItems.returnId, existing.id));
 			await tx.insert(saleReturnItems).values(newItemRows);
 
@@ -362,6 +363,7 @@ export async function PATCH(
 				})
 				.where(eq(saleReturns.id, existing.id));
 
+			await tx.execute(sql`select fifo_return(${existing.id})`);
 			// 4. Sync Customer Ledger ('Return Adjustment')
 			await tx
 				.delete(customerLedgerTransactions)
@@ -541,6 +543,7 @@ export async function DELETE(
 			await reverseBankTransactionsByReference(tx, existing.id);
 
 			// 4. Delete saleReturn (cascade deletes saleReturnItems)
+			await tx.execute(sql`select fifo_undo_return(${existing.id})`);
 			await tx.delete(saleReturns).where(eq(saleReturns.id, existing.id));
 		});
 

@@ -11,6 +11,8 @@ import {
   date,
   varchar,
   serial,
+  bigserial,
+  bigint,
   jsonb,
 } from 'drizzle-orm/pg-core';
 
@@ -18,6 +20,34 @@ import {
 // 1. RE-EXPORT BETTER AUTH TABLES & DEMO TABLE
 // --------------------------------------------------------------------------
 export * from './auth-schema';
+
+export const inventoryBatches = pgTable('inventory_batches', {
+  id: bigserial('id', { mode: 'bigint' }).primaryKey(),
+  productId: text('product_id').notNull(),
+  source: text('source').notNull(),
+  receivedAt: timestamp('received_at', { withTimezone: true }).default(sql`clock_timestamp()`).notNull(),
+  quantity: integer('quantity').notNull(),
+  remaining: integer('remaining').notNull(),
+  cost: numeric('cost', { precision: 16, scale: 6 }),
+}, t => [
+  check('inventory_batches_cost_check', sql`${t.cost} is null or ${t.cost} >= 0`),
+  index('fifo_open').on(t.productId,t.id).where(sql`${t.remaining} <> 0`),
+  index('fifo_receipts').on(t.source,t.productId),
+]);
+
+export const inventoryMovements = pgTable('inventory_movements', {
+  id: bigserial('id', { mode: 'bigint' }).primaryKey(),
+  batchId: bigint('batch_id', { mode: 'bigint' }).notNull().references(() => inventoryBatches.id),
+  document: text('document').notNull(),
+  line: text('line').notNull(),
+  originalSale: text('original_sale'),
+  quantity: integer('quantity').notNull(),
+  reversed: boolean('reversed').default(false).notNull(),
+  createdAt: timestamp('created_at', { withTimezone: true }).default(sql`clock_timestamp()`).notNull(),
+}, t => [
+  index('fifo_document').on(t.document,t.line).where(sql`not ${t.reversed}`),
+  index('fifo_returns').on(t.originalSale,t.batchId).where(sql`not ${t.reversed}`),
+]);
 
 export const demoUsers = pgTable('demo_users', {
   id: serial('id').primaryKey(),

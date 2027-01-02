@@ -317,6 +317,7 @@ export async function POST(req: NextRequest) {
 
 			await courierReturn?.post(returnId, effectiveReturnDate);
 			await tx.insert(saleReturnItems).values(returnItemRows);
+			await tx.execute(sql`select fifo_return(${returnId})`);
 
 			if (returnType === 'Claim') {
 				const discountScale = totalAmount > 0 ? netReturnAmount / totalAmount : 1;
