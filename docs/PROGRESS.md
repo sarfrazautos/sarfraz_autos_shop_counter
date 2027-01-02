@@ -4,6 +4,13 @@ Read this file and [AGENTS.md](../AGENTS.md) before resuming. Update this file a
 
 ## Current status
 
+### Sidebar page search
+
+- Replaced the admin product shortcut beside New Sale with a Shadcn page search dialog. Uses existing navigation destinations and local filtering, with no new dependencies or database changes.
+- Changed `src/components/app-sidebar.tsx`, added `src/components/sidebar-page-search.tsx` and updated this file.
+- TypeScript and targeted lint passed. Chrome showed both attendance suggestions, Enter opened Daily Attendance, and Escape closed the reopened dialog.
+- Optional next check is touch navigation in the mobile sidebar.
+
 ### Sidebar navigation
 
 - Highlighted the current page, clarified labels, added collapsed tooltips and reduced the alerts panel to one shortcut. Corrected the New Purchase selection. Kept session-based menu filtering.

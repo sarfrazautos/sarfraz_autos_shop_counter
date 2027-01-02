@@ -1,6 +1,6 @@
 import Image from "next/image";
 import Link from "next/link";
-import { Button } from "@/components/ui/button";
+import { SidebarPageSearch } from "@/components/sidebar-page-search";
 import {
 	Sidebar,
 	SidebarContent,
@@ -14,7 +14,7 @@ import {
 import { NavGroup } from "@/components/nav-group";
 import { filterNavGroupsForSession, footerNavLinks } from "@/components/app-shared";
 import { LatestChange } from "@/components/latest-change";
-import { PlusIcon, SearchIcon } from "lucide-react";
+import { PlusIcon } from "lucide-react";
 import { getDefaultLandingPath, type AdminSessionUser } from "@/lib/session";
 import { BRANCH_DISPLAY_NAME, BRANCH_LABEL, BRAND_NAME } from "@/lib/branch-config";
 
@@ -66,19 +66,7 @@ export function AppSidebar({
 								<PlusIcon />
 								<span>New Sale</span>
 							</SidebarMenuButton>
-							{isMasterAdmin && (
-								<Button
-									aria-label="Search items"
-									className="size-8 group-data-[collapsible=icon]:opacity-0"
-									size="icon"
-									variant="outline"
-									render={<Link href="/dashboard/products" />}
-									nativeButton={false}
-								>
-									<SearchIcon />
-									<span className="sr-only">Search items</span>
-								</Button>
-							)}
+							{isMasterAdmin && <SidebarPageSearch />}
 						</SidebarMenuItem>
 					</SidebarGroup>
 				)}
